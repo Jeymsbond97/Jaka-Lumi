@@ -42,15 +42,18 @@ from isaaclab_visualizers.newton import NewtonGLVisualizerCfg
 
 from rl.sorting.agents.rsl_rl_distillation_cfg import SortDistillationRunnerCfg
 from rl.sorting.agents.rsl_rl_ppo_cfg import SortPPORunnerCfg
+from rl.sorting.agents.rsl_rl_student_ppo_cfg import SortStudentPPORunnerCfg
 from rl.sorting.sort_env import SortEnv
-from rl.sorting.sort_env_cfg import SortDistillEnvCfg, SortEnvCfg
+from rl.sorting.sort_env_cfg import SortDistillEnvCfg, SortDistillWristEnvCfg, SortEnvCfg, SortStudentRLEnvCfg
 
 
 def main():
     ckpt = Path(args.checkpoint).resolve()
     it = re.search(r"model_(\d+)\.pt", ckpt.name).group(1)
-    student = args.task == "Lumi-Sort-Distill-v0"
-    cfg = SortDistillEnvCfg() if student else SortEnvCfg()
+    student = args.task.startswith("Lumi-Sort-Distill") or args.task == "Lumi-Sort-StudentRL-v0"
+    student_rl = args.task == "Lumi-Sort-StudentRL-v0"      # a PPO checkpoint whose actor sees the student's view
+    cfg = (SortDistillWristEnvCfg() if "Wrist" in args.task else SortStudentRLEnvCfg() if student_rl
+           else SortDistillEnvCfg()) if student else SortEnvCfg()
     cfg.stage = args.stage
     if args.cam_bias is not None:
         cfg.cam_bias_m = args.cam_bias
@@ -81,7 +84,8 @@ def main():
     configure_seed(args.seed)
     with launch_simulation(cfg, args):
         env = SortEnv(cfg)
-        agent = handle_deprecated_rsl_rl_cfg(SortDistillationRunnerCfg() if student else SortPPORunnerCfg(),
+        agent = handle_deprecated_rsl_rl_cfg((SortStudentPPORunnerCfg() if student_rl else SortDistillationRunnerCfg()) if student
+                                             else SortPPORunnerCfg(),
                                              check_rsl_rl_version())
         agent.device = env.device
         wenv = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
