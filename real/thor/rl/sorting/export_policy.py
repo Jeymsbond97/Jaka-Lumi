@@ -31,6 +31,7 @@ from rl.sorting import sort_env as se  # noqa: E402
 from rl.sorting import sort_env_cfg as sc  # noqa: E402
 from rl.sorting.agents.rsl_rl_distillation_cfg import SortDistillationRunnerCfg  # noqa: E402
 from rl.sorting.agents.rsl_rl_ppo_cfg import SortPPORunnerCfg  # noqa: E402
+from rl.sorting.agents.rsl_rl_student_ppo_cfg import SortStudentPPORunnerCfg  # noqa: E402
 
 OBS_LAYOUT = [("q_minus_start", 6), ("0.1_qd", 6), ("tcp_minus_tray_floor_centre", 3), ("ball_minus_tcp", 3),
               ("box_drop_point_minus_ball", 3), ("gripper_closing", 1), ("jaw_over_open", 1), ("ball_velocity", 3),
@@ -49,12 +50,15 @@ def main():
     out = Path(__file__).resolve().parent / "policies"
     out.mkdir(exist_ok=True)
     name = f"{ckpt.parent.name}_it{it}"
-    student = args.task == "Lumi-Sort-Distill-v0"
-    cfg = sc.SortDistillEnvCfg() if student else sc.SortEnvCfg()
+    student = args.task.startswith("Lumi-Sort-Distill") or args.task == "Lumi-Sort-StudentRL-v0"
+    student_rl = args.task == "Lumi-Sort-StudentRL-v0"      # a PPO checkpoint whose actor sees the student's view
+    cfg = (sc.SortDistillWristEnvCfg() if "Wrist" in args.task else sc.SortStudentRLEnvCfg() if student_rl
+           else sc.SortDistillEnvCfg()) if student else sc.SortEnvCfg()
     cfg.scene.num_envs = 1
     with launch_simulation(cfg, args):
         env = se.SortEnv(cfg)
-        agent = handle_deprecated_rsl_rl_cfg(SortDistillationRunnerCfg() if student else SortPPORunnerCfg(),
+        agent = handle_deprecated_rsl_rl_cfg((SortStudentPPORunnerCfg() if student_rl else SortDistillationRunnerCfg()) if student
+                                             else SortPPORunnerCfg(),
                                              check_rsl_rl_version())
         agent.device = env.device
         runner = create_rsl_rl_runner(RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions), agent)
@@ -67,6 +71,7 @@ def main():
                        "bias_m": cfg.cam_bias_m, "noise_m": cfg.cam_noise_m, "dropout": cfg.cam_dropout,
                        "hide_xy_m": cfg.cam_hide_xy_m},
             "action": ["dx", "dy", "dz", "gripper (> 0 close)"], "action_clip": 1.0,
+            "episode_s": cfg.episode_length_s, "cam_start_noise_scale": cfg.cam_start_noise_scale,
             "policy_dt": cfg.sim.dt * cfg.decimation, "step_m": cfg.step_m, "jaw_open": sc.JAW_OPEN,
             "jaw_stroke_s": sc.JAW_OPEN / cfg.jaw_speed, "workspace_lo": cfg.workspace_lo,
             "workspace_hi": cfg.workspace_hi, "tilt_weight": cfg.tilt_weight,
