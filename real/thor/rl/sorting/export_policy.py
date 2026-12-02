@@ -71,6 +71,8 @@ def main():
                        "bias_m": cfg.cam_bias_m, "noise_m": cfg.cam_noise_m, "dropout": cfg.cam_dropout,
                        "hide_xy_m": cfg.cam_hide_xy_m},
             "action": ["dx", "dy", "dz", "gripper (> 0 close)"], "action_clip": 1.0,
+            "gripper_deadband": cfg.gripper_deadband, "release_guard": cfg.release_guard,
+            "release_margin": cfg.release_margin,
             "episode_s": cfg.episode_length_s, "cam_start_noise_scale": cfg.cam_start_noise_scale,
             "policy_dt": cfg.sim.dt * cfg.decimation, "step_m": cfg.step_m, "jaw_open": sc.JAW_OPEN,
             "jaw_stroke_s": sc.JAW_OPEN / cfg.jaw_speed, "workspace_lo": cfg.workspace_lo,
