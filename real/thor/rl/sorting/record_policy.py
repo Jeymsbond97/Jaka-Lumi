@@ -18,7 +18,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 parser.add_argument("--checkpoint", required=True)
-parser.add_argument("--stage", type=int, default=2)
+parser.add_argument("--stage", type=int, default=4)
 parser.add_argument("--shot", choices=("close", "grid"), default="close")
 parser.add_argument("--seconds", type=float, default=20.0)
 parser.add_argument("--seed", type=int, default=7, help="the same seed gives the same ball layouts at every iteration")
@@ -27,6 +27,7 @@ parser.add_argument("--evaluate", type=int, default=0,
                     help="no clip: run this many episodes on --num_envs scenes and print the success with its 95 %% interval")
 parser.add_argument("--num_envs", type=int, default=256)
 parser.add_argument("--task", default="Lumi-Sort-v0", help="Lumi-Sort-Distill-v0 for a student checkpoint")
+parser.add_argument("--no-guard", action="store_true", help="evaluate without the release guard")
 parser.add_argument("--cam-bias", type=float, default=None, help="student: the camera's fixed error per axis (m)")
 parser.add_argument("--cam-noise", type=float, default=None, help="student: the camera's noise per reading (m)")
 add_launcher_args(parser)
@@ -55,6 +56,8 @@ def main():
     cfg = (SortDistillWristEnvCfg() if "Wrist" in args.task else SortStudentRLEnvCfg() if student_rl
            else SortDistillEnvCfg()) if student else SortEnvCfg()
     cfg.stage = args.stage
+    if args.no_guard:
+        cfg.release_guard = False
     if args.cam_bias is not None:
         cfg.cam_bias_m = args.cam_bias
     if args.cam_noise is not None:
