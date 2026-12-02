@@ -86,6 +86,8 @@ class SortEnv(DirectRLEnv):
         self.cam_phase = torch.zeros(n, dtype=torch.long, device=d)
         self.cam_bias = torch.zeros(n, 1, 3, device=d)
         self.cam_noise = torch.zeros(n, 1, 1, device=d)
+        self.wrist_pos = torch.tensor(cfg.wrist_cam_pos, device=d)
+        self.wrist_bias = torch.zeros(n, 1, 3, device=d)
         self.finished = 0                                               # episodes ended, for the success rate
         self.sums = {k: torch.zeros(n, device=d) for k in
                      ("progress", "success", "drop", "close_empty", "action_rate", "joint_speed", "other_off_tray")}
@@ -196,6 +198,17 @@ class SortEnv(DirectRLEnv):
             self.pend_due = torch.where(frame, delay, self.pend_due)
             self.pend_age_at_delivery = torch.where(frame, delay.float() * self.step_dt,
                                                     getattr(self, "pend_age_at_delivery", torch.zeros(n, device=d)))
+        if c.wrist_cam:                         # the gripper camera: fresh readings of every ball in its view
+            _, R, g = self._poses()
+            cam = g + R @ self.wrist_pos
+            rel = ((p - cam[:, None]) @ R)                     # (n, B, 3) in the gripper frame
+            dist = torch.linalg.norm(rel, dim=-1)
+            cos = rel[..., 2] / dist.clamp_min(1e-6)            # the camera looks along the gripper's z (the fingers)
+            lo, hi = c.wrist_cam_range_m
+            seen = (cos > math.cos(math.radians(c.wrist_cam_half_fov_deg))) & (dist > lo) & (dist < hi)
+            meas = p + self.wrist_bias + c.wrist_cam_noise_m * torch.randn_like(p)
+            self.read_pos = torch.where(seen[..., None], meas, self.read_pos)
+            self.read_age = torch.where(seen, torch.zeros_like(self.read_age), self.read_age)
 
     def _camera_reset(self, env_ids, p):
         """The camera saw the tray before the episode began: a reading of every ball, fresh."""
@@ -203,10 +216,11 @@ class SortEnv(DirectRLEnv):
         self.cam_bias[env_ids] = (torch.rand(m, 1, 3, device=d) * 2 - 1) * c.cam_bias_m
         lo, hi = c.cam_noise_m
         self.cam_noise[env_ids] = lo + (hi - lo) * torch.rand(m, 1, 1, device=d)
-        self.read_pos[env_ids] = p + self.cam_bias[env_ids] + self.cam_noise[env_ids] * torch.randn_like(p)
+        self.read_pos[env_ids] = p + self.cam_bias[env_ids] +             c.cam_start_noise_scale * self.cam_noise[env_ids] * torch.randn_like(p)
         self.read_age[env_ids] = 0.0
         self.pend_due[env_ids] = -1
         self.cam_phase[env_ids] = torch.randint(0, c.cam_period_steps, (m,), device=d)
+        self.wrist_bias[env_ids] = (torch.rand(m, 1, 3, device=d) * 2 - 1) * c.wrist_cam_bias_m
 
     def _student_obs(self, tcp, box, q, qd, jaw):
         i = torch.arange(self.num_envs, device=self.device)

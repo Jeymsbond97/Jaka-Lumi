@@ -171,7 +171,16 @@ class SortEnvCfg(DirectRLEnvCfg):
     cam_bias_m = 0.010                # a fixed error per episode, up to this on each axis
     cam_noise_m = (0.003, 0.005)      # and noise on every reading, its size drawn per episode
     cam_dropout = 0.05                # readings lost
+    cam_start_noise_scale = 1.0       # the first reading's noise times this (a steady look averages several frames)
     cam_hide_xy_m = 0.05              # no reading of a ball while the hand is above it within this, or holding it
+    # a camera on the gripper (a what-if: Lumi has none yet). It looks along the fingers from the Zimmer's side and
+    # sees the balls in a cone in front of it, every policy step, with a small error (its hand-eye calibration)
+    wrist_cam = False
+    wrist_cam_pos = (0.06, 0.0, 0.08)  # in the gripper body frame (m): on the Zimmer, beside the finger roots
+    wrist_cam_half_fov_deg = 35.0
+    wrist_cam_range_m = (0.04, 0.40)
+    wrist_cam_bias_m = 0.002
+    wrist_cam_noise_m = 0.002
     ball_mass_range = (0.8, 1.2)      # stage 4: each ball's mass times this, drawn at every reset
 
     # curriculum (docs/sorting/04 §6): starts at `stage`, moves on when the success rate passes `stage_up`
@@ -203,4 +212,20 @@ class SortDistillEnvCfg(SortEnvCfg):
     student_obs = True
     stage = 4
     stage_up = 2.0                    # stays at stage 4
+
+
+@configclass
+class SortDistillWristEnvCfg(SortDistillEnvCfg):
+    """The student with a camera on the gripper as well (what it would gain, before one is fitted)."""
+    wrist_cam = True
+
+
+@configclass
+class SortStudentRLEnvCfg(SortDistillEnvCfg):
+    """The student's own PPO training, without a new camera. As on the robot: the run starts from a steady look (the
+    skills take the median of 8 frames, so the first reading's noise is ~1/3), and there is time to try again (the
+    arm may be slow: 30 s an episode); a ball dropped off the tray is lost for good, so it costs more."""
+    episode_length_s = 30.0
+    cam_start_noise_scale = 0.35
+    rew_drop = -50.0
 
