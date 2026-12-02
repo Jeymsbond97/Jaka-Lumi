@@ -203,15 +203,16 @@ class Player:
         y, z = np.array([math.cos(self.yaw), math.sin(self.yaw), 0.0]), np.array([0.0, 0.0, -1.0])
         self.R_des = np.column_stack([np.cross(y, z), y, z])
         if self.student:
-            self.camera_reset()
+            self.camera_reset(keep_bias=True)
         return True
 
     # ---------- the camera, for the student (as rl/sorting/sort_env.py _camera) ----------
-    def camera_reset(self):
+    def camera_reset(self, keep_bias=False):
         cam = self.meta["camera"]
         p, _ = self.balls()
-        self.cam_bias = self.rng.uniform(-1, 1, 3) * cam["bias_m"]
-        self.cam_noise = self.rng.uniform(*cam["noise_m"])
+        if not keep_bias:
+            self.cam_bias = self.rng.uniform(-1, 1, 3) * cam["bias_m"]
+            self.cam_noise = self.rng.uniform(*cam["noise_m"])
         self.read_pos = p + self.cam_bias + self.meta.get("cam_start_noise_scale", 1.0) * self.cam_noise * \
             self.rng.standard_normal(p.shape)
         self.read_age = np.zeros(BALLS)
@@ -221,11 +222,12 @@ class Player:
     def camera_step(self):
         cam, dt = self.meta["camera"], self.meta["policy_dt"]
         self.read_age += dt
-        if self.pend_due == 0:
-            self.read_pos = np.where(self.pend_ok[:, None], self.pend_pos, self.read_pos)
-            self.read_age = np.where(self.pend_ok, self.pend_delay * dt, self.read_age)
         if self.pend_due >= 0:
             self.pend_due -= 1
+            if self.pend_due == 0:
+                self.read_pos = np.where(self.pend_ok[:, None], self.pend_pos, self.read_pos)
+                self.read_age = np.where(self.pend_ok, self.pend_delay * dt, self.read_age)
+                self.pend_due = -1
         self.cam_step += 1
         if self.cam_step % cam["period_steps"] == 0:
             p, _ = self.balls()
@@ -296,6 +298,7 @@ class Player:
         # release guard (plain code, as the other move checks): a ball held and lifted is let go only with the grasp
         # point over its box's opening, a margin inside the rim. The robot knows all of this without a camera: the
         # jaws stopped on a ball (AI_1), the hand's place (joints), the box (layout)
+        policy_a = a
         if self.guard and self.close_cmd and a[3] <= 0:
             tcp0, _ = self.tcp_pose()
             jaw = self.d.qpos[self.jaw_adr]
@@ -305,11 +308,12 @@ class Player:
             if holding and lifted and not inside:
                 a = a.copy(); a[3] = 1.0
                 self.guarded += 1
-        self.actions = a
+        self.actions = policy_a
         tcp, _ = self.tcp_pose()
         target = np.clip(tcp + a[:3] * mt["step_m"], mt["workspace_lo"], mt["workspace_hi"])
         idle = abs(self.jaw_cmd - self.jaw_goal) < 1e-9
-        want = a[3] > 0
+        db = mt.get("gripper_deadband", 0.0)
+        want = True if a[3] > db else False if a[3] < -db else self.close_cmd
         if idle and want != self.close_cmd:
             self.close_cmd = want
         self.jaw_goal = 0.0 if self.close_cmd else mt["jaw_open"]
@@ -408,7 +412,8 @@ def main():
     a = ap.parse_args()
     pl = Player(a.onnx, a.seed, a.video)
     pl.use_oracle = a.oracle
-    pl.guard = a.release_guard
+    pl.guard = a.release_guard or bool(pl.meta.get("release_guard")) and not a.oracle
+    pl.guard_margin = pl.meta.get("release_margin", 0.02)
     kinds = ("scattered", "row", "heap", "pairs", "spread") if a.layouts == "all" else (a.layouts,)
     results, t0 = [], time.time()
     if a.trays:
