@@ -163,6 +163,13 @@ class SortEnvCfg(DirectRLEnvCfg):
 
     events: SortEventCfg = SortEventCfg()
 
+    # release guard: with it, a held and lifted ball is let go only over its box's opening, this far inside the rim
+    release_guard = False
+    release_margin = 0.02
+    gripper_deadband = 0.0            # |gripper action| below this keeps the gripper as it is
+    box_progress_margin = 0.0         # progress reward for "over the box" / "let go in the box" only this far inside
+    scatter_drop = True               # the scattered layout drops its balls from 5-15 cm and lets them roll
+
     # the student (docs/sorting/04 §8): off for the teacher's PPO training
     student_obs = False
     student_observation_space = 39
@@ -228,4 +235,9 @@ class SortStudentRLEnvCfg(SortDistillEnvCfg):
     episode_length_s = 30.0
     cam_start_noise_scale = 0.35
     rew_drop = -50.0
+    release_guard = True
+    gripper_deadband = 0.3
+    box_progress_margin = 0.025       # the ball's radius and a little: at the rim there is nothing to gain
+    scatter_drop = False              # the robot looks at balls that lie still (sort.py takes steady balls only)
+    gamma = 0.995                     # slow is fine: less hurry than the teacher's 0.99
 
