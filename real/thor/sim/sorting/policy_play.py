@@ -52,6 +52,7 @@ class Player:
         self.rng = np.random.default_rng(seed)
         self.frames, self.video = [], video
         self.use_oracle, self.phase = False, 0
+        self.guard, self.guard_margin, self.guarded = False, 0.02, 0
         if video:
             self.renderer = mujoco.Renderer(m, 720, 1280)
             self.cam = m.camera("overview").id
@@ -211,7 +212,8 @@ class Player:
         p, _ = self.balls()
         self.cam_bias = self.rng.uniform(-1, 1, 3) * cam["bias_m"]
         self.cam_noise = self.rng.uniform(*cam["noise_m"])
-        self.read_pos = p + self.cam_bias + self.cam_noise * self.rng.standard_normal(p.shape)
+        self.read_pos = p + self.cam_bias + self.meta.get("cam_start_noise_scale", 1.0) * self.cam_noise * \
+            self.rng.standard_normal(p.shape)
         self.read_age = np.zeros(BALLS)
         self.pend_due, self.cam_step = -1, int(self.rng.integers(0, cam["period_steps"]))
         self.h = np.zeros((1, 1, 128), np.float32)
@@ -291,6 +293,18 @@ class Player:
         else:
             o = self.obs()
             a = np.clip(self.oracle(o) if self.use_oracle else self.pol.run(None, {self.inp: o[None]})[0][0], -1, 1)
+        # release guard (plain code, as the other move checks): a ball held and lifted is let go only with the grasp
+        # point over its box's opening, a margin inside the rim. The robot knows all of this without a camera: the
+        # jaws stopped on a ball (AI_1), the hand's place (joints), the box (layout)
+        if self.guard and self.close_cmd and a[3] <= 0:
+            tcp0, _ = self.tcp_pose()
+            jaw = self.d.qpos[self.jaw_adr]
+            holding = jaw > 0.0015 and abs(self.jaw_cmd - self.jaw_goal) < 1e-9
+            lifted = tcp0[2] > mt["tray_floor_z"] + 0.06
+            inside = np.all(np.abs(tcp0[:2] - self.box_xy[self.box]) <= np.array(mt["box_inner_half"]) - self.guard_margin)
+            if holding and lifted and not inside:
+                a = a.copy(); a[3] = 1.0
+                self.guarded += 1
         self.actions = a
         tcp, _ = self.tcp_pose()
         target = np.clip(tcp + a[:3] * mt["step_m"], mt["workspace_lo"], mt["workspace_hi"])
@@ -365,7 +379,8 @@ class Player:
             return "drop"
         return None
 
-    def episode(self, max_steps=150):
+    def episode(self, max_steps=None):
+        max_steps = max_steps or int(self.meta.get("episode_s", 15.0) / self.meta["policy_dt"])
         self.phase = 0
         for k in range(max_steps):
             r = self.step()
@@ -381,14 +396,57 @@ def main():
     ap.add_argument("--layouts", default="spread", help="spread | all (scattered, row, heap, pairs, spread)")
     ap.add_argument("--max-balls", type=int, default=1)
     ap.add_argument("--sort-all", action="store_true", help="six balls, episodes until the tray is empty (a demo)")
+    ap.add_argument("--trays", type=int, default=0,
+                    help="whole trays: this many times 1-6 balls in a random layout are sorted until the tray is empty "
+                         "or nothing more goes (a ball missed is tried again, as the robot's run does); counts balls")
+    ap.add_argument("--tries", type=int, default=3, help="--trays: episodes in a row without a ball sorted before giving up")
+    ap.add_argument("--release-guard", action="store_true",
+                    help="a held, lifted ball is let go only over its box's opening (2 cm inside the rim)")
     ap.add_argument("--video", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--oracle", action="store_true", help="the scripted controller instead of the policy")
     a = ap.parse_args()
     pl = Player(a.onnx, a.seed, a.video)
     pl.use_oracle = a.oracle
+    pl.guard = a.release_guard
     kinds = ("scattered", "row", "heap", "pairs", "spread") if a.layouts == "all" else (a.layouts,)
     results, t0 = [], time.time()
+    if a.trays:
+        tot = dict(balls=0, sorted=0, wrong=0, lost=0, left=0, episodes=0, cleared=0)
+        steps = int(pl.meta.get("episode_s", 15.0) / pl.meta["policy_dt"])
+        for tr in range(a.trays):
+            pl.reset(kinds[tr % len(kinds)], int(pl.rng.integers(1, 7)))
+            start = pl.active.copy()
+            fails = 0
+            while fails < a.tries:
+                res, _ = pl.episode(max_steps=steps)
+                tot["episodes"] += 1
+                fails = 0 if res == "success" else fails + 1
+                if not pl.next_ball():
+                    break
+            p, _ = pl.balls()
+            done = 0
+            for i in np.flatnonzero(start):
+                box = 0 if pl.is_red[i] else 1
+                low = p[i, 2] < pl.meta["box_rim_z"]
+                tot["balls"] += 1
+                if pl.in_box(p[i, :2], box) and low:
+                    tot["sorted"] += 1
+                    done += 1
+                elif pl.in_box(p[i, :2], 1 - box) and low:
+                    tot["wrong"] += 1
+                elif pl.on_tray(p[i, :2]):
+                    tot["left"] += 1
+                else:
+                    tot["lost"] += 1
+            tot["cleared"] += int(done == int(start.sum()))
+        lo, hi = wilson(tot["sorted"], tot["balls"])
+        print(f"MuJoCo whole trays: {tot['sorted']} of {tot['balls']} balls in their box = "
+              f"{100 * tot['sorted'] / tot['balls']:.1f} % (95 % interval {100 * lo:.1f}-{100 * hi:.1f} %); "
+              f"wrong box {tot['wrong']}, lost off the tray {tot['lost']}, left on the tray {tot['left']}; "
+              f"{tot['cleared']} of {a.trays} trays fully sorted; {tot['episodes'] / max(tot['balls'], 1):.2f} "
+              f"episodes a ball; {time.time() - t0:.0f} s", flush=True)
+        return
     if a.sort_all:
         pl.reset("spread", 6)
         while len(results) < 12:
