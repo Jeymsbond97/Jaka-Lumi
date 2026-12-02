@@ -25,3 +25,25 @@ gym.register(
         "default_agent": "rsl_rl",
     },
 )
+
+gym.register(
+    id="Lumi-Sort-Distill-Wrist-v0",
+    entry_point=f"{__name__}.sort_env:SortEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.sort_env_cfg:SortDistillWristEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_distillation_cfg:SortDistillationRunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Lumi-Sort-StudentRL-v0",
+    entry_point=f"{__name__}.sort_env:SortEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.sort_env_cfg:SortStudentRLEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_student_ppo_cfg:SortStudentPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
