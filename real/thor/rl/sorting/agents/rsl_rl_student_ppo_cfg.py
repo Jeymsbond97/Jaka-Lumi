@@ -14,7 +14,8 @@ class SortStudentPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     max_iterations = 1500
     save_interval = 100
     experiment_name = "lumi_sort_student_rl"
-    obs_groups = {"actor": ["student"], "critic": ["policy"]}
+    # the critic sees the truth and what the student sees (so it can value a wrong or stale reading)
+    obs_groups = {"actor": ["student"], "critic": ["policy", "student"]}
     actor = RslRlRNNModelCfg(                  # as the distilled student (agents/rsl_rl_distillation_cfg.py)
         hidden_dims=[256, 128, 64],
         activation="elu",
@@ -34,7 +35,7 @@ class SortStudentPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         num_mini_batches=4,
         learning_rate=3.0e-4,
         schedule="adaptive",
-        gamma=0.99,
+        gamma=0.995,
         lam=0.95,
         desired_kl=0.01,
         max_grad_norm=1.0,
