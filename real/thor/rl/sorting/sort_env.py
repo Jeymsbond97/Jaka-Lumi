@@ -134,7 +134,19 @@ class SortEnv(DirectRLEnv):
         self.target = torch.max(torch.min(tcp + self.actions[:, :3] * self.cfg.step_m, self.hi), self.lo)
         # the Zimmer takes a new command only when the last stroke has ended
         idle = (self.jaw_cmd - self.jaw_goal).abs() < 1e-6
-        want_close = self.actions[:, 3] > 0.0
+        # a deadband: a command near zero keeps the gripper as it is (a stroke cannot be undone)
+        db = self.cfg.gripper_deadband
+        want_close = torch.where(self.actions[:, 3] > db, torch.ones_like(self.close_cmd),
+                                 torch.where(self.actions[:, 3] < -db, torch.zeros_like(self.close_cmd), self.close_cmd))
+        if self.cfg.release_guard:
+            # release guard (plain code, as the other move checks): a held, lifted ball is let go only with the grasp
+            # point over its box's opening, a margin inside the rim. Needs no camera: the jaws stopped on a ball
+            # (AI_1), the hand's place (joints), the box (layout)
+            jaw = self.robot.data.joint_pos.torch[:, self.jaw_ids[0]]
+            holding = self.close_cmd & idle & (jaw > 0.0015)
+            lifted = tcp[:, 2] > self.cfg.tray_floor_z + 0.06
+            inside = ((tcp[:, :2] - self.box_xy[self.box_id]).abs() <= self.box_h - self.cfg.release_margin).all(-1)
+            want_close = want_close | (holding & lifted & ~inside)
         start = idle & (want_close != self.close_cmd)
         self.close_empty_now = start & want_close
         self.close_cmd = torch.where(start, want_close, self.close_cmd)
@@ -178,13 +190,14 @@ class SortEnv(DirectRLEnv):
         some readings lost. Between readings the last one is held and ages."""
         c, n, d = self.cfg, self.num_envs, self.device
         self.read_age += self.step_dt
+        self.pend_due = torch.where(self.pend_due >= 0, self.pend_due - 1, self.pend_due)
         due = self.pend_due == 0
         if due.any():
             upd = due[:, None] & self.pend_ok
             self.read_pos = torch.where(upd[..., None], self.pend_pos, self.read_pos)
             delay = torch.full_like(self.read_age, 0.0)
             self.read_age = torch.where(upd, (self.pend_age_at_delivery[:, None] + delay), self.read_age)
-        self.pend_due = torch.where(self.pend_due >= 0, self.pend_due - 1, self.pend_due)
+        self.pend_due = torch.where(due, torch.full_like(self.pend_due, -1), self.pend_due)
         frame = (self.episode_length_buf + self.cam_phase) % c.cam_period_steps == 0
         if frame.any():
             meas = p + self.cam_bias + self.cam_noise * torch.randn_like(p)
@@ -299,7 +312,8 @@ class SortEnv(DirectRLEnv):
         box_d = torch.linalg.norm(ball[:, :2] - self.box_xy[self.box_id], dim=-1)
         in_target = self._in_box(ball[:, :2], self.box_id)
         in_other = self._in_box(ball[:, :2], 1 - self.box_id)
-        above_box = held & in_target & (ball[:, 2] > c.box_rim_z)
+        in_deep = ((ball[:, :2] - self.box_xy[self.box_id]).abs() <= self.box_h - c.box_progress_margin).all(-1)
+        above_box = held & in_deep & (ball[:, 2] > c.box_rim_z)
         settled = bvel.norm(dim=-1) < 0.2
         if self.stage == 1:
             success = lifted
@@ -321,7 +335,7 @@ class SortEnv(DirectRLEnv):
         reach_phi = 0.5 * (1 - torch.tanh(torch.linalg.norm(tcp - ball, dim=-1) / 0.1))
         hold_phi = 1.0 + lift_frac + 2.0 * lift_frac * (1 - torch.tanh(box_d / 0.15)) + above_box.float()
         # a ball let go over its box keeps the top value while it falls in: letting go there is not a loss
-        phi = torch.where(held, hold_phi, torch.where(in_target,
+        phi = torch.where(held, hold_phi, torch.where(in_deep,
                                                       torch.full_like(hold_phi, 4.5), reach_phi))
         shaping = torch.where(self.fresh, torch.zeros_like(phi), c.gamma * phi - self.phi_prev)
         self.phi_prev = phi
@@ -421,7 +435,8 @@ class SortEnv(DirectRLEnv):
         act_b.scatter_(1, perm, act)
         rest = self.cfg.tray_floor_z + BALL_R + 0.0005
         z = torch.full((m, MAX_BALLS), rest, device=d)
-        z += torch.where((kind == layouts.SCATTERED)[:, None], 0.05 + 0.10 * torch.rand(m, MAX_BALLS, device=d),
+        z += torch.where((kind == layouts.SCATTERED)[:, None] & self.cfg.scatter_drop,
+                         0.05 + 0.10 * torch.rand(m, MAX_BALLS, device=d),
                          torch.zeros_like(z))
         for i, b in enumerate(self.balls):
             pos = torch.stack([xy_b[:, i, 0], xy_b[:, i, 1], z[:, i]], -1)
