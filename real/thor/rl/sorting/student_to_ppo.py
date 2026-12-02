@@ -9,6 +9,25 @@ import sys
 
 import torch
 
+
+def pad_critic(ckpt, extra, out):
+    """The critic of a PPO checkpoint widened by `extra` observations (appended, weights zero): it values states as
+    before and can learn to use the new inputs. Used when the critic starts seeing the student's view too."""
+    c = torch.load(ckpt, map_location="cpu", weights_only=False)
+    cr = c["critic_state_dict"]
+    for k, fill in (("obs_normalizer._mean", 0.0), ("obs_normalizer._var", 1.0), ("obs_normalizer._std", 1.0)):
+        cr[k] = torch.cat([cr[k], torch.full((1, extra), fill)], 1)
+    cr["mlp.0.weight"] = torch.cat([cr["mlp.0.weight"], torch.zeros(cr["mlp.0.weight"].shape[0], extra)], 1)
+    c["optimizer_state_dict"]["state"] = {}     # Adam's moments were for the old shapes: it starts them again
+    c["iter"] = 0
+    torch.save(c, out)
+    print("wrote", out)
+
+
+if len(sys.argv) > 1 and sys.argv[1] == "pad-critic":       # student_to_ppo.py pad-critic <in.pt> <extra> <out.pt>
+    pad_critic(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+    sys.exit(0)
+
 student, teacher, fresh, out = sys.argv[1:5]
 s = torch.load(student, map_location="cpu", weights_only=False)
 t = torch.load(teacher, map_location="cpu", weights_only=False)
