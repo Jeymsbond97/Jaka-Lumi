@@ -664,12 +664,13 @@ def _nearest(m):
 
 
 def _in_range(now):
-    """Everyone either camera sees now PASSER_MIN_M..PASSER_M away: [(bearing, distance, look, face)], nearest first."""
+    """Everyone either camera sees now PASSER_MIN_M..PASSER_M away, not those behind the door's glass (they are
+    greeted when they come in): [(bearing, distance, look, face, behind the door)], nearest first."""
     out = []
     for cam in CAMERAS:
         s = _seen[cam]
         if now - s["t"] < CLOSE_FRESH_S:
-            out += [p for p in s.get("people", []) if PASSER_MIN_M <= p[1] <= PASSER_M]
+            out += [p for p in s.get("people", []) if PASSER_MIN_M <= p[1] <= PASSER_M and not any(p[4:5])]
     return sorted(out, key=lambda p: p[1])
 
 

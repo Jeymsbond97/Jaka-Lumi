@@ -386,6 +386,12 @@ arm["at"] = "look"
 done.clear()
 said.clear()
 
+# people behind the door's glass are not waved at as someone new in the room
+g._seen["head"].update(t=time.time(), people=[(-20.0, 4.5, A, None, True), (10.0, 3.0, B, None, False)])
+assert [p[0] for p in g._in_range(time.time())] == [10.0]
+g._seen["head"].update(t=0.0, people=[])
+g.DOOR = real_door
+
 # keep alive on the way (Wave on, lumi.Patrol): due KEEP_QUIET_S after the last swing of any kind, not with someone by
 # the arm; IDLE_SWINGS swings toward the nearest person at any distance, else the front, only with the hand up
 g._st["any_wave"] = 2000.0
