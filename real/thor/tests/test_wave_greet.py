@@ -61,7 +61,7 @@ g._head_yaw = lambda: 0.0
 g._too_close = lambda: False
 g._waver = lambda: waver["w"]
 said = []
-g._say = lambda lines, lang: said.append(lines[0][lang])
+g._say = lambda lines, lang, always=False: said.append(lines[0][lang])
 switch = {"on": True, "free": True}
 g._on, g._free = (lambda: switch["on"]), (lambda: switch["free"])
 g._off = lambda: switch.update(on=False)
@@ -350,6 +350,41 @@ g.DOOR = None
 t = walk([-1.0, -0.2, 0.6, 1.0, 1.3], 5900.0)                           # no door: nobody comes in
 assert not came_in(t) and not g._behind_door(door_spot(-1.5))
 g.DOOR = ((0.84, 3.63), (1.94, 1.61))
+
+# Welcome, the hand held: someone comes in: a hello (with talk off too) and IDLE_SWINGS swings to them; with someone
+# by the arm only the hello
+fresh()
+arm["at"] = "wave_start"
+g._st.update(up=True, held=True, held_at=0.0, last_wave=0.0, people_wave=0.0, idle_at=0.0, owed=0)
+real_home, g._home = g._home, (lambda: True)
+real_idle2, g._idle = g._idle, (lambda: False)
+real_new2, g._new_passer = g._new_passer, (lambda now=None: None)
+real_mark2, g._mark_passed = g._mark_passed, (lambda now=None: None)
+g._someone_within = lambda m: False
+g._door_in.update(t=6000.0, bearing=-20.0, d=2.5, said=False)
+run(6000.5, 6002.0)
+assert said and said[0] in sum(g.wave_lines.DOOR, ()), said
+assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done
+done.clear()
+said.clear()
+run(6002.5, 6010.0)
+assert done == [] and said == [], (done, said)                          # once
+g._someone_within = lambda m: True
+g._door_in.update(t=6020.0, bearing=-20.0, d=2.5, said=False)
+run(6020.5, 6022.0)
+assert len(said) == 1 and "swing" not in done, (said, done)
+g._someone_within = lambda m: False
+g._home = lambda: False                                                 # in a talk, or Welcome off: nothing
+g._door_in.update(t=6030.0, bearing=-20.0, d=2.5, said=False)
+done.clear()
+said.clear()
+run(6030.5, 6032.0)
+assert done == [] and said == [], (done, said)
+g._home, g._idle, g._new_passer, g._mark_passed = real_home, real_idle2, real_new2, real_mark2
+g._door_in.update(t=0.0, said=True)
+arm["at"] = "look"
+done.clear()
+said.clear()
 
 # keep alive on the way (Wave on, lumi.Patrol): due KEEP_QUIET_S after the last swing of any kind, not with someone by
 # the arm; IDLE_SWINGS swings toward the nearest person at any distance, else the front, only with the hand up

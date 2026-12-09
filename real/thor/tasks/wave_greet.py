@@ -336,10 +336,11 @@ def _bg(fn, *args):
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
-def _say(lines, lang):
+def _say(lines, lang, always=False):
     """One line of `lines` in language 0 (English) / 1 (Korean), in the background; skipped while Lumi speaks and
-    when talk is not allowed (only Wave / Welcome on: Lumi only waves, owner 2026-11-16)."""
-    if not _talk():
+    when talk is not allowed (only Wave / Welcome on: Lumi only waves, owner 2026-11-16) unless `always` (the hello
+    for someone who comes in through the door, owner 2026-12-09)."""
+    if not (always or _talk()):
         return
 
     def run():
@@ -839,6 +840,13 @@ def step(now):
             st["held_at"] = now
             if arm_route.where() not in (wave.START, wave.SWING):
                 st["up"] = st["held"] = False    # an order moved the arm meanwhile (Welcome raises it again)
+            elif _home() and (e := _door_entry(now)) is not None:
+                log(f"Welcome: someone came in through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: hello")
+                _say(wave_lines.DOOR, random.randrange(2), True)     # every time someone comes in, known or not
+                if not _someone_within(IDLE_CLEAR_M):               # (owner, 2026-12-09); the swings only with
+                    _held_swings(e[0], _home)                       # nobody by the arm
+                _mark_passed()
+                st["people_wave"] = st["idle_at"] = now
             elif _home() and not _someone_within(IDLE_CLEAR_M) and (p := _new_passer()) is not None:
                 log(f"Welcome: someone new at {p[0]:+.0f} deg, {p[1]:.1f} m: a wave")
                 _held_swings(p[0], _home)
