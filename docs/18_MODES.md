@@ -9,7 +9,7 @@ when all four are off (the hand comes down first). Owner's rules of 2026-11-16.
 | **Greeter** | Stays where it is and does everything except going somewhere: greets people who come close, talks, answers, sings, arm moves, "look at me". An order to go somewhere is refused ("switch on Patrol"). |
 | **Patrol** | Everything Greeter does, plus drives and whole tasks (go to a point, routes and loops, fetch, missions). |
 | **Wave** | Alone: the hand is always up in `wave_start` (also on drives, e.g. a dashboard loop of markers); a new person 0.8 to 6 m on the way: stop, 3 waves, drive on (each person once, until they leave the cameras' view); someone waving 1 to 5 m: turn to them and wave back while they wave; keep alive. Near home on the way to the charger it ignores people. With Greeter or Patrol on too: it only answers people who wave (on a drive it stops, raises the hand, waves, lowers it slowly to look, drives on); no waves at everyone, no keep alive. |
-| **Welcome** | Only on the charger (it can't be switched on elsewhere): says hello aloud and waves every time someone comes in through the door it faces (`DOOR`), waves without a word at each new person 0.8 to 6 m in the room (each once), waves back at people who wave 1 to 5 m, keep alive. |
+| **Welcome** | Only on the charger (it can't be switched on elsewhere): says hello aloud and waves every time someone comes in through the door it faces (`DOOR`), says goodbye aloud and waves every time someone leaves through it, answers a spoken goodbye aloud, waves without a word at each new person 0.8 to 6 m in the room (each once), waves back at people who wave 1 to 5 m and greets them aloud, keep alive. |
 
 **The hand:** on the charger it rests up in `wave_start`, with or without Welcome, and the next moves start from
 there. Wave alone: always up. Greeter or Patrol on (also with Wave): a drive starts by lowering it slowly to `look`,
@@ -18,12 +18,22 @@ and the drive and its orders go on from `look`.
 **The door** (owner, 2026-12-09): on its charger Lumi faces the glass door. Someone first seen in the doorway or behind
 the glass who then stands 0.9 m inside came in: a short hello aloud ("Hello, welcome!" / "안녕하세요, 어서 오세요!",
 English or Korean at random) and 3 waves, every time, also for someone who was in before; a group coming in together
-gets one hello. People leaving, walking past inside or seen outside through the glass get none, and people behind
+gets one hello. People walking past inside or seen outside through the glass get none, and people behind
 the glass are not waved at as new people. The door's place is measured from the charger: measure it again when the
 charger or the way Lumi stands on it changes.
 
-**Talk:** with only Wave and/or Welcome on, Lumi does not talk (but for the hello at the door), take wake words or
-orders; it only waves. With Greeter
+**Leaving** (owner, 2026-12-09): someone who was 0.9 m inside and reaches the door line (0.1 m, `DOOR_LEAVE_M`) within
+the door is leaving, whether they look back or not: a short goodbye aloud at once ("Goodbye, see you again!" /
+"안녕히 가세요, 또 오세요!", one of ten, English or Korean at random) and 3 waves, every time. Someone the cameras lose
+in the doorway within 4 s of being that far inside left too (the door hides them). Someone who walks to the door and
+stands there inside, or turns back, gets none; someone who comes in and turns round to leave gets the hello and the
+goodbye. A goodbye said aloud near Lumi ("Bye!", "See you tomorrow", "안녕히 계세요", "수고하세요", "먼저 가보겠습니다";
+a short sentence, no wake word) is answered with a goodbye in the language it was said in, when Lumi sees someone.
+One goodbye per 6 s: a group leaving together, and someone who says goodbye and then walks out, get one.
+
+**Talk:** with only Wave and/or Welcome on, Lumi does not talk, take wake words or orders; it only waves. But
+Welcome on the charger says its hello and goodbye at the door, answers a spoken goodbye and greets someone who waves
+aloud (its long-wave jokes only with Greeter or Patrol on). With Greeter
 or Patrol on too, it greets, talks and does orders; a conversation comes first and the waving waits. Called while
 driving (Greeter or Patrol), it stops, talks, and drives on to the same place after the conversation.
 
