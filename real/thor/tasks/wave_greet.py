@@ -86,6 +86,16 @@ DOOR_TRACK_S = 1.5           # s a person may be missed by a camera and still be
 DOOR_SAME_S = 3.0            # s after someone came in that others coming in are the same arrival: one hello for a
                              # group, and one for the two cameras seeing the same person (estimate)
 DOOR_FRESH_S = 6.0           # s an arrival waits for its hello (the swings for someone else take ~5 s), then it is late
+DOOR_LEAVE_M = 0.1           # m inside the door line at most that someone from the room (DOOR_IN_M inside before)
+                             # reaches, within the door: they are leaving. At the line and not at DOOR_OUT_M, so that
+                             # someone who walks to the door and stands there inside is not leaving; 0.8 m from
+                             # DOOR_IN_M, 4x the depth's +-0.2 m, so an arrival is not a leave (estimate, to tune live)
+DOOR_LEAVE_S = 4.0           # s at most from DOOR_IN_M inside to the doorway (DOOR_OUT_M) where a camera loses them for
+                             # that to be a leave: the door or its frosted band hid them (estimate, to tune live)
+DOOR_BYE_SAME_S = 6.0        # s after a goodbye without a second one: a group leaving together, the two cameras seeing
+                             # the same person, and someone who says goodbye and then walks out (estimate, to tune live)
+DOOR_BYE_FRESH_S = 3.0       # s a leave waits for its goodbye (swings for someone else run), then they are gone and
+                             # nothing is said (estimate, to tune live)
 GREET_SWINGS = 3             # swings at least for someone who starts waving, more while they go on (owner: one too few)
 IDLE_CLEAR_M = 0.8           # m; nobody this near in either camera when such a wave starts (one coming closer while the
                              # arm goes up still stops it: _too_close); owner 2026-11-16 (was 1.0): the hand is already
@@ -101,6 +111,8 @@ _seen = {c: {"t": 0.0, "wavers": []} for c in CAMERAS}   # wavers: [(bearing deg
                                                           # distance m)] in that camera, nearest first
 _door_tracks = {c: [] for c in CAMERAS}   # people each camera follows near the door (_door_look)
 _door_in = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}   # the last arrival through the door
+_door_out = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}  # the last leave through the door
+_bye_said = {"t": 0.0}               # when the last goodbye was said, for a leave or for a spoken goodbye (_bye)
 _met = reid.People()                 # people greeted (introduced to), forgotten GONE_S after they leave the view
 _passed = reid.People()              # people a drive already stopped and waved at (each once), forgotten the same way
 _drive_wave = threading.Lock()       # held while a drive's swings run (passer_wave, keep_alive_wave): no new drive then
@@ -248,12 +260,20 @@ def _door_look(cam, spots, now):
     """One look of camera `cam` at the people near the door, `spots` [(bearing, distance, floor spot)]: each is
     followed from look to look (the nearest spot within DOOR_TRACK_M). Someone first seen in the doorway or behind the
     glass who is DOOR_IN_M inside within DOOR_ENTER_S of the doorway came in (_door_in, once per DOOR_SAME_S).
-    Someone first seen inside the room never does: people leaving, or walking past the door inside."""
+    Someone first seen inside the room never does: people leaving, or walking past the door inside.
+    Someone who was DOOR_IN_M inside (seen there first, or come in) and reaches DOOR_LEAVE_M within the door leaves
+    (_door_left), also when the camera loses them in the doorway at most DOOR_LEAVE_S after they were that far inside;
+    not someone who stays in the doorway inside, walks past the door inside or was only ever seen outside."""
     if DOOR is None:
         return
     (ax, ay), (bx, by) = DOOR
     length = math.hypot(bx - ax, by - ay)
-    tracks = [k for k in _door_tracks[cam] if now - k["t"] < DOOR_TRACK_S]
+    tracks = []
+    for k in _door_tracks[cam]:
+        if now - k["t"] < DOOR_TRACK_S:
+            tracks.append(k)
+        elif k["at_door"] and k["room_t"] and k["t"] - k["room_t"] <= DOOR_LEAVE_S:
+            _door_left(k, now)                   # last seen in the doorway on the way out: the door hides them
     free = list(tracks)
     for bearing, d, spot in spots:
         s, along = _door_side(spot)
@@ -261,17 +281,30 @@ def _door_look(cam, spots, now):
         k = min(free, key=lambda k: math.dist(k["spot"], spot), default=None)
         if k is None or math.dist(k["spot"], spot) > DOOR_TRACK_M:
             tracks.append({"spot": spot, "t": now, "from_door": at_door, "door_t": now if at_door else 0.0,
-                           "in": False})
+                           "in": False, "at_door": at_door, "bearing": bearing, "d": d,
+                           "room_t": now if s >= DOOR_IN_M else 0.0})    # room_t: last DOOR_IN_M inside (0: never)
             continue
         free.remove(k)
-        k.update(spot=spot, t=now)
+        k.update(spot=spot, t=now, at_door=at_door, bearing=bearing, d=d)
+        if s >= DOOR_IN_M:
+            k["room_t"] = now
         if at_door:
             k["door_t"] = now
+            if k["room_t"] and s <= DOOR_LEAVE_M:
+                _door_left(k, now)
         elif k["from_door"] and not k["in"] and s >= DOOR_IN_M and now - k["door_t"] <= DOOR_ENTER_S:
             k["in"] = True
             if now - _door_in["t"] > DOOR_SAME_S:
                 _door_in.update(t=now, bearing=bearing, d=d, said=False)
     _door_tracks[cam] = tracks
+
+
+def _door_left(k, now):
+    """The person followed as `k` went out through the door: a goodbye is due (_door_out, once per DOOR_BYE_SAME_S: a
+    group, the two cameras). From here on they are someone at the door: turning round, they come in anew."""
+    k.update({"from_door": True, "door_t": now, "in": False, "room_t": 0.0})
+    if now - _door_out["t"] > DOOR_BYE_SAME_S:
+        _door_out.update(t=now, bearing=k["bearing"], d=k["d"], said=False)
 
 
 def _door_entry(now):
@@ -280,6 +313,14 @@ def _door_entry(now):
         return None
     _door_in["said"] = True
     return (_door_in["bearing"], _door_in["d"]) if now - _door_in["t"] <= DOOR_FRESH_S else None
+
+
+def _door_exit(now):
+    """(bearing, distance) of someone who just left through the door and got no goodbye yet, once; else None."""
+    if _door_out["said"]:
+        return None
+    _door_out["said"] = True
+    return (_door_out["bearing"], _door_out["d"]) if now - _door_out["t"] <= DOOR_BYE_FRESH_S else None
 
 
 def _known(look, face, now):
@@ -338,8 +379,9 @@ def _bg(fn, *args):
 
 def _say(lines, lang, always=False):
     """One line of `lines` in language 0 (English) / 1 (Korean), in the background; skipped while Lumi speaks and
-    when talk is not allowed (only Wave / Welcome on: Lumi only waves, owner 2026-11-16) unless `always` (the hello
-    for someone who comes in through the door, owner 2026-12-09)."""
+    when talk is not allowed (only Wave / Welcome on: Lumi only waves, owner 2026-11-16) unless `always` (Welcome at
+    home: the hello for someone who comes in through the door, the goodbye, the greeting of someone who waves; owner
+    2026-12-09)."""
     if not (always or _talk()):
         return
 
@@ -354,6 +396,24 @@ def _say(lines, lang, always=False):
         finally:
             _speaking.release()
     _bg(run)
+
+
+def _bye(lang, now):
+    """A goodbye aloud in language `lang`, with only Welcome on too (owner, 2026-12-09). False, and nothing said, when
+    one was said at most DOOR_BYE_SAME_S ago: who says goodbye and walks out is heard and then seen leaving."""
+    if now - _bye_said["t"] <= DOOR_BYE_SAME_S:
+        return False
+    _bye_said["t"] = now
+    _say(wave_lines.BYE, lang, True)
+    return True
+
+
+def heard_bye(lang, now=None):
+    """Someone said goodbye (assistant/lumi.py check_wake): Welcome at home answers aloud in their language `lang` (0
+    English, 1 Korean), only with someone in either camera's view (a goodbye heard in an empty room is not a person
+    at the door). True when it answered."""
+    now = time.time() if now is None else now
+    return _home() and _nearest_any(now) is not None and _bye(lang, now)
 
 
 def _turn_head(yaw, pitch=None):
@@ -469,7 +529,7 @@ def _greet(w, lang):
     log(f"someone waves at {bearing:+.0f} deg: arm up")
     _busy.set()
     _head_to(bearing)
-    _say(_greeting(w), lang)
+    _say(_greeting(w), lang, _home())    # Welcome at home greets who waves aloud, alone too (owner, 2026-12-09)
     _up(route)
     for _ in range(GREET_SWINGS):        # even if they stopped while the arm went up
         _swing()
@@ -776,7 +836,7 @@ def _down(waist=None, arm_to=None, speed=None, lower=True):
 _st = {"up": False, "last_wave": 0.0, "lang": 0, "next_joke": 0.0, "free": False, "free_at": 0.0, "refused_until": 0.0,
        "waist_out": False, "follow_at": 0.0, "swing_at": 0.0,
        "swing_end": 0.0, "idle_at": 0.0, "held": False, "held_at": 0.0, "owed": 0, "people_wave": 0.0, "any_wave": 0.0,
-       "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0}   # held: the hand kept up on the charger
+       "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0, "bye": None}   # held: the hand kept up on the charger
                                                                           # (_idle_wave)                     # swing_end: when the swings sent so far should be done                    # waist_out: the way back to the front was blocked, tried again later
 
 
@@ -797,6 +857,9 @@ def step(now):
     if not st["up"] and now - st["home_at"] >= HOME_CHECK_S:
         st["home_at"] = now
         _back_to_start(now)
+    if (e := _door_exit(now)) is not None and _home() and _bye(random.randrange(2), now):
+        log(f"Welcome: someone left through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: goodbye")   # said at once,
+        st["bye"] = (e[0], now)          # they are out of hearing in a second or two; the swings when the hand is held
     w = _waver()
     new = bool(w) and now - st["last_wave"] > NEW_WAVE_S
     if new:
@@ -822,7 +885,7 @@ def step(now):
             st["refused_until"] = now + REFUSED_S
     elif w or st["owed"] > 0:            # they stopped: the swings owed still run
         if w and new:
-            _say(_greeting(w), st["lang"])
+            _say(_greeting(w), st["lang"], _home())
         elif w and now > st["next_joke"]:
             _say(wave_lines.LONG, st["lang"])
             st["next_joke"] = now + JOKE_EVERY_S
@@ -848,6 +911,11 @@ def step(now):
                     _held_swings(e[0], _home)                       # nobody by the arm
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
+            elif st["bye"] is not None and _home():                 # the goodbye was said (above): the swings to
+                (b, t), st["bye"] = st["bye"], None                 # the one who left, like the hello's
+                if now - t <= DOOR_FRESH_S and not _someone_within(IDLE_CLEAR_M):
+                    _held_swings(b, _home)
+                    st["people_wave"] = st["idle_at"] = now
             elif _home() and not _someone_within(IDLE_CLEAR_M) and (p := _new_passer()) is not None:
                 log(f"Welcome: someone new at {p[0]:+.0f} deg, {p[1]:.1f} m: a wave")
                 _held_swings(p[0], _home)
