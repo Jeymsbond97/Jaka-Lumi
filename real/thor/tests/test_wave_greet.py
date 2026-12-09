@@ -2,6 +2,7 @@
 waving detector (vision/waving.py) on the recordings of vision/wave_record.py when they are here (tests/data/waves,
 local only: people in the pictures): python tests/test_wave_greet.py"""
 import json
+import math
 from pathlib import Path
 import time
 
@@ -284,6 +285,32 @@ run(1200.0, 1300.0)
 assert done == [], done
 g._welcome, g._home, g._idle, g._rest_arm = (lambda: False), (lambda: False), (lambda: False), g.arm_route.rest_pose
 g._new_passer, g._mark_passed, g._nearest_any = real_new, real_mark, real_any
+
+# the door (owner, 2026-12-09): where people stand, who is behind the glass, who came in
+real_door, g.DOOR = g.DOOR, ((0.84, 3.63), (1.94, 1.61))
+x, y = g._floor(0.0, 3.0, 0.0, 0.0)
+assert abs(x) < 1e-6 and abs(y - 3.0) < 1e-6, (x, y)                    # straight ahead
+x, y = g._floor(-45.0, 2.0, 0.0, 0.0)
+assert abs(x - 2.0) < 1e-6 and abs(y - 2.0) < 1e-6, (x, y)              # on the right
+x, y = g._floor(0.0, 3.0, 0.0, -90.0)
+assert abs(x - 3.0) < 1e-6 and abs(y) < 1e-6, (x, y)                    # the waist turned right
+x, y = g._floor(20.0, 3.0, 20.0, 0.0)
+assert abs(math.degrees(math.atan2(-x, y)) - 20.0) < 1e-6, (x, y)       # the head turned to them
+MID = (1.39, 2.62)                                                      # the middle of the door
+
+
+NORMAL = (-0.878, -0.478)                                               # across the door, toward Lumi
+
+
+def door_spot(inside):
+    """A floor spot `inside` m on Lumi's side of the door's middle."""
+    return (MID[0] + inside * NORMAL[0], MID[1] + inside * NORMAL[1])
+
+
+assert abs(g._door_side(door_spot(1.0))[0] - 1.0) < 0.05 and abs(g._door_side(door_spot(-1.0))[0] + 1.0) < 0.05
+assert g._behind_door(door_spot(-1.5)) and not g._behind_door(door_spot(0.5))
+assert not g._behind_door((-1.5, 4.5))                                  # far left of the hinge: in the room
+
 
 # keep alive on the way (Wave on, lumi.Patrol): due KEEP_QUIET_S after the last swing of any kind, not with someone by
 # the arm; IDLE_SWINGS swings toward the nearest person at any distance, else the front, only with the hand up

@@ -197,6 +197,50 @@ def _watch(cam):
                           people=sorted(people, key=lambda w: w[1]))
 
 
+def _waist_deg():
+    """The waist's turn (deg from the front, + left) at the head camera's newest frame; both cameras sit on the waist.
+    0 when it is not known (on the charger the waist rests at the front)."""
+    try:
+        return float((json.loads(camview.det_path("head").read_text()).get("head_pose") or [0.0, 0.0])[1])
+    except (FileNotFoundError, ValueError, TypeError, IndexError):
+        return 0.0
+
+
+def _floor(bearing, d, yaw, waist):
+    """Where someone stands, (right, ahead) m from the base: `bearing` deg from the waist's front (+ left), depth `d`
+    m along the camera's view, the camera turned `yaw` deg on the waist, the waist `waist` deg from the base's front.
+    ponytail: both cameras taken at the base centre (they sit ~0.1 m off it), fine for a door some metres away."""
+    left = d * math.tan(math.radians(bearing - yaw))
+    a = math.radians(yaw + waist)
+    return (-(d * math.sin(a) + left * math.cos(a)), d * math.cos(a) - left * math.sin(a))
+
+
+def _door_side(spot):
+    """(m inside the door line, + on Lumi's side; m along the door from its first end) of a floor spot."""
+    (ax, ay), (bx, by) = DOOR
+    length = math.hypot(bx - ax, by - ay)
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    nx, ny = -uy, ux
+    if nx * -ax + ny * -ay < 0:                  # the normal points to Lumi, at (0, 0)
+        nx, ny = -nx, -ny
+    px, py = spot[0] - ax, spot[1] - ay
+    return nx * px + ny * py, ux * px + uy * py
+
+
+def _behind_door(spot):
+    """The spot is seen through the door's glass: the line of sight from Lumi to it crosses the door."""
+    if DOOR is None:
+        return False
+    s, _ = _door_side(spot)
+    s0, _ = _door_side((0.0, 0.0))
+    if s >= 0:
+        return False
+    k = s0 / (s0 - s)                            # where the line of sight meets the door line
+    _, along = _door_side((spot[0] * k, spot[1] * k))
+    (ax, ay), (bx, by) = DOOR
+    return -DOOR_SIDE_M <= along <= math.hypot(bx - ax, by - ay) + DOOR_SIDE_M
+
+
 def _known(look, face, now):
     """The greeted person this is (call with _met_lock held), None for someone new or gone longer than GONE_S."""
     _met.known = [k for k in _met.known if now - k.last_seen < GONE_S]
