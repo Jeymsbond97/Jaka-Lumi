@@ -74,6 +74,14 @@ LONG = [
     ("Alright, alright! Hello, hello, hello!", "알았어요, 알았어요! 안녕, 안녕, 안녕하세요!"),
 ]
 
+# Welcome on the charger: someone comes in through the door (tasks/wave_greet.py DOOR), said with only Welcome on too
+DOOR = [
+    ("Hello, welcome!", "안녕하세요, 어서 오세요!"),
+    ("Hi! Welcome to Cutshion!", "안녕하세요! 컷션에 오신 걸 환영해요!"),
+    ("Hello! Nice to see you!", "안녕하세요! 반갑습니다!"),
+    ("Hello! Come on in!", "안녕하세요! 어서 들어오세요!"),
+]
+
 # the WAVE button in the app (api/server.py /arm/wave): nobody waved first, Lumi just says hello to whoever is there
 ASKED = [
     ("Hello everyone!", "여러분, 안녕하세요!"),
