@@ -324,15 +324,20 @@ lumi.arm_route.rest_pose = lambda holding=False: "rest"
 lumi.arm_route.plan = lambda target, holding=False: [target]
 lumi.arm_route.move = lambda seq, speed=None, holding=False: turned.append(("arm", seq[-1], speed)) or arm_at.update(now=seq[-1])
 fetch.state = lambda: {"status": "idle"}
-for st, at, want in (({"charge_state": True, "move_status": "succeeded"}, "rest",
-                      [("arm", "wave_start", lumi.HOME_ARM_SPEED), ("waist", lumi.HOME_WAIST_DEG)]),
-                     ({"charge_state": True, "move_status": "idle"}, "look",
-                      [("arm", "wave_start", lumi.HOME_ARM_SPEED), ("waist", lumi.HOME_WAIST_DEG)]),
-                     ({"charge_state": True, "move_status": "running"}, "rest", []),      # leaving the charger
-                     ({"charge_state": False, "move_status": "idle"}, "rest", []),       # not at home
-                     ({"charge_state": True, "move_status": "idle"}, "give", [])):       # the hand held out
-    lumi.agv.status, arm_at["now"], turned[:] = (lambda st=st: st), at, []
-    assert lumi.waist_home_rest("test") == bool(want) and turned == want, (st, at, turned)
+real_greet_on = lumi.wave_greet._on
+for greet_on in (True, False):       # the hand goes up at home only with the wave greeting on; off, the arm stays and
+    lumi.wave_greet._on = lambda greet_on=greet_on: greet_on                 # only the waist turns (owner, 2026-11-19)
+    for st, at, want in (({"charge_state": True, "move_status": "succeeded"}, "rest",
+                          [("arm", "wave_start", lumi.HOME_ARM_SPEED), ("waist", lumi.HOME_WAIST_DEG)]),
+                         ({"charge_state": True, "move_status": "idle"}, "look",
+                          [("arm", "wave_start", lumi.HOME_ARM_SPEED), ("waist", lumi.HOME_WAIST_DEG)]),
+                         ({"charge_state": True, "move_status": "running"}, "rest", []),      # leaving the charger
+                         ({"charge_state": False, "move_status": "idle"}, "rest", []),       # not at home
+                         ({"charge_state": True, "move_status": "idle"}, "give", [])):       # the hand held out
+        want = want if greet_on else [w for w in want if w[0] == "waist"]
+        lumi.agv.status, arm_at["now"], turned[:] = (lambda st=st: st), at, []
+        assert lumi.waist_home_rest("test") == bool(want) and turned == want, (greet_on, st, at, turned)
+lumi.wave_greet._on = real_greet_on
 lumi.agv.status = lambda: {"charge_state": True, "move_status": "idle"}
 for task in ({"status": "running"}, {"status": "idle", "holding": True}):   # a task, a cup in the hand
     fetch.state, arm_at["now"], turned[:] = (lambda t=task: t), "rest", []
