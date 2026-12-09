@@ -70,6 +70,8 @@ IDLE_WAVE_EVERY_S = 15.0     # s between two waves while nothing is asked of Lum
 IDLE_SWINGS = 3              # swings of such a wave (also keep alive and a wave at someone new)
 KEEP_QUIET_S = 30.0          # s without a wave before keep alive (owner, 2026-11-16): on the way Lumi stops and waves;
                              # at home (Welcome) it waves every IDLE_WAVE_EVERY_S until someone comes or waves
+KEEP_ALIVE = False           # keep alive on or off, on the way and at home (owner, 2026-12-09: off for now, Lumi
+                             # waves only at people it sees)
 GREET_SWINGS = 3             # swings at least for someone who starts waving, more while they go on (owner: one too few)
 IDLE_CLEAR_M = 0.8           # m; nobody this near in either camera when such a wave starts (one coming closer while the
                              # arm goes up still stops it: _too_close); owner 2026-11-16 (was 1.0): the hand is already
@@ -427,7 +429,7 @@ def note_quiet_start(now=None):
 def keep_alive_due(now=None):
     """On the way (lumi.Patrol, Wave on): KEEP_QUIET_S without a swing of any kind, nobody by the arm."""
     now = time.time() if now is None else now
-    return now - _st["any_wave"] >= KEEP_QUIET_S and not _someone_within(IDLE_CLEAR_M)
+    return KEEP_ALIVE and now - _st["any_wave"] >= KEEP_QUIET_S and not _someone_within(IDLE_CLEAR_M)
 
 
 def answer_waver(speed=None):
@@ -741,7 +743,7 @@ def step(now):
                 _held_swings(p[0], _home)
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
-            elif _idle() and now - max(st["last_wave"], st["people_wave"]) >= KEEP_QUIET_S and \
+            elif KEEP_ALIVE and _idle() and now - max(st["last_wave"], st["people_wave"]) >= KEEP_QUIET_S and \
                     now - st["idle_at"] >= IDLE_WAVE_EVERY_S and not _someone_within(IDLE_CLEAR_M):
                 b = _nearest_any()
                 log(f"keep alive at home: a wave toward {0.0 if b is None else b:+.0f} deg")

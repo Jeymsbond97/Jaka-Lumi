@@ -11,6 +11,8 @@ from robot import head, motion
 from tasks import fetch, wave_greet as g
 from vision import waving
 
+g.KEEP_ALIVE = True                                 # keep alive is checked as built; off is checked where it is due
+
 done = []                                           # what the robot did, in order
 arm = {"at": "look"}
 waver = {"w": None}                                 # (bearing, distance, look, face) of the person waving now
@@ -293,6 +295,9 @@ assert not g.keep_alive_due(2000.0 + g.KEEP_QUIET_S)
 g._someone_within = lambda m: False
 g.note_quiet_start(3000.0)
 assert not g.keep_alive_due(3000.0 + 1) and g.keep_alive_due(3000.0 + g.KEEP_QUIET_S)
+g.KEEP_ALIVE = False                                    # switched off (owner, 2026-12-09): never due
+assert not g.keep_alive_due(3000.0 + g.KEEP_QUIET_S)
+g.KEEP_ALIVE = True
 real_any, g._nearest_any = g._nearest_any, (lambda now=None: 15.0)
 arm["at"] = "look"
 done.clear()
@@ -406,7 +411,11 @@ real_idle, g._idle = g._idle, (lambda: True)
 real_any, g._nearest_any = g._nearest_any, (lambda now=None: None)   # never the live camera files
 run(600.0 + g.HOLD_S + 0.5, 600.0 + g.HOLD_S + 2.0)
 assert done == ["waist +0 look None"] and g._st["held"], done
+g.KEEP_ALIVE = False                                    # switched off: the hand stays up, no swings for nobody
 run(600.0 + g.KEEP_QUIET_S + 0.5, 600.0 + g.KEEP_QUIET_S + 2.0)
+assert done == ["waist +0 look None"], done
+g.KEEP_ALIVE = True
+run(600.0 + g.KEEP_QUIET_S + 2.5, 600.0 + g.KEEP_QUIET_S + 4.0)
 assert done[1:] == ["swing"] * g.IDLE_SWINGS, done
 g._idle, g._nearest_any = real_idle, real_any
 arm["at"] = "look"
