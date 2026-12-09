@@ -82,6 +82,21 @@ DOOR = [
     ("Hello! Come on in!", "안녕하세요! 어서 들어오세요!"),
 ]
 
+# Welcome on the charger: someone leaves through the door, or says goodbye there (tasks/wave_greet.py _bye), said with
+# only Welcome on too
+BYE = [
+    ("Goodbye, see you again!", "안녕히 가세요, 또 오세요!"),
+    ("Goodbye! Have a nice day!", "안녕히 가세요! 좋은 하루 보내세요!"),
+    ("Bye! Take care!", "안녕히 가세요! 조심히 가세요!"),
+    ("See you next time!", "다음에 또 만나요!"),
+    ("Goodbye! Thank you for coming!", "안녕히 가세요! 와 주셔서 감사합니다!"),
+    ("Bye bye! See you soon!", "안녕히 가세요! 곧 또 봬요!"),
+    ("Goodbye! Take care on your way!", "안녕히 가세요! 조심히 들어가세요!"),
+    ("See you! Have a great day!", "또 봬요! 즐거운 하루 보내세요!"),
+    ("Goodbye! It was nice to see you!", "안녕히 가세요! 만나서 반가웠어요!"),
+    ("Take care! Please come again!", "살펴 가세요! 다음에 또 오세요!"),
+]
+
 # the WAVE button in the app (api/server.py /arm/wave): nobody waved first, Lumi just says hello to whoever is there
 ASKED = [
     ("Hello everyone!", "여러분, 안녕하세요!"),
