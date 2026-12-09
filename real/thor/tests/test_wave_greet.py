@@ -61,7 +61,7 @@ g._head_yaw = lambda: 0.0
 g._too_close = lambda: False
 g._waver = lambda: waver["w"]
 said = []
-g._say = lambda lines, lang, always=False: said.append(lines[0][lang])
+real_say, g._say = g._say, (lambda lines, lang, always=False: said.append(lines[0][lang]))
 switch = {"on": True, "free": True}
 g._on, g._free = (lambda: switch["on"]), (lambda: switch["free"])
 g._off = lambda: switch.update(on=False)
@@ -351,6 +351,57 @@ t = walk([-1.0, -0.2, 0.6, 1.0, 1.3], 5900.0)                           # no doo
 assert not came_in(t) and not g._behind_door(door_spot(-1.5))
 g.DOOR = ((0.84, 3.63), (1.94, 1.61))
 
+
+# who leaves through the door (owner, 2026-12-09): from DOOR_IN_M inside to the door line, or lost in the doorway
+def left(now):
+    return g._door_exit(now) is not None
+
+
+g._door_out.update(t=0.0, said=True)
+t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5, -1.0], 7000.0)                 # from the room out through the door
+assert left(t) and not came_in(t)
+assert not left(t)                                                      # one goodbye for one leave
+t = walk([1.5, 1.0, 0.5] + [0.4] * 30 + [0.2, 0.0, -0.4], 7100.0)       # stood in the doorway, then out: still a leave
+assert left(t)
+t = walk([2.0, 1.5, 1.0, 0.5, 0.2, 0.6, 1.0, 1.4], 7200.0)              # to the door and back into the room
+assert not left(t)
+t = walk([1.5, 1.0, 0.5] + [0.4, 0.3, 0.5, 0.4] * 10, 7300.0)           # to the door, standing there inside
+assert not left(t)
+t = walk([(-0.2, 2.0), (0.2, 2.0), (0.6, 2.0), (1.0, 2.0)], 7400.0)     # walking past inside
+assert not left(t)
+t = walk([-1.0, -1.0, -0.9, -1.1, -1.0, 0.0, -0.1, 0.1, -1.0], 7500.0)  # walking past outside, along the glass too
+assert not left(t)
+t = walk([2.0, 1.5, 1.0, 0.6, 0.3], 7600.0)                             # out, and the camera loses them in the doorway
+assert not left(t)                                                      # (the door hides them): a leave once the
+g._door_look("head", [], t + g.DOOR_TRACK_S)                            # track ends
+assert left(t + g.DOOR_TRACK_S)
+t = walk([1.5, 1.0, 0.5] + [0.4] * 30, 7700.0)                          # lost after standing in the doorway longer
+g._door_look("head", [], t + g.DOOR_TRACK_S)                            # than DOOR_LEAVE_S (someone stepped in front
+assert not left(t + g.DOOR_TRACK_S)                                     # of them): no leave
+t = walk([2.0, 1.5, 1.0], 7800.0)                                       # lost in the room: no leave
+g._door_look("head", [], t + g.DOOR_TRACK_S)
+assert not left(t + g.DOOR_TRACK_S)
+g._door_tracks["head"] = []                                             # two leave together, 1 m apart: one goodbye
+for i, p in enumerate([2.0, 1.5, 1.0, 0.5, 0.0, -0.5, -1.0, -1.5, -2.0]):
+    g._door_look("head", [(0.0, 3.0, door_spot(p)), (0.0, 3.0, door_spot(p + 1.0))], 7900.0 + i * 0.2)
+assert g._door_out["t"] == 7900.0 + 4 * 0.2 and left(7902.0) and not left(7902.0), g._door_out
+t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5], 8000.0)                       # two cameras, one person: one goodbye
+t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5], 8000.2, cam="torso")
+assert left(t) and not left(t)
+t = walk([-1.0, -0.5, 0.0, 0.5, 1.0, 1.3, 1.0, 0.5, 0.0, -0.5], 8100.0)  # in, round and out again: a hello, a goodbye
+assert came_in(t) and left(t)
+t = walk([-0.3, 0.1, -0.1, 0.2, 0.0, 0.4, 0.2, 0.6, 1.0, 0.8, 1.1, 0.7, 1.3], 8200.0)   # coming in, the depth
+assert came_in(t) and not left(t)                                       # unsteady at the line and inside: no leave
+t = walk([1.5, 1.0, 0.5, 0.0, -0.5, 0.0, 0.5, 1.0, 1.4], 8300.0)        # out and back in: a goodbye, then a hello
+assert left(t) and came_in(t)
+t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5], 8400.0)
+assert not left(t + g.DOOR_BYE_FRESH_S + 1)                             # nobody could say goodbye in time: dropped
+g.DOOR = None
+t = walk([2.0, 1.0, 0.0, -1.0], 8500.0)                                 # no door: nobody leaves
+assert not left(t)
+g.DOOR = ((0.84, 3.63), (1.94, 1.61))
+g._door_in.update(t=0.0, said=True)
+
 # Welcome, the hand held: someone comes in: a hello (with talk off too) and IDLE_SWINGS swings to them; with someone
 # by the arm only the hello
 fresh()
@@ -380,8 +431,91 @@ done.clear()
 said.clear()
 run(6030.5, 6032.0)
 assert done == [] and said == [], (done, said)
+
+# Welcome, the hand held: someone leaves through the door: a goodbye at once (with talk off too) and IDLE_SWINGS swings
+# to them; with someone by the arm only the goodbye; one goodbye per DOOR_BYE_SAME_S; none late, in a talk or with
+# Welcome off (owner, 2026-12-09)
+BYES = sum(g.wave_lines.BYE, ())
+assert len(g.wave_lines.BYE) >= 10 and all(len(b) == 2 and all(b) for b in g.wave_lines.BYE)
+g._home = lambda: True
+g._bye_said["t"] = 0.0
+g._door_out.update(t=6040.0, bearing=-25.0, d=3.0, said=False)
+run(6040.5, 6042.0)
+assert len(said) == 1 and said[0] in BYES, said
+assert done[0] == "head -25" and done.count("swing") == g.IDLE_SWINGS, done
+done.clear()
+said.clear()
+run(6042.5, 6050.0)
+assert done == [] and said == [], (done, said)                          # once
+g._someone_within = lambda m: True
+g._door_out.update(t=6060.0, bearing=-25.0, d=3.0, said=False)
+run(6060.5, 6062.0)
+assert len(said) == 1 and "swing" not in done, (said, done)
+g._someone_within = lambda m: False
+g._door_out.update(t=6063.0, bearing=-25.0, d=3.0, said=False)          # the next one right behind: the same goodbye
+run(6063.5, 6065.0)
+assert len(said) == 1 and "swing" not in done, (said, done)
+g._door_out.update(t=6080.0, bearing=-25.0, d=3.0, said=False)          # nobody could say it in time: nothing
+done.clear()
+said.clear()
+run(6080.5 + g.DOOR_BYE_FRESH_S, 6090.0)
+assert done == [] and said == [], (done, said)
+# a goodbye someone says (assistant/lumi.py check_wake -> heard_bye) is answered in their language, only with someone in
+# view; then they walk out: no second goodbye, no swings; and none by voice right after the door's
+real_any2, g._nearest_any = g._nearest_any, (lambda now=None: 10.0)
+assert g.heard_bye(1, 6100.0) and said == [g.wave_lines.BYE[0][1]], said
+g._door_out.update(t=6102.0, bearing=-25.0, d=3.0, said=False)
+run(6102.5, 6104.0)
+assert len(said) == 1 and done == [], (said, done)
+g._door_out.update(t=6120.0, bearing=-25.0, d=3.0, said=False)
+run(6120.5, 6122.0)
+assert len(said) == 2 and done.count("swing") == g.IDLE_SWINGS, (said, done)
+assert not g.heard_bye(0, 6123.0) and len(said) == 2, said
+assert g.heard_bye(0, 6120.5 + g.DOOR_BYE_SAME_S + 0.1) and said[2] == g.wave_lines.BYE[0][0], said
+g._nearest_any = lambda now=None: None                                  # nobody in view: not answered
+assert not g.heard_bye(0, 6200.0) and len(said) == 3, said
+g._nearest_any = lambda now=None: 10.0
+g._home = lambda: False                                                 # in a talk, or Welcome off: nothing
+assert not g.heard_bye(0, 6200.0) and len(said) == 3, said
+g._door_out.update(t=6210.0, bearing=-25.0, d=3.0, said=False)
+done.clear()
+said.clear()
+run(6210.5, 6212.0)
+assert done == [] and said == [], (done, said)
+g._nearest_any = real_any2
+
+# someone waves: Welcome at home greets them aloud, with only Welcome on too (talk off), the first time and when they
+# wave again; no jokes without talk; with only Wave on (not Welcome at home) not a word (owner, 2026-12-09)
+from audio import mouth                             # noqa: E402  the real _say, a fake voice
+real_mouth, mouth.say = mouth.say, (lambda text, **k: said.append(text))
+real_talk, g._talk, g._say = g._talk, (lambda: False), real_say
+for home in (True, False):
+    fresh()
+    g._st.update(held=False, owed=0, bye=None)
+    g._home = lambda: home
+    waver["w"] = W(30.0)
+    run(6300.0, 6300.0 + g.JOKE_AFTER_S + 1)        # greeted with the arm going up; they wave on: no joke
+    assert done[:2] == ["head +30", "up route"], done
+    assert (len(said) == 1 and said[0] in sum(g.wave_lines.INTRO, ())) if home else said == [], (home, said)
+    waver["w"] = None
+    run(6312.0, 6312.0 + g.NEW_WAVE_S)
+    waver["w"] = W(30.0)                            # the hand still up, they wave anew: a hello again
+    run(6318.0, 6318.5)
+    assert (len(said) == 2 and said[1] in sum(g.wave_lines.GREET, ())) if home else said == [], (home, said)
+g._home = lambda: True                              # the door's lines with talk off too (always)
+g._bye_said["t"] = 0.0
+said.clear()
+g._bye(0, 6400.0)
+assert len(said) == 1 and said[0] in BYES, said
+mouth.say, g._talk, g._say = real_mouth, real_talk, (lambda lines, lang, always=False: said.append(lines[0][lang]))
+waver["w"] = None
+fresh()
+arm["at"] = "wave_start"
+g._st.update(up=True, held=True, held_at=0.0, last_wave=0.0, owed=0)
 g._home, g._idle, g._new_passer, g._mark_passed = real_home, real_idle2, real_new2, real_mark2
 g._door_in.update(t=0.0, said=True)
+g._door_out.update(t=0.0, said=True)
+g._bye_said["t"] = 0.0
 arm["at"] = "look"
 done.clear()
 said.clear()
