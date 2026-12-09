@@ -72,6 +72,20 @@ KEEP_QUIET_S = 30.0          # s without a wave before keep alive (owner, 2026-1
                              # at home (Welcome) it waves every IDLE_WAVE_EVERY_S until someone comes or waves
 KEEP_ALIVE = False           # keep alive on or off, on the way and at home (owner, 2026-12-09: off for now, Lumi
                              # waves only at people it sees)
+DOOR = ((0.84, 3.63), (1.94, 1.61))   # m (right, ahead) from the base on its charger: the two ends of the glass door Lumi
+                             # faces there (hinge post, right post), from both cameras' depth 2026-12-09 (owner: Lumi
+                             # is turned to the door on purpose). Measure again when the charger moves. None: no door,
+                             # nobody is greeted by voice and people behind the glass are waved at like the others
+DOOR_OUT_M = 0.5             # m inside the door line at most where someone coming in is first seen (the doorway;
+                             # estimate), and where they were at most DOOR_ENTER_S before they are in
+DOOR_IN_M = 0.9              # m inside the door line they reach: they came in (estimate; depth of a person +-0.2 m)
+DOOR_SIDE_M = 0.3            # m past either end of the door that still counts as the door (estimate)
+DOOR_ENTER_S = 4.0           # s at most from the doorway to DOOR_IN_M (someone who stays in the doorway is not in yet)
+DOOR_TRACK_M = 0.9           # m a person moves at most between two looks of one camera (the same person; estimate)
+DOOR_TRACK_S = 1.5           # s a person may be missed by a camera and still be the same one (estimate)
+DOOR_SAME_S = 3.0            # s after someone came in that others coming in are the same arrival: one hello for a
+                             # group, and one for the two cameras seeing the same person (estimate)
+DOOR_FRESH_S = 6.0           # s an arrival waits for its hello (the swings for someone else take ~5 s), then it is late
 GREET_SWINGS = 3             # swings at least for someone who starts waving, more while they go on (owner: one too few)
 IDLE_CLEAR_M = 0.8           # m; nobody this near in either camera when such a wave starts (one coming closer while the
                              # arm goes up still stops it: _too_close); owner 2026-11-16 (was 1.0): the hand is already
@@ -85,6 +99,8 @@ LINK_RETRY_S = 3.0           # s before trying again when the arm controller or 
 
 _seen = {c: {"t": 0.0, "wavers": []} for c in CAMERAS}   # wavers: [(bearing deg from the waist's front, + left;
                                                           # distance m)] in that camera, nearest first
+_door_tracks = {c: [] for c in CAMERAS}   # people each camera follows near the door (_door_look)
+_door_in = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}   # the last arrival through the door
 _met = reid.People()                 # people greeted (introduced to), forgotten GONE_S after they leave the view
 _passed = reid.People()              # people a drive already stopped and waved at (each once), forgotten the same way
 _drive_wave = threading.Lock()       # held while a drive's swings run (passer_wave, keep_alive_wave): no new drive then
