@@ -496,6 +496,15 @@ CALL_REST = re.compile(r"^(?:[\W_]|\b(?:hi|hey|hello|hiya|hai|ok|okay|there|how 
 CAMERA_HALF_FOV = 42.0             # deg; half the camera's view (+ the head's YAW_LIMIT for the head camera)
 WAKE_MAX_S = 6.0                   # s; longer utterances are not checked for the wake word (reading every 8 s cut of a
                                    # loud hall's noise held the next words back: answers came late, 2026-11-04)
+BYE_MORE = re.compile(r"\b(?:farewell|so long|have a (?:good|nice|great|lovely|wonderful) (?:evening|night|weekend|rest|time)|"
+                      r"i'?m (?:going|heading) home)\b|가 ?보겠습니다|들어가 ?보겠습니다|들어가겠습니다|퇴근하겠습니다|퇴근할게요|"
+                      r"(?:내일|이따|이따가|다음 ?주에) (?:또 )?(?:봐|봬|뵐게|뵙겠|만나)|또 뵙겠습니다|다음에 (?:또 )?뵙겠습니다|"
+                      r"수고하셨습니다|수고 ?많으셨습니다|고생하셨습니다|고생하세요|조심히 (?:가|들어가)|살펴 ?가", re.I)
+                                   # goodbyes said at a door that CLEAR_BYE (said to Lumi in a talk) does not have
+BYE_MAX_WORDS = 8                  # words at most in a goodbye answered at the door: a longer sentence with "see you"
+                                   # in it is talk between people (estimate, to tune live)
+BYE_ECHO_S = 10.0                  # s; a goodbye made of the words Lumi said within this is its own voice (its hellos
+                                   # and goodbyes are short: "Take care!", "See you around!")
 BARGE_IN_LOGPROB = -0.6            # an interruption must be heard more clearly than a normal answer (-1.0)
 ECHO_LIKELY = 0.45                 # sound match (mouth.echo) from which a barge-in is Lumi's own voice when its words
 ECHO_LIKELY_SHARE = 0.4            # ... share this much with what Lumi said; echoes 0.51 / 0.54, the visitor 0.14-0.32
@@ -3644,8 +3653,14 @@ class Lumi:
             log(f"  stop word while moving: {text!r} (no wake word needed)")   # "Stop." on a trip went on, 2026-10-23
             self.stop_all()
             return True
-        if not talk_allowed(getattr(self, "modes", None)):   # only Wave / Welcome on: no calls, no talk
-            return False
+        talk = talk_allowed(getattr(self, "modes", None))
+        if text and not during and said_goodbye(text) and not (talk and WAKE.search(text)) and ears.understood() and \
+                not mouth.own_voice(u) and not self.own_echo(text, BYE_ECHO_S) and \
+                wave_greet.heard_bye(int(bool(re.search(r"[가-힣]", text)))):
+            log(f"  heard a goodbye {text!r}: answered (Welcome at home)")   # owner, 2026-12-09: with only Welcome on
+            return True                                      # too, no wake word, no talk started; said to Lumi by
+        if not talk:                                         # name with Greeter / Patrol on, it is a call as before
+            return False                                     # only Wave / Welcome on: no calls, no talk
         if during:
             if text and WAKE.search(text):
                 log(f"  heard {text!r} while I talked: not taken as a call (it could be my own voice)")
@@ -4582,6 +4597,13 @@ def consent_place(text, brain, markers):
 def empty_hand_request(text):
     """"hand it over", "테이블에 놔" with nothing held (and no object named): Lumi says its hand is empty."""
     return bool(EMPTY_HAND.search(text)) and not any(w in text.lower() for w in brain_mod.OBJECTS)
+
+
+def said_goodbye(text):
+    """"Bye!", "See you tomorrow", "안녕히 계세요", "수고하세요", "먼저 가보겠습니다": a short goodbye, as people say at a
+    door (Welcome at home answers it, Lumi.check_wake)."""
+    t = text or ""
+    return len(re.findall(r"\w+", t)) <= BYE_MAX_WORDS and bool(CLEAR_BYE.search(t) or BYE_MORE.search(t))
 
 
 def call_only(text):
