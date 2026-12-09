@@ -22,7 +22,10 @@ from robot import arm
 FITTED = False               # the gripper is on the flange; False while it is off: AI_1 then floats (~486) and must
                              # not read as "closed on something" (that refuses every wave). True again when it is back on
 TOOL = 1                     # set_digital_output type: 0 cabinet, 1 tool (TIO), 2 extended
-CLOSE_DO, OPEN_DO = 0, 1     # DO_1, DO_2 (0-based)
+CLOSE_DO, OPEN_DO = 1, 0     # DO_2, DO_1 (0-based): the new gripper the owner fitted for the new task is wired the
+                             # other way round (owner, 2026-12-09: Open closed it and Close opened it); the Zimmer
+                             # was 0, 1 (DO_1 closes, DO_2 opens). Its AI_1 reads ~489 (no finger position), so
+                             # FITTED stays False and the state always says open
 CLOSED_AI = 400              # AI_1 above this = closed on something (open reads 130-165; an 82 mm metal cup
                              # held in the cup fingers reads ~2200-2300, 2026-10-13)
 EMPTY_AI = 4040              # closed above this = nothing between the fingers (these fingers empty: 4084-4158; an 84 mm
