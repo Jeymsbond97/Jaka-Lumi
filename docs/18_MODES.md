@@ -9,13 +9,21 @@ when all four are off (the hand comes down first). Owner's rules of 2026-11-16.
 | **Greeter** | Stays where it is and does everything except going somewhere: greets people who come close, talks, answers, sings, arm moves, "look at me". An order to go somewhere is refused ("switch on Patrol"). |
 | **Patrol** | Everything Greeter does, plus drives and whole tasks (go to a point, routes and loops, fetch, missions). |
 | **Wave** | Alone: the hand is always up in `wave_start` (also on drives, e.g. a dashboard loop of markers); a new person 0.8 to 6 m on the way: stop, 3 waves, drive on (each person once, until they leave the cameras' view); someone waving 1 to 5 m: turn to them and wave back while they wave; keep alive. Near home on the way to the charger it ignores people. With Greeter or Patrol on too: it only answers people who wave (on a drive it stops, raises the hand, waves, lowers it slowly to look, drives on); no waves at everyone, no keep alive. |
-| **Welcome** | Only on the charger (it can't be switched on elsewhere): waves at each new person 0.8 to 6 m, waves back at people who wave 1 to 5 m, keep alive. |
+| **Welcome** | Only on the charger (it can't be switched on elsewhere): says hello aloud and waves every time someone comes in through the door it faces (`DOOR`), waves without a word at each new person 0.8 to 6 m in the room (each once), waves back at people who wave 1 to 5 m, keep alive. |
 
 **The hand:** on the charger it rests up in `wave_start`, with or without Welcome, and the next moves start from
 there. Wave alone: always up. Greeter or Patrol on (also with Wave): a drive starts by lowering it slowly to `look`,
 and the drive and its orders go on from `look`.
 
-**Talk:** with only Wave and/or Welcome on, Lumi does not talk, take wake words or orders; it only waves. With Greeter
+**The door** (owner, 2026-12-09): on its charger Lumi faces the glass door. Someone first seen in the doorway or behind
+the glass who then stands 0.9 m inside came in: a short hello aloud ("Hello, welcome!" / "안녕하세요, 어서 오세요!",
+English or Korean at random) and 3 waves, every time, also for someone who was in before; a group coming in together
+gets one hello. People leaving, walking past inside or seen outside through the glass get none, and people behind
+the glass are not waved at as new people. The door's place is measured from the charger: measure it again when the
+charger or the way Lumi stands on it changes.
+
+**Talk:** with only Wave and/or Welcome on, Lumi does not talk (but for the hello at the door), take wake words or
+orders; it only waves. With Greeter
 or Patrol on too, it greets, talks and does orders; a conversation comes first and the waving waits. Called while
 driving (Greeter or Patrol), it stops, talks, and drives on to the same place after the conversation.
 
