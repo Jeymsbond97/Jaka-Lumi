@@ -312,6 +312,45 @@ assert g._behind_door(door_spot(-1.5)) and not g._behind_door(door_spot(0.5))
 assert not g._behind_door((-1.5, 4.5))                                  # far left of the hinge: in the room
 
 
+def walk(path, t0, cam="head", dt=0.2):
+    """Someone seen at each spot of `path` (m inside the door's middle, or floor spots), a look every `dt`."""
+    g._door_tracks[cam] = []
+    for i, p in enumerate(path):
+        spot = door_spot(p) if isinstance(p, (int, float)) else p
+        g._door_look(cam, [(0.0, math.hypot(*spot), spot)], t0 + i * dt)
+    return t0 + len(path) * dt
+
+
+def came_in(now):
+    return g._door_entry(now) is not None
+
+
+g._door_in.update(t=0.0, said=True)
+t = walk([-1.0, -0.6, -0.2, 0.2, 0.6, 1.0, 1.3], 5000.0)               # from behind the glass into the room
+assert came_in(t)
+assert not came_in(t)                                                   # one hello for one arrival
+t = walk([0.3, 0.6, 1.0, 1.4], 5100.0)                                  # first seen in the doorway (the door hid them)
+assert came_in(t)
+t = walk([2.0, 1.5, 1.0, 0.5, 0.2, 0.6, 1.0, 1.4], 5200.0)              # from the room to the door and back: not in
+assert not came_in(t)
+t = walk([-1.0, -1.0, -0.9, -1.1, -1.0], 5300.0)                        # walking past outside
+assert not came_in(t)
+t = walk([(-0.2, 2.0), (0.2, 2.0), (0.6, 2.0), (1.0, 2.0)], 5400.0)     # walking past inside
+assert not came_in(t)
+t = walk([0.0] * 30 + [0.4, 0.4, 0.4, 0.4] * 6 + [1.0, 1.2], 5500.0)    # stood in the doorway, then in: still in
+assert came_in(t)
+t = walk([-0.5, 0.0] + [0.7] * 30 + [1.0, 1.3], 5600.0)                 # left the doorway DOOR_ENTER_S ago: late
+assert not came_in(t)
+t = walk([-0.5, 0.0, 0.5, 1.0, 1.3], 5700.0)                            # two cameras, one person: one hello
+t = walk([-0.5, 0.0, 0.5, 1.0, 1.3], 5700.2, cam="torso")
+assert came_in(t) and not came_in(t)
+t = walk([-0.5, 0.0, 0.5, 1.0, 1.3], 5800.0)
+assert not came_in(t + g.DOOR_FRESH_S + 1)                              # nobody could say hello in time: dropped
+g.DOOR = None
+t = walk([-1.0, -0.2, 0.6, 1.0, 1.3], 5900.0)                           # no door: nobody comes in
+assert not came_in(t) and not g._behind_door(door_spot(-1.5))
+g.DOOR = ((0.84, 3.63), (1.94, 1.61))
+
 # keep alive on the way (Wave on, lumi.Patrol): due KEEP_QUIET_S after the last swing of any kind, not with someone by
 # the arm; IDLE_SWINGS swings toward the nearest person at any distance, else the front, only with the hand up
 g._st["any_wave"] = 2000.0

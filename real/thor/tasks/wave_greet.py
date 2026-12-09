@@ -170,7 +170,7 @@ def _watch(cam):
             continue
         depth, yaw = camview.depth(cam), _head_yaw(cam)
         gray = cv2.cvtColor(cv2.resize(img, None, fx=waving.SCALE, fy=waving.SCALE), cv2.COLOR_BGR2GRAY)
-        wavers, people, now = [], [], time.time()
+        wavers, people, spots, now, waist = [], [], [], time.time(), _waist_deg()
         for p, is_waving in watcher.update(m, gray, pose.detect(img)):
             ls, rs = pose.seen(p["kp"], "left_shoulder"), pose.seen(p["kp"], "right_shoulder")
             if not (ls and rs):
@@ -185,7 +185,9 @@ def _watch(cam):
                     known.seen(look, face, now)
             bearing = yaw - math.degrees(math.atan((at[0] - intr["cx"]) / intr["fx"]))
             if d is not None:
-                people.append((bearing, d, look, None))
+                spot = _floor(bearing, d, yaw, waist)
+                people.append((bearing, d, look, None, _behind_door(spot)))
+                spots.append((bearing, d, spot))
                 with _met_lock:                      # someone already waved at, still in view: stays known
                     _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
                     known = _passed.recall(look, None, now)
@@ -193,6 +195,7 @@ def _watch(cam):
                         known.seen(look, None, now)
             if is_waving and d is not None and GREET_MIN_M <= d <= GREET_M:
                 wavers.append((bearing, d, look, face))
+        _door_look(cam, spots, now)
         _seen[cam].update(t=time.time(), wavers=sorted(wavers, key=lambda w: w[1]),
                           people=sorted(people, key=lambda w: w[1]))
 
@@ -239,6 +242,44 @@ def _behind_door(spot):
     _, along = _door_side((spot[0] * k, spot[1] * k))
     (ax, ay), (bx, by) = DOOR
     return -DOOR_SIDE_M <= along <= math.hypot(bx - ax, by - ay) + DOOR_SIDE_M
+
+
+def _door_look(cam, spots, now):
+    """One look of camera `cam` at the people near the door, `spots` [(bearing, distance, floor spot)]: each is
+    followed from look to look (the nearest spot within DOOR_TRACK_M). Someone first seen in the doorway or behind the
+    glass who is DOOR_IN_M inside within DOOR_ENTER_S of the doorway came in (_door_in, once per DOOR_SAME_S).
+    Someone first seen inside the room never does: people leaving, or walking past the door inside."""
+    if DOOR is None:
+        return
+    (ax, ay), (bx, by) = DOOR
+    length = math.hypot(bx - ax, by - ay)
+    tracks = [k for k in _door_tracks[cam] if now - k["t"] < DOOR_TRACK_S]
+    free = list(tracks)
+    for bearing, d, spot in spots:
+        s, along = _door_side(spot)
+        at_door = s <= DOOR_OUT_M and -DOOR_SIDE_M <= along <= length + DOOR_SIDE_M
+        k = min(free, key=lambda k: math.dist(k["spot"], spot), default=None)
+        if k is None or math.dist(k["spot"], spot) > DOOR_TRACK_M:
+            tracks.append({"spot": spot, "t": now, "from_door": at_door, "door_t": now if at_door else 0.0,
+                           "in": False})
+            continue
+        free.remove(k)
+        k.update(spot=spot, t=now)
+        if at_door:
+            k["door_t"] = now
+        elif k["from_door"] and not k["in"] and s >= DOOR_IN_M and now - k["door_t"] <= DOOR_ENTER_S:
+            k["in"] = True
+            if now - _door_in["t"] > DOOR_SAME_S:
+                _door_in.update(t=now, bearing=bearing, d=d, said=False)
+    _door_tracks[cam] = tracks
+
+
+def _door_entry(now):
+    """(bearing, distance) of someone who just came in through the door and was not greeted yet, once; else None."""
+    if _door_in["said"]:
+        return None
+    _door_in["said"] = True
+    return (_door_in["bearing"], _door_in["d"]) if now - _door_in["t"] <= DOOR_FRESH_S else None
 
 
 def _known(look, face, now):
