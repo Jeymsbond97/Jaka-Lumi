@@ -28,7 +28,7 @@ lumi.doa.load_calib = lambda: {"fitted": False}
 lumi.doa.estimate = lambda mics, cal, ref=None: (0.0, 0.0, 0.0)
 lumi.ears.heard_lang = lambda lang: lang
 lumi.ears.transcribe = lambda mono: mono
-lumi.ears.understood = lambda lp: True
+lumi.ears.understood = lambda lp=None: True
 lumi.time.sleep = lambda s: None
 lumi.waist_turned = lambda: 0.0                    # the waist at the front (it reads the body)
 lumi.waist_home = lambda why, fold=False: True
@@ -350,4 +350,65 @@ lumi.waist_home, lumi.waist_turned = real_home, real_turned
 lumi.doa.load_calib = lambda: {"fitted": False}
 lumi.doa.estimate = lambda mics, cal, ref=None: (0.0, 0.0, 0.0)
 
-print("ok: wake words, waves, no greeting to passers-by or during tasks, answers never cut, names")
+# ---- a goodbye said at the door: Welcome at home answers aloud (owner, 2026-12-09), with only Welcome on too, without
+# the wake word, without starting a talk, once per DOOR_BYE_SAME_S, never to Lumi's own voice ----
+wg = lumi.wave_greet
+byes = []
+real_wg = wg._say, wg._home, wg._nearest_any
+wg._say = lambda lines, lang, always=False: byes.append((lines[0][lang], always))
+wg._home, wg._nearest_any = (lambda: True), (lambda now=None: 0.0)     # Welcome at home, someone in view
+
+
+def heard(text, greeter=False, **k):
+    """check_wake hears `text` with only Welcome on (or Greeter too): what it returns; `byes` has what was answered."""
+    L = fresh()
+    L.modes.greeter, L.mic = greeter, Mic(U(text, **k))
+    wg._bye_said["t"] = 0.0
+    byes.clear()
+    took = L.check_wake()
+    assert not took or byes or greeter, text                           # only Welcome on: nothing else is taken
+    assert not byes or (took and said() == [] and "look" not in done and not L.voice_until), (text, done)   # no talk
+    return took
+
+
+for greeter in (False, True):
+    for text in ("Bye!", "Goodbye.", "Bye bye!", "See you!", "See you tomorrow.", "Take care!", "Have a nice day!",
+                 "Good night.", "Okay, bye.", "Thank you, goodbye!", "Have a good weekend!", "I'm heading out."):
+        assert heard(text, greeter) and byes == [(wg.wave_lines.BYE[0][0], True)], (text, byes)
+    for text in ("안녕히 계세요.", "수고하세요!", "갈게요.", "다음에 봐요.", "잘 있어요.", "들어가세요.", "안녕히 가세요.",
+                 "먼저 가보겠습니다.", "내일 봬요.", "수고하셨습니다.", "먼저 들어가겠습니다.", "또 올게요!", "조심히 가세요."):
+        assert heard(text, greeter) and byes == [(wg.wave_lines.BYE[0][1], True)], (text, byes)
+    for text in ("Hello.", "안녕하세요.", "What time is it?", "It looks fun.", "Okay.", "Thanks.", "Let's make music.",
+                 "I can't see you.", "회의 언제 시작해요?", "감사합니다.", "버스 타고 가요.", "",
+                 "I told him I would see you at the station at nine tomorrow morning."):
+        heard(text, greeter)
+        assert byes == [], (text, byes)
+assert heard("Bye, Lumi!") and len(byes) == 1                          # by name with only Welcome on: a goodbye
+assert heard("Bye, Lumi!", greeter=True) and byes == [] and "look" in done   # with Greeter on: a call, as before
+assert not heard("Bye!", during_speech=True) and byes == []           # while Lumi talks: its own voice
+assert not heard("Bye!", seconds=lumi.WAKE_MAX_S + 1) and byes == []   # too long a sound: not read at all
+lumi.mouth.own_voice = lambda u: True                                  # the clip mic heard the speaker
+assert not heard("Bye!") and byes == []
+lumi.mouth.own_voice = lambda u: False
+lumi.mouth.recent_speech = lambda s: "Hi friend! Take care!"           # Lumi's own hello, heard back
+assert not heard("Take care!") and byes == []
+assert heard("Goodbye!") and len(byes) == 1                            # not its words: a person
+lumi.mouth.recent_speech = lambda s: ""
+lumi.ears.understood = lambda lp=None: False                           # whisper was guessing (noise): not answered
+assert not heard("Bye!") and byes == []
+lumi.ears.understood = lambda lp=None: True
+wg._nearest_any = lambda now=None: None                                # nobody in view: not answered
+assert not heard("Bye!") and byes == []
+wg._nearest_any = lambda now=None: 0.0
+wg._home = lambda: False                                               # Welcome off, or not on the charger
+assert not heard("Bye!") and byes == []
+wg._home = lambda: True
+L = fresh()                                                            # two goodbyes in a row: one answer
+L.modes.greeter, L.mic = False, Mic(U("Bye!"), U("See you!"))
+wg._bye_said["t"] = 0.0
+byes.clear()
+assert L.check_wake() and not L.check_wake() and len(byes) == 1, byes
+wg._say, wg._home, wg._nearest_any = real_wg
+wg._bye_said["t"] = 0.0
+
+print("ok: wake words, waves, no greeting to passers-by or during tasks, answers never cut, names, goodbyes")
