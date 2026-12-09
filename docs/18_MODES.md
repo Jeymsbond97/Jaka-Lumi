@@ -22,7 +22,8 @@ driving (Greeter or Patrol), it stops, talks, and drives on to the same place af
 **Blocked way:** Lumi says so aloud (also with only Wave on) and tries the same place again until the way is free (a
 loop, or a Wave trip; a single trip by voice waits for "try again" / "go around it").
 
-**Keep alive** (part of Wave alone and Welcome, no switch): any wave starts a 30 s count. 30 s without a wave: on the
+**Keep alive** (part of Wave alone and Welcome; off since 2026-12-09, `KEEP_ALIVE` in `tasks/wave_greet.py`, so Lumi
+waves only at people it sees). When on: any wave starts a 30 s count. 30 s without a wave: on the
 way, Lumi stops, turns toward the nearest person it sees at any distance (else straight ahead), waves 3 times and
 drives on; at home it does that every 15 s until someone comes into range or waves.
 
