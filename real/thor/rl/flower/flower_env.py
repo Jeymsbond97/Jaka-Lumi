@@ -627,6 +627,12 @@ class FlowerEnv(DirectRLEnv):
             lo, hi = c.spawn_lo, c.spawn_hi
         g = torch.stack([lo[0] + (hi[0] - lo[0]) * torch.rand(m, device=d),
                          lo[1] + (hi[1] - lo[1]) * torch.rand(m, device=d)], -1)
+        if self.stage > 1 and c.far_frac > 0.0:
+            # the far band: the grip point lands this far from the arm base (the rose turned or slid onto the table below)
+            r = c.far_r[0] + (c.far_r[1] - c.far_r[0]) * torch.rand(m, device=d)
+            b = c.far_bearing[0] + (c.far_bearing[1] - c.far_bearing[0]) * torch.rand(m, device=d)
+            fb = torch.stack([r * torch.cos(b), (r * torch.sin(b)).clamp_min(TABLE_C[1] - TABLE_HALF[1] + 0.02)], -1)
+            g = torch.where((torch.rand(m, device=d) < c.far_frac)[:, None], fb, g)
         if at_hand is not None and bool(at_hand.any()):
             # curriculum: the grippable point right under the hand at the start pose (+- 3 cm): descend and shut
             near = TCP0[:2].to(d) + (torch.rand(m, 2, device=d) * 2 - 1) * 0.03

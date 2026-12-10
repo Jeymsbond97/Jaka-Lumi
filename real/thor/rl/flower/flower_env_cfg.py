@@ -166,6 +166,11 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     off_needs_free = True             # "off the table" only for a rose out of the fingers (held past the edge is fine)
     spawn_lo = (0.02, 0.18)           # where the spawn's grip point lands (part of it lies out of reach: reach.py)
     spawn_hi = (0.52, 0.50)
+    # stage 2 and up: this share of the roses lands with its grip point in the far reachable band
+    # (far_r from the arm base, bearing far_bearing from +x towards +y), where a pick needs a long or leaned reach
+    far_frac = 0.0
+    far_r = (0.45, 0.60)
+    far_bearing = (0.35, 1.85)
     drop_h = (0.01, 0.10)             # the rose falls from this high onto the table (it lies as it lands)
     rethrow_h = (0.04, 0.15)          # after a hand-over the person throws it back
     mass_range = (0.7, 1.4)

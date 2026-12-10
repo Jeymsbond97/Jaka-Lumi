@@ -24,7 +24,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 parser.add_argument("--checkpoint", required=True)
 parser.add_argument("--stage", type=int, default=2)
-parser.add_argument("--case", default="random", choices=("random", "far", "slip", "left", "right", "front", "lying"))
+parser.add_argument("--case", default="random", choices=("random", "far", "reach", "slip", "left", "right", "front", "lying"))
 parser.add_argument("--shot", choices=("close", "grid"), default="close")
 parser.add_argument("--seconds", type=float, default=40.0)
 parser.add_argument("--seed", type=int, default=7)
@@ -69,6 +69,8 @@ def apply_case(cfg):
     c = args.case
     if c == "far":
         cfg.spawn_lo, cfg.spawn_hi = (0.40, 0.38), (0.52, 0.48)
+    elif c == "reach":
+        cfg.far_frac = 1.0                # every rose in the far reachable band (far_r, far_bearing)
     elif c == "slip":
         cfg.slip_prob = 1.0
     elif c in ("left", "right", "front"):
