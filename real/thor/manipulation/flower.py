@@ -2325,18 +2325,19 @@ class FlowerSkill:
             self.robot.open()
             self._wait(SETTLE_S)
         self.robot.say(WELCOME)
+        state["given"] += 1                                 # let go into the person's hand: given, even when STOP
+        self.deeper, self.lie, self.max_along = 0.0, None, None   # comes during the look below
+        log(f"given ({state['given']})")
         self._back_home(jo)
         self._phase("looking")
         self.wrist_looked = -1e9                            # did it fall near Lumi? the wrist camera looks too
         rose = self.look()
         if rose is not None:
-            log("the rose lies on the table again: picking it again")
+            state["given"] -= 1
+            log(f"the rose lies on the table again: not given after all ({state['given']}), picking it again")
             self._phase("repicking")
             self.robot.say(FELL)
             return rose
-        state["given"] += 1
-        self.deeper, self.lie, self.max_along = 0.0, None, None
-        log(f"given ({state['given']})")
         return None
 
     def _back_home(self, j_from):

@@ -1378,3 +1378,19 @@ def test_the_head_side_rule_is_logged(fast, monkeypatch):
     monkeypatch.setattr(FakeEyes, "rose_wrist", lambda self, img, pose, plane: est if self.w.rose is not None else None)
     run_skill(w, heard=["thank you"], stop_after=("torso", 30))
     assert any("seen by the wrist camera" in x and "head side: head side from the leaves" in x for x in lines), lines
+
+
+
+def test_given_counts_when_stop_comes_during_the_look_after(fast, monkeypatch):
+    seen = FakeRobot.torso
+
+    def torso(self):                                     # STOP pressed during the look after the release (15:27)
+        out = seen(self)
+        if self.counts["torso"] == 2:
+            skills._cancel.set()
+            skills._go_on()
+        return out
+    monkeypatch.setattr(FakeRobot, "torso", torso)
+    w = World(NEAR, people=[0.0])
+    out, robot = run_skill(w, heard=["감사합니다."])
+    assert out["given"] == 1 and flower.WELCOME in robot.said
