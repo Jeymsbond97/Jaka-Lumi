@@ -51,6 +51,7 @@ import numpy as np
 
 from manipulation import skills
 from robot import gripper
+from robot import kinematics
 from robot import motion
 from vision import calib
 
@@ -253,6 +254,7 @@ NO_SURE = "I can't tell whether I'm holding the rose, so I stopped."
 BAD_METHOD = "Unknown flower method."
 NO_GRIPPER = "The gripper does not answer."
 NO_FRONT = "I can't turn my waist back to the front safely."
+NEAR_BODY = "My arm would come too near my own body, so I stopped."
 NO_CONTROLLER = "The arm controller is not answering."   # the same sentence as manipulation/skills.py
 NOT_HOME = "Please bring my arm to its home pose first."
 TOO_MANY_FAILS = "I missed the rose three times in a row, so I stopped."
@@ -763,12 +765,266 @@ class Held:
         h = R @ self.hf
         return g - self.along * h, g + (self.length - self.along) * h, g + (self.length - self.along + HEAD_MM) * h
 
+# ---------- the robot's own body (owner, 2026-12-10 17:13: the wrist camera nearly hit the torso) ----------
+# The torso (URDF link_2, turns with the waist and carries the arm), the lift column (link_1) and the base below it
+# (turn against the arm when the waist turns), the head (link_3, link_4: yaw and pitch on the torso): points sampled
+# from the vendor URDF's meshes (sim/lumi_description, the model robot/kinematics.py is fitted to and the RL's
+# lumi_robot.xml is built from), placed in the arm base frame with the fitted arm base. Checked against the forearm,
+# the wrist links, the gripper, the wrist camera (its calibrated mount, data/wrist_cam_calib.json) and a held rose.
+BODY_MESHES = ROOT / "sim" / "lumi_description" / "meshes"
+BODY_CLEAR_MM = 50.0         # every arm part at least this far from the body, at every checked point of a move
+BODY_BACK_OUT_MM = 5.0       # an arm already nearer than BODY_CLEAR_MM (after a STOP) may come this much nearer
+                             # on its way out
+BODY_FAR_MM = 150.0          # clearances past this count as this (a move this far from the body is not compared further)
+BODY_CELL_MM = 20.0          # the body's mesh points kept one per cube this big (its centre)
+ARM_CELL_MM = 15.0           # the arm links' mesh points likewise
+BODY_POINTS = 60             # body_path checks a planned joint move at this many points at most (PATH_POINTS: 21) ...
+BODY_GUARD_POINTS = 400      # ... and every move just before it is sent at this many at most
+WAIST_CHECK_DEG = 2.0        # a waist turn is checked every this many degrees
+ROSE_RADIUS_MM = 35.0        # a held rose counts this much thicker (its head)
+CAM_SIZE_MM = (94.0, 29.0, 24.0)   # the C920 around its optical centre: along its x (sideways), y, z (out of the lens)
+GRIPPER_BOX_MM = (25.0, 25.0, 80.0)   # half width, half depth, length of the gripper body from the flange; then the
+                             # fingers to the tips (TIP_FLANGE_MM), 10 x 15 mm each side
+HEAD_YAW_MAX_DEG = 60.0      # the head's yaw either way at most (robot/head.py YAW_LIMIT), for the waist check
+BODY_REST = (0.0, 0.0, -5.0, 0.0)   # (waist, head yaw, head pitch deg, lift mm) when the body was not read
+body_state = list(BODY_REST)        # the body as last read (Robot.read_body); path checks use it
+_body_cache = {}
 
-def path_margin(j0, j1, plane, held=None, empty_sag=True):
+
+def _stl_points(name, cell):
+    """Points of a binary STL mesh (mm, its link frame): vertices and points spread over the larger triangles, one
+    per `cell` mm cube."""
+    import struct
+    b = (BODY_MESHES / f"{name}.STL").read_bytes()
+    n = struct.unpack("<I", b[80:84])[0]
+    v = np.frombuffer(b[84:84 + 50 * n], dtype=np.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]),
+                      count=n)["v"].reshape(-1, 3, 3).astype(float) * 1000.0
+    pts = [v.reshape(-1, 3), v.mean(axis=1)]
+    big = v[(np.linalg.norm(v[:, 1] - v[:, 0], axis=1) + np.linalg.norm(v[:, 2] - v[:, 0], axis=1)) > cell]
+    for s in np.linspace(0.1, 0.9, 9):
+        for t in np.linspace(0.1, 0.9 - s, max(1, int(round((0.9 - s) / 0.1)) + 1)):
+            pts.append(big[:, 0] + s * (big[:, 1] - big[:, 0]) + t * (big[:, 2] - big[:, 0]))
+    k = np.unique(np.floor(np.concatenate(pts) / cell).astype(int), axis=0)
+    return (k + 0.5) * cell
+
+
+def _urdf(xyz_m, rpy):
+    A = np.eye(4)
+    A[:3, :3], A[:3, 3] = kinematics._rpy(*rpy), np.array(xyz_m, float) * 1000.0
+    return A
+
+
+def _rz(deg):
+    a = math.radians(deg)
+    A = np.eye(4)
+    A[:2, :2] = [[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]
+    return A
+
+
+def _body_mesh():
+    """The meshes' points (once) and the torso's frame in the arm base frame (fitted base and first joint frame of
+    robot/kinematics.py against the URDF's l_a1 origin)."""
+    if "mesh" not in _body_cache:
+        base, frames, _ = kinematics._load()
+        torso = base @ frames[0] @ np.linalg.inv(_urdf((-0.104, 0, 0.069), (3.1416, 1.5708, 0)))
+        parts = {n: _stl_points(n, BODY_CELL_MM) for n in ("link_2", "link_1", "base_link", "link_3", "link_4")}
+        parts.update({n: _stl_points(n, ARM_CELL_MM) for n in ("link_a3", "link_a4", "link_a5", "link_a6")})
+        _body_cache["mesh"] = (torso, parts)
+    return _body_cache["mesh"]
+
+
+def _place(P, T):
+    return P @ T[:3, :3].T + T[:3, 3]
+
+
+def body_points(state=None):
+    """{part: points (mm, arm base frame)} of the robot's body for `state` (waist from the front + left, head yaw,
+    head pitch deg, lift mm; default body_state). The arm turns with the waist: the column and the base below turn
+    the other way about the waist axis; as the URDF's waist sign is not checked against head.status's, a turned
+    waist puts them both ways round (the union: never less body than there is)."""
+    w, yaw, pitch, lift = [round(float(v), 1) for v in (state or body_state)]
+    key = (w, yaw, pitch, lift)
+    if key not in _body_cache:
+        torso, m = _body_mesh()
+        columns = [torso @ _rz(sw) @ np.linalg.inv(_urdf((0, 0, 0.0745), (0, 0, 0))) for sw in {-w, w}]
+        bases = [T @ np.linalg.inv(_urdf((0, 0, 0.565 + lift / 1000.0), (0, 0, 0))) for T in columns]
+        neck = torso @ _urdf((0, 0, 0.3465), (0, 0, 0)) @ _rz(yaw)
+        face = neck @ _urdf((0, 0, 0.052), (0, 1.5708, 0)) @ _rz(-pitch)
+        if len(_body_cache) > 64:
+            keep = {k: _body_cache[k] for k in ("mesh", "tool") if k in _body_cache}
+            _body_cache.clear()
+            _body_cache.update(keep)
+        _body_cache[key] = {"torso": _place(m["link_2"], torso),
+                            "column": np.concatenate([_place(m["link_1"], T) for T in columns]),
+                            "base": np.concatenate([_place(m["base_link"], T) for T in bases]),
+                            "head": np.concatenate([_place(m["link_3"], neck), _place(m["link_4"], face)])}
+    return _body_cache[key]
+
+
+def _gripper_points():
+    gx, gy, gl = GRIPPER_BOX_MM
+    body = [[x, y, z] for x in np.linspace(-gx, gx, 3) for y in np.linspace(-gy, gy, 3) for z in np.linspace(0, gl, 5)]
+    fingers = [[x, y, z] for x in (-10.0, 10.0) for y in (-15.0, 0.0, 15.0) for z in np.linspace(gl, TIP[2], 4)]
+    return np.array(body + fingers, float)
+
+
+def _camera_points():
+    """The wrist camera's box in the flange frame (its calibrated mount), or None without a calibration."""
+    try:
+        X = _wrist_calib()[1]
+    except skills.SkillError:
+        return None
+    a, b, c = (s / 2 for s in CAM_SIZE_MM)
+    box = np.array([[x, y, z] for x in np.linspace(-a, a, 5) for y in (-b, b) for z in (-c, c)], float)
+    return _place(box, X)
+
+
+def arm_points(joints, held=None):
+    """{part: (points mm in the arm base frame, extra radius mm)} of the arm from the forearm out, the gripper, the
+    wrist camera and a held rose."""
+    _, m = _body_mesh()
+    ch = kinematics.chain(list(joints))
+    out = {n: (_place(m[n], ch[i]), 0.0) for i, n in zip(range(3, 7), ("link_a3", "link_a4", "link_a5", "link_a6"))}
+    F = ch[6]
+    if "tool" not in _body_cache:
+        _body_cache["tool"] = (_gripper_points(), _camera_points())
+    grip, cam = _body_cache["tool"]
+    out["gripper"] = (_place(grip, F), 0.0)
+    if cam is not None:
+        out["camera"] = (_place(cam, F), 0.0)
+    if held is not None:
+        free, _, top = held.points(F[:3, :3], F[:3, 3])
+        out["rose"] = (np.array([free + (top - free) * k / 12 for k in range(13)]), ROSE_RADIUS_MM)
+    return out
+
+
+def body_clearance(joints, state=None, held=None, arm=None):
+    """(mm, arm part, body part): the arm's nearest approach to the robot's own body at `joints` (BODY_FAR_MM at most;
+    `arm`: arm_points(joints, held) when already worked out)."""
+    arm = arm_points(joints, held) if arm is None else arm
+    every = np.concatenate([A for A, _ in arm.values()])
+    grow = BODY_FAR_MM + max(r for _, r in arm.values())
+    lo, hi = every.min(axis=0) - grow, every.max(axis=0) + grow
+    best = (BODY_FAR_MM, None, None)
+    for bn, B in body_points(state).items():
+        B = B[np.all((B >= lo) & (B <= hi), axis=1)]        # only the body near the arm at all
+        if not len(B):
+            continue
+        for an, (A, r) in arm.items():
+            near = B[np.all((B >= A.min(axis=0) - best[0] - r) & (B <= A.max(axis=0) + best[0] + r), axis=1)]
+            if not len(near):
+                continue
+            d2 = (A * A).sum(axis=1)[:, None] + (near * near).sum(axis=1)[None, :] - 2.0 * A @ near.T
+            d = math.sqrt(max(float(d2.min()), 0.0)) - r
+            if d < best[0]:
+                best = (d, an, bn)
+    return best
+
+
+def body_need(j0, state=None, held=None):
+    """The clearance a move from j0 must keep: BODY_CLEAR_MM, or when the arm already stands nearer (after a STOP)
+    BODY_BACK_OUT_MM less than it has now, so that it can only come out (not further in)."""
+    return min(BODY_CLEAR_MM, body_clearance(j0, state, held)[0] - BODY_BACK_OUT_MM)
+
+
+def body_path(j0, j1, state=None, held=None, need=BODY_CLEAR_MM, points=None):
+    """body_clearance's smallest (mm, arm part, body part) along the joint move j0 -> j1. Checked where it may matter:
+    from a point with clearance c the next point lies where no arm point can have moved more than c - `need` (each
+    joint's turn times how far the arm's points, and a held rose, lie from its axis there, plus the most they can
+    move meanwhile: _axis_reach), so no point of the move is missed and the points lie closer the nearer the body
+    is; but at most `points` points (default BODY_POINTS, BODY_GUARD_POINTS for the last check before a move is
+    sent), evenly spread where the bound asks for more. It stops at the first point nearer than `need`."""
+    j0 = np.array(j0, float)
+    j1 = np.array(motion.nearest(list(j1), list(j0)), float)
+    d = j1 - j0
+    w = np.radians(np.abs(d))                                # rad each joint turns over the whole move
+    t, worst = 0.0, None
+    while True:
+        q = j0 + d * t
+        arm = arm_points(q, held)
+        c = body_clearance(q, state, held, arm)
+        if worst is None or c[0] < worst[0]:
+            worst = c
+        if t >= 1.0 or c[0] < need:
+            return worst
+        room = c[0] - need                                  # mm any arm point may move before the next check
+        travel = float((_axis_reach(q, arm) + room) @ w)    # mm the furthest point moves over the whole move, at most
+        t = min(1.0, t + max(1.0 / (points or BODY_POINTS), room / max(travel, 1e-9)))
+
+
+def _axis_reach(joints, arm):
+    """mm: for each joint, how far the furthest arm point (a held rose's by its radius more) lies from its axis."""
+    ch = kinematics.chain(list(joints))
+    P = np.concatenate([A for A, _ in arm.values()])
+    extra = max(r for _, r in arm.values())
+    out = []
+    for T in ch[1:7]:
+        a, v = T[:3, 2], P - T[:3, 3]
+        out.append(float(np.sqrt(((v - np.outer(v @ a, a)) ** 2).sum(axis=1)).max()) + extra)
+    return np.array(out)
+
+
+def _line_joints(p0, p1, here, n=10):
+    """[(j0, j1)] joint steps along the straight move p0 -> p1 (positions in n steps, offline IK from `here`), for
+    body_path; the steps IK does not reach are left out (the controller refuses those moves itself)."""
+    f0, f1 = np.array(p0[:3], float), np.array(p1[:3], float)
+    prev, out = list(here), []
+    for k in range(1, n + 1):
+        rpy = list(p0[3:]) if k < n / 2 else list(p1[3:])
+        j = kinematics.ik(list(f0 + (f1 - f0) * k / n) + rpy, prev)
+        if j is None:
+            continue
+        j = motion.nearest(list(j), prev)
+        out.append((prev, j))
+        prev = j
+    return out
+
+
+def _waist_frame():
+    """(point, unit axis) of the waist's turning axis in the arm base frame."""
+    torso, _ = _body_mesh()
+    return torso[:3, 3], torso[:3, 2]
+
+
+def waist_turn_check(joints, w0, w1, plane, held=None, state=None, face=None):
+    """None when the waist may turn from w0 to w1 deg with the arm at `joints` (checked every WAIST_CHECK_DEG: the arm
+    against the column and the base turning under it, and with a `plane` the gripper, the camera and the rose above
+    the table, which stays where it is; `face`: the person's angle from the front the head keeps turned to, as
+    Robot.turn_to does); else why not."""
+    st = list(state or body_state)
+    c, ax = _waist_frame()
+    n = max(1, int(math.ceil(abs(w1 - w0) / WAIST_CHECK_DEG)))
+    for k in range(n + 1):
+        w = w0 + (w1 - w0) * k / n
+        st[0] = w
+        if face is not None:
+            st[1] = max(-HEAD_YAW_MAX_DEG, min(HEAD_YAW_MAX_DEG, face - w))
+        clear, an, bn = body_clearance(joints, st, held)
+        if clear < BODY_CLEAR_MM:
+            return f"at {w:+.0f} deg the {an} comes {clear:.0f} mm from my {bn}"
+        if plane is None:
+            continue
+        a = math.radians(w - w0)                            # arm points as the table sees them: turned by w - w0 about
+        K = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])   # the waist axis (both ways:
+        for sgn in (1.0, -1.0):                                                       # the sign is not measured)
+            R = np.eye(3) + math.sin(sgn * a) * K + (1 - math.cos(sgn * a)) * K @ K
+            for an, (A, r) in arm_points(joints, held).items():
+                if an.startswith("link_a3"):
+                    continue
+                P = (A - c) @ R.T + c
+                low = min(float(p[2]) - table_z(p[0], p[1], plane) for p in P) - r
+                if low < TAIL_CLEAR_MM:
+                    return f"at {w:+.0f} deg the {an} comes {low:.0f} mm over the table"
+    return None
+
+
+def path_margin(j0, j1, plane, held=None, empty_sag=True, body=True):
     """Smallest margin (mm) of the joint move j0 -> j1 at PATH_POINTS points; None when it must not run: the gripper
     (flange to tips) nearer the head than arm_route.HEAD_CLEAR_MM, an arm link nearer than LINK_HEAD_CLEAR_MM, the
     held rose nearer the head than ROSE_HEAD_CLEAR_MM or lower than TAIL_CLEAR_MM over the table, the tips dipping
-    PATH_SAG_MM below both ends (`empty_sag`) or below TAIL_CLEAR_MM over the table."""
+    PATH_SAG_MM below both ends (`empty_sag`) or below TAIL_CLEAR_MM over the table, any arm part, the camera or the
+    rose nearer the robot's own body than BODY_CLEAR_MM (body_path; not with `body` False: then body_margin must
+    still pass before the move counts as checked)."""
     from manipulation import arm_route
     centre = _head_centre()
     if arm_route.link_clearance(j0, j1, centre) < arm_route.LINK_HEAD_CLEAR_MM:
@@ -791,8 +1047,21 @@ def path_margin(j0, j1, plane, held=None, empty_sag=True):
         return None
     if min(low) < min(low[0], low[-1], TAIL_CLEAR_MM):
         return None
+    if body:
+        b = body_margin(j0, j1, held)
+        if b is None:
+            return None
+        margins.append(b)
     m = min(margins)
     return m if m >= 0 else None
+
+
+def body_margin(j0, j1, held=None):
+    """mm the joint move j0 -> j1 keeps beyond the clearance it needs from the robot's own body (body_need,
+    body_path), None when it comes nearer."""
+    need = body_need(j0, held=held)
+    clear = body_path(j0, j1, held=held, need=need)[0]
+    return None if clear < need else clear - need
 
 
 def home_way(here, plane):
@@ -932,7 +1201,7 @@ def _offer(held, j_from, plane, why=None):
     """(score, (flange pose, joints, finger yaw)) of the best offer pose reached from `j_from` by one checked joint
     move (the first scoring GOOD_SCORE is taken); None when there is none (then why it failed appended to `why`)."""
     best = None
-    no_ik = rose = way = 0
+    no_ik = rose = way = near = 0
     for k, tip in enumerate(OFFER_TIPS):
         for n, yaw in enumerate(OFFER_YAWS):
             R = hand_upright(held.hf, yaw)
@@ -942,22 +1211,28 @@ def _offer(held, j_from, plane, why=None):
             sols = solutions(pose, j_from)
             no_ik += not sols
             for jo in sols:
-                m = path_margin(j_from, jo, plane, held, empty_sag=False)
+                m = path_margin(j_from, jo, plane, held, empty_sag=False, body=False)
                 if m is None:
                     if why is not None:
-                        if path_margin(j_from, jo, plane, empty_sag=False) is None:
+                        if path_margin(j_from, jo, plane, empty_sag=False, body=False) is None:
                             way += 1
                         else:
                             rose += 1
                     continue
-                s = min(joint_margin([jo]), m / 10.0) - 2.0 * n - 1.0 * k
+                if best is not None and min(joint_margin([jo]), m / 10.0) - 2.0 * n - 1.0 * k <= best[0]:
+                    continue                                # not better even before the body check (it only lowers)
+                b = body_margin(j_from, jo, held)
+                if b is None:
+                    near += 1
+                    continue
+                s = min(joint_margin([jo]), min(m, b) / 10.0) - 2.0 * n - 1.0 * k
                 if best is None or s > best[0]:
                     best = (s, (pose, jo, yaw))
                 if best[0] >= GOOD_SCORE:
                     return best
     if best is None and why is not None:
         why.append(f"no upright offer ({no_ik} offer poses out of reach, {rose} ways too near the table or the head "
-                   f"for the held rose, {way} not clear for the arm)")
+                   f"for the held rose, {way} not clear for the arm, {near} too near my own body)")
     return best
 
 
@@ -1277,8 +1552,10 @@ def _sees(part, pose, plane, cam):
 
 
 def look_at(c, plane, start, half=END_LOOK_HALF_MM):
-    """(flange pose, joints) of a straight-down wrist look with the table `half` mm around point c (x, y) in the
-    picture, reached by a checked joint move from `start`; None when there is none."""
+    """(flange pose, joints, way) of a straight-down wrist look with the table `half` mm around point c (x, y) in the
+    picture: `way` the joint moves there from `start` (straight, or through the safe "look" pose when the straight
+    move does not pass path_margin), of all the first look pose's arm answers the one whose way stays furthest from
+    the robot's body and the head (the largest smallest margin); None when no look pose has one."""
     cam = _wrist_calib()
     part = ((c[0] - half, c[0] + half), (c[1] - half, c[1] + half))
     for up in LOOK_TIPS_MM:
@@ -1290,10 +1567,30 @@ def look_at(c, plane, start, half=END_LOOK_HALF_MM):
                 pose = pose_for([x, y, table_z(x, y, plane) + up], R)
                 if not _sees(part, pose, plane, cam):
                     continue
-                for j in solutions(pose, start):
-                    if path_margin(start, j, plane) is not None:
-                        return pose, j
+                best = _safest_way(start, solutions(pose, start), plane)
+                if best is not None:
+                    return pose, best[1][-1], best[1]
     return None
+
+
+def _safest_way(start, targets, plane):
+    """(margin, [joints, ...]) of the way from `start` to one of `targets` whose smallest path_margin is largest:
+    straight, or through motion's taught "look" pose (a known safe pose, the arm in); None when none passes."""
+    vias = [motion.nearest(list(v), list(start)) for k, v in motion.poses().items() if k == "look"]
+    best = None
+    for j in targets:
+        ways = [[j]] + [[v, motion.nearest(list(j), list(v))] for v in vias]
+        for way in ways:
+            prev, m = list(start), 1e9
+            for q in way:
+                mq = path_margin(prev, q, plane)
+                if mq is None:
+                    m = None
+                    break
+                m, prev = min(m, mq), list(q)
+            if m is not None and (best is None or m > best[0]):
+                best = (m, way)
+    return best
 
 
 def look_poses(plane, start):
@@ -1416,6 +1713,7 @@ class Robot:
                                                                               SPEED_CAP_PERCENT) / 100.0
         start = self.joints()
         target = motion.nearest(list(j), start)
+        self._body_guard([(start, target)])
 
         def send():
             with _speed_cap(cap):
@@ -1426,6 +1724,7 @@ class Robot:
     def move_line(self, pose, mm_s=LINE_MM_S):
         skills._go_on()
         p0 = self.tcp()
+        self._body_guard(_line_joints(p0, pose, self.joints()))
         self._move(lambda: motion.move_linear(target=list(pose), mm_s=mm_s),   # mm_s as given: the slider does not
                    lambda here: _poses_near(self.tcp(), pose, 0.5, 0.5),         # scale it
                    lambda here: _on_line(p0, pose, self.tcp()), "straight move")
@@ -1438,8 +1737,13 @@ class Robot:
         from manipulation import arm_route
         for k in range(MOVE_TRIES):
             try:
+                seq = arm_route.plan(skills.home(), leaf=True)
+                hops = [j for _, j in seq]
+                self._body_guard(list(zip([self.joints()] + hops[:-1], hops)), arm_route.RouteError)
+                if seq:
+                    log(f"arm route to {skills.home()}: {' -> '.join(n for n, _ in seq)}, checked (body too)")
                 with _speed_cap():
-                    arm_route.goto(skills.home(), leaf=True, speed=JOINT_SPEED)
+                    arm_route.move(seq, JOINT_SPEED)
                 return
             except arm_route.RouteError as e:
                 log(f"arm_route refuses the way home ({e.args[0]}): the checked way back instead")
@@ -1461,6 +1765,28 @@ class Robot:
 
     def stop(self):
         motion.stop()
+
+    def read_body(self):
+        """body_state from the body controller now (waist, head yaw, head pitch, lift); the last one when it does not
+        answer."""
+        try:
+            from robot import head
+            lift, waist, yaw, pitch = head.status()
+            body_state[:] = [float(waist), float(yaw), float(pitch), float(lift)]
+        except Exception as e:
+            log(f"body not read ({e!r}): the last reading counts")
+        return list(body_state)
+
+    def _body_guard(self, moves, error=skills.SkillError):
+        """The last check before anything is sent: every joint move (j0, j1) of `moves` keeps BODY_CLEAR_MM from
+        the robot's own body as it stands now (body_need); `error` (nothing sent) when one does not."""
+        state = self.read_body()
+        for j0, j1 in moves:
+            need = body_need(j0, state)
+            clear, an, bn = body_path(j0, j1, state, need=need, points=BODY_GUARD_POINTS)
+            if clear < need:
+                log(f"refused: the {an} would come {clear:.0f} mm from my {bn} (needs {need:.0f})")
+                raise error(NEAR_BODY)
 
     # the gripper (no feedback: the wrist camera tells)
     def _grip(self, fn):
@@ -1767,7 +2093,7 @@ class FlowerSkill:
             self.robot.begin()
             self.robot.open()
             self.robot.home()
-            self.robot.front()
+            self._front()
             rose = None
             while True:
                 rose = self.cycle(rose)
@@ -1944,6 +2270,13 @@ class FlowerSkill:
                 f"head end ({r.head[0]:.0f}, {r.head[1]:.0f}); head side: {head_rule(est)}")
         return r
 
+    def _go_way(self, way):
+        """The checked joint moves of a way (look_at), one after the other."""
+        if len(way) > 1:
+            log("the straight way is too near my body or head: through the look pose")
+        for q in way:
+            self.robot.move_joints(q)
+
     def _look_near(self):
         """After a miss or a put-back: the wrist camera from where the arm is (when the hand points straight down),
         then a little higher over the last grasp spot (a checked joint move, slow). The rose or None."""
@@ -1958,7 +2291,7 @@ class FlowerSkill:
         if got is None:
             log("no checked wrist look a little higher over the last grasp spot")
             return None
-        self.robot.move_joints(got[1])
+        self._go_way(got[2])
         return self._wrist_rose("near_up")
 
     def _orient(self, est):
@@ -1984,7 +2317,7 @@ class FlowerSkill:
             if got is None:
                 log(f"no checked wrist look past the stalk's end at ({end[0]:.0f}, {end[1]:.0f})")
                 continue
-            self.robot.move_joints(got[1])
+            self._go_way(got[2])
             img = self.robot.wrist_image("table")
             self.robot.save_look(img, "end")
             side = head_side(p0, p1, self.eyes.heads_wrist(img, self.robot.tcp(), self.plane))
@@ -2361,7 +2694,11 @@ class FlowerSkill:
         facing = None                                       # the person's bearing from the base's front
         if person is not None:
             facing = person[1]
-            self.robot.turn_to(person[0])                   # the waist first, the arm still in; then reach out
+            why = self._waist_why(person[0], plan.held)
+            if why:
+                log(f"not turning to the person: {why}")
+            else:
+                self.robot.turn_to(person[0])               # the waist first, the arm still in; then reach out
         self.robot.move_joints(jo, **_hold(plan))           # head up: slow, the wrist turns gradually
         held = self._held(plan, "offer", offer=True)
         if held is not True:                                # never offered on a drop or a guess
@@ -2445,12 +2782,33 @@ class FlowerSkill:
         self.near = plan.point[:2].copy()
         self._failed("can't tell whether it is held")
 
+    def _waist_why(self, bearing, held=None, plane=True):
+        """None when the waist may turn as Robot.turn_to(bearing) would (WAIST_MAX_DEG at most) with the arm where it
+        is (waist_turn_check), else why not."""
+        cur = self._body()[0]
+        want = max(-WAIST_MAX_DEG, min(WAIST_MAX_DEG, cur + bearing)) if abs(bearing) >= 5.0 else cur
+        return waist_turn_check(self.robot.joints(), cur, want, self.plane if plane else None, held,
+                                face=cur + bearing)
+
+    def _body(self):
+        """The body (waist, head yaw, head pitch, lift) read now when the robot can (body_state), else as last read."""
+        read = getattr(self.robot, "read_body", None)
+        return read() if read else list(body_state)
+
+    def _front(self, held=None, plane=None):
+        """Waist and head to the front (Robot.front) after waist_turn_check passed; SkillError(NO_FRONT) if not."""
+        why = waist_turn_check(self.robot.joints(), self._body()[0], 0.0, plane, held, face=0.0)
+        if why:
+            log(f"not turning back to the front: {why}")
+            raise skills.SkillError(NO_FRONT)
+        self.robot.front()
+
     def _to_raise(self, plan, jo, reason):
         """From the offer back to "raise" over the table (a checked joint move), the waist to the front."""
         if path_margin(self.robot.joints(), plan.joints["raise"], self.plane, plan.held, empty_sag=False) is None:
             raise skills.SkillError(reason)
         self.robot.move_joints(plan.joints["raise"], **_hold(plan))
-        self.robot.front()
+        self._front(plan.held, self.plane)
 
     def _take_back(self, plan, jo):
         """Nobody took it: the rose back on the table where it was picked, looking again from over it."""
@@ -2468,7 +2826,11 @@ class FlowerSkill:
             log("the arm can't come in from here: not turning")
             return
         self.robot.move_joints(plan.joints["raise"], **_hold(plan))
-        self.robot.turn_to(bearing)
+        why = self._waist_why(bearing, held)
+        if why:
+            log(f"not turning to the person: {why}")
+        else:
+            self.robot.turn_to(bearing)
         self.robot.move_joints(jo, **_hold(plan))
 
     def _wait_thanks(self, facing):
@@ -2538,7 +2900,7 @@ class FlowerSkill:
             self.robot.home()
         else:
             self.robot.move_joints(home)
-        self.robot.front()
+        self._front()
 
     def _above_grasp(self, plan):
         """The grasp pose UNSURE_DROP_MM higher."""

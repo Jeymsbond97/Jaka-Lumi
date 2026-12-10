@@ -45,6 +45,8 @@ def setup(monkeypatch):
     monkeypatch.setattr(flower, "HEAR_S", 0.0)
     monkeypatch.setattr(flower, "PERSON_EVERY_S", 0.0)
     monkeypatch.setattr(flower, "look_poses", lambda plane, start: [])    # the torso camera sees it in these runs
+    monkeypatch.setattr(flower.Robot, "read_body", lambda self: list(flower.BODY_REST))   # no body controller here
+    monkeypatch.setattr(flower, "body_state", list(flower.BODY_REST))
     skills._cancel.clear()
     yield
     skills._cancel.clear()
@@ -704,9 +706,11 @@ def test_home_is_slow_and_the_slider_is_capped(monkeypatch):
     from manipulation import arm_route
     got = {}
 
-    def goto(target, holding=False, leaf=False, speed=None):
+    def move(seq, speed=None, holding=False):
         got.update(speed=speed, deg_s=motion.joint_deg_s(speed or arm_route.SPEED))
-    monkeypatch.setattr(arm_route, "goto", goto)
+    monkeypatch.setattr(arm_route, "plan", lambda target, holding=False, leaf=False, now=None: [("look", list(HOME))])
+    monkeypatch.setattr(arm_route, "move", move)
+    monkeypatch.setattr(motion, "joints", lambda: list(HOME))
     monkeypatch.setattr(motion, "_speed", 150.0)          # the app's slider at its top
     flower.Robot().home()
     assert got["speed"] == flower.JOINT_SPEED
@@ -884,7 +888,7 @@ def test_robot_home_falls_back_when_arm_route_refuses(monkeypatch):
     def refuse(*a, **k):
         raise arm_route.RouteError(*arm_route.BLOCKED)
     sent = []
-    monkeypatch.setattr(arm_route, "goto", refuse)
+    monkeypatch.setattr(arm_route, "plan", refuse)
     monkeypatch.setattr(skills, "_joints", lambda: list(stuck))
     monkeypatch.setattr(motion, "joints", lambda: list(stuck))
     monkeypatch.setattr(motion, "move_joints", lambda j, speed="slow", wait=True: sent.append((list(j), speed)))
@@ -1656,3 +1660,50 @@ def test_a_far_rose_is_handed_over_leaned(fast, monkeypatch):
         assert corner >= flower.table_z(t[0], t[1], (p0, n0)) + flower.TIP_FLOOR_MM - 0.01
     finally:
         flower.TABLE_FILE.write_text(json.dumps({"point": PLANE[0].tolist(), "normal": PLANE[1].tolist()}))
+
+
+# ---------- the near self-collision (2026-12-10 17:13: the wrist camera nearly hit the torso, STOP) ----------
+END_LOOK_1713 = [-215.0, -87.0, 57.0, 39.0, 114.0, -87.0]   # the second look past the stalk's end (offline replay)
+NEAR_UP_1713 = [-199.0, -59.0, -96.0, 160.0, 113.0, 67.0]   # the look over the last grasp spot it was going to: STOP
+
+
+def test_the_move_stopped_at_17_13_is_refused_near_the_body():
+    assert flower.path_margin(END_LOOK_1713, NEAR_UP_1713, PLANE) is None
+    assert flower.body_path(END_LOOK_1713, NEAR_UP_1713)[0] < flower.BODY_CLEAR_MM
+    assert flower.body_clearance(NEAR_UP_1713)[1:] == ("camera", "torso")
+
+
+def test_the_look_over_the_grasp_spot_keeps_clear_of_the_body():
+    got = flower.look_at(np.array([155.0, 241.0]), PLANE, END_LOOK_1713, flower.NEAR_LOOK_HALF_MM)
+    assert got is not None
+    pose, joints, way = got
+    prev = END_LOOK_1713
+    for q in way:
+        assert flower.body_path(prev, q)[0] >= flower.BODY_CLEAR_MM
+        prev = q
+    assert np.allclose(way[-1], joints)
+
+
+def test_the_robot_sends_nothing_that_comes_near_its_body(monkeypatch):
+    sent = []
+    monkeypatch.setattr(motion, "joints", lambda: list(END_LOOK_1713))
+    monkeypatch.setattr(motion, "move_joints", lambda j, speed="slow", wait=True: sent.append(list(j)))
+    with pytest.raises(skills.SkillError):
+        flower.Robot().move_joints(NEAR_UP_1713)
+    assert sent == []
+
+
+def test_an_arm_near_the_body_after_a_stop_may_only_come_out():
+    stop = motion.nearest([154.7, -59.9, -88.9, -212.5, 114.5, 58.1], HOME)   # where the STOP left it
+    assert flower.body_clearance(stop)[0] < flower.BODY_CLEAR_MM
+    assert flower.path_margin(stop, NEAR_UP_1713, PLANE) is None             # further in
+    out = list(stop)
+    out[2] += 25.0                                                           # the forearm out, away from the torso
+    assert flower.body_clearance(out)[0] > flower.body_clearance(stop)[0]
+    assert flower.body_path(stop, out, need=flower.body_need(stop))[0] >= flower.body_need(stop)
+
+
+def test_the_waist_does_not_turn_with_the_hand_low_over_the_table():
+    p = cached_choose(NEAR, PLANE, HOME)
+    assert flower.waist_turn_check(p.joints["raise"], 0.0, 30.0, PLANE) is None
+    assert "table" in flower.waist_turn_check(p.joints["grasp"], 0.0, 30.0, PLANE)
