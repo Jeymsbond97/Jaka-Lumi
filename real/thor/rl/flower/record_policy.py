@@ -149,6 +149,8 @@ def main():
             mind, ever, bear = env.min_dist.clone(), env.ever_held.clone(), env.bearing.clone()
             sfh = env.spawn_fh.clone()
             ups = env.up_s.clone()
+            ptilt, pr = env.pick_tilt.clone(), env.pick_r.clone()
+            deps, gad = env.drop_eps.clone(), env.given_after_drop.clone()
             rel = env.best_rel.clone()
             diag = torch.stack([env.near_n, env.near_still_n, env.near_v, env.streak_max.float(), env.near_w, env.near_tv, env.near_hw, env.near_rw,
                                 env.held_pos, env.held_neg, env.up_pos, env.up_neg], -1).clone()
@@ -177,7 +179,10 @@ def main():
                 # why a failed episode failed (first that applies)
                 fail = (g <= 0)
                 off_t = env.off_now[take]
-                cats = {"off the table, held": fail & off_t & env.off_held_now[take],
+                hit_b = fail & env.body_hit_now[take]
+                fail = fail & ~hit_b
+                cats = {"touched the robot body": hit_b,
+                        "off the table, held": fail & off_t & env.off_held_now[take],
                         "off the table, dropped after a pick": fail & off_t & ~env.off_held_now[take] & ever[take],
                         "off the table, never held": fail & off_t & ~env.off_held_now[take] & ~ever[take],
                         "never near the stalk (>30 mm)": fail & ~off_t & ~ever[take] & (mind[take] > 0.03),
@@ -191,6 +196,20 @@ def main():
                 tot.setdefault("far_rel", []).extend((1000 * rel[take][far_up]).round().int().tolist())
                 tot.setdefault("s_ok", []).extend(ups[take][(g > 0) & (ups[take] > 0)].tolist())
                 tot.setdefault("s_far", []).extend(ups[take][far_up & (ups[take] > 0)].tolist())
+                fh = sfh[take]
+                u_ = fh[:, 2:] - fh[:, :2]
+                u_ = u_ / torch.linalg.norm(u_, dim=-1, keepdim=True).clamp_min(1e-6)
+                mid = fh[:, :2] + 0.155 * u_                       # the middle of the grippable stalk at the drop
+                cls = torch.full_like(g, -1, dtype=torch.long)
+                for i_, v_ in reversed(list(enumerate(cats.values()))):
+                    cls = torch.where(v_, i_, cls)                  # the first failure class that applies
+                tot["cat_names"] = list(cats)
+                tot.setdefault("band", []).extend(zip(torch.linalg.norm(mid, dim=-1).tolist(), (g > 0).tolist(),
+                                                      ptilt[take].tolist(), pr[take].tolist(), cls.tolist()))
+                tot.setdefault("body", []).extend(env.body_min_done[take].tolist())
+                tot.setdefault("body_pt", []).extend(env.body_pt_done[take].tolist())
+                tot["drop_eps"] = tot.get("drop_eps", 0) + int(deps[take].sum())
+                tot["given_after_drop"] = tot.get("given_after_drop", 0) + int((deps[take] & (gad[take] | given_now[take])).sum())
                 offk = fail & off_t
                 early = offk & ~ever[take] & (length[take] * env.step_dt < 3.0)
                 tot.setdefault("off_early", []).extend((1000 * sfh[take][early]).round().int().tolist())
@@ -223,6 +242,30 @@ def main():
         if tot.get("off_t"):
             import numpy as np
             msg += f"; off the table after (s) {np.round(np.sort(np.array(tot['off_t'])), 1).tolist()}"
+        if tot.get("body"):
+            import numpy as np
+            bm = np.array(tot["body"])
+            msg += (f"; arm clearance to the robot body (mm, smallest per episode) quartiles "
+                    f"{np.round(np.percentile(bm, [25, 50, 75]) * 1000).astype(int).tolist()}, "
+                    f"under 20 mm in {int((bm < 0.02).sum())}, touching in {int((bm < 0).sum())} of {len(bm)}; "
+                    "the closest point there (upper arm 50 75 %, a3 a4 a5 a6 gripper tcp, then the segments a3-a4 ... "
+                    "gripper-tcp at 50 75 %): " + str(np.bincount(np.array(tot["body_pt"])[bm < 0.02].astype(int),
+                                                                     minlength=18).tolist()))
+        if tot.get("band"):
+            import numpy as np
+            b_ = np.array(tot["band"], dtype=float)
+            parts = []
+            for lo_, hi_ in ((0.0, 0.40), (0.40, 0.50), (0.50, 0.60), (0.60, 9.0)):
+                k_ = (b_[:, 0] >= lo_) & (b_[:, 0] < hi_)
+                pk = k_ & (b_[:, 2] >= 0)
+                parts.append(f"{lo_:.2f}-{hi_:.2f} m: {int(b_[k_, 1].sum())}/{int(k_.sum())} handed over, lean at the "
+                             f"first pick median {np.degrees(np.median(b_[pk, 2])) if pk.any() else float('nan'):.0f} deg "
+                             f"(max {np.degrees(b_[pk, 2].max()) if pk.any() else float('nan'):.0f}), picked in {int(pk.sum())}, "
+                             "failed as " + ", ".join(f"{tot['cat_names'][int(ci)]} {int((b_[k_, 4] == ci).sum())}"
+                                                       for ci in sorted(set(b_[k_, 4].tolist())) if ci >= 0))
+            msg += "; by reach of the dropped rose (grippable middle from the arm base): " + "; ".join(parts)
+            msg += (f"; episodes with an own drop {tot['drop_eps']}, of them handed over after it "
+                    f"{tot['given_after_drop']}")
         if tot.get("s_far"):
             import numpy as np
             q_ = lambda v: np.round(1000 * np.percentile(np.array(v), [25, 50, 75])).astype(int).tolist() if v else []
