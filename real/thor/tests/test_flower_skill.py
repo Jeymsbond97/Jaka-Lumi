@@ -1258,3 +1258,39 @@ def test_an_empty_hand_at_the_offer_opens_there(fast, monkeypatch):
     out, robot = run_skill(w, heard=["thank you"])
     assert out["drops"] == 1 and out["given"] == 1
     assert not any(ph == "putting_back" for ph, _ in robot.open_at)   # opened up there, not carried down closed
+
+
+# ---------- owner, 2026-12-10 14:00: leaned grasps prepared, behind their own gate ----------
+def test_leaned_grasps_only_with_lean_ok_and_their_hover(monkeypatch):
+    flower.TABLE_FILE.write_text(json.dumps(REAL_TABLE))
+    monkeypatch.setattr(flower, "FIRST_TEST", True)
+    monkeypatch.setattr(flower, "LEAN_HOVER_FILE", TMP / "hover_lean_ok.json")
+    flower.LEAN_HOVER_FILE.unlink(missing_ok=True)
+    plane = flower.table_plane()
+    free, head = LIVE_5[3]                               # straight down reaches no grasp of it (12:54)
+    r = flower.Rose(np.array([*free, -322.0]), np.array([*head, -322.0]))
+    monkeypatch.setattr(flower, "LEAN_OK", False)
+    flower.LEAN_HOVER_FILE.write_text(json.dumps({"30": flower.hover_key(), "15": flower.hover_key()}))
+    assert flower.first_test_leans() == (0.0,)
+    assert flower.choose_grasp(r, plane, HOME) is None   # the hover passed, but LEAN_OK is off
+    monkeypatch.setattr(flower, "LEAN_OK", True)
+    flower.LEAN_HOVER_FILE.write_text(json.dumps({"15": flower.hover_key()}))
+    assert flower.first_test_leans() == (0.0, 15.0)
+    assert flower.choose_grasp(r, plane, HOME) is None   # 15 deg does not reach it, 30 was never hovered
+    flower.LEAN_HOVER_FILE.write_text(json.dumps({"30": {**flower.hover_key(), "wrist": "older"}}))
+    assert flower.first_test_leans() == (0.0,)           # hovered with another wrist calibration: again
+    flower.LEAN_HOVER_FILE.write_text(json.dumps({"30": flower.hover_key()}))
+    p = flower.choose_grasp(r, plane, HOME)
+    assert isinstance(p, flower.GraspPlan) and abs(p.lean) == 30.0
+
+
+def test_a_leaned_hover_is_kept_by_its_lean(monkeypatch):
+    monkeypatch.setattr(flower, "LEAN_HOVER_FILE", TMP / "hover_lean_ok2.json")
+    monkeypatch.setattr(flower, "HOVER_FILE", TMP / "hover_ok3.json")
+    flower.LEAN_HOVER_FILE.unlink(missing_ok=True)
+    flower.HOVER_FILE.write_text(json.dumps(flower.hover_key()))
+    flower._keep_hover(30.0, True, 1.2)
+    flower._keep_hover(15.0, True, 0.8)
+    assert flower.lean_hover_ok(30.0) and flower.lean_hover_ok(-15.0) and flower.hover_ok()
+    flower._keep_hover(15.0, False, 4.0)                 # the owner said no: that lean only
+    assert flower.lean_hover_ok(30.0) and not flower.lean_hover_ok(15.0) and flower.hover_ok()

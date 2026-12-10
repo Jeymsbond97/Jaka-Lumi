@@ -8,6 +8,8 @@ put back on the table (or dropped) is picked and offered again. It goes on until
                                               # the grasp chosen with every waypoint and its joints
     python manipulation/flower.py hover       # the first live check: over the stalk, down to DRY_MM above it,
                                               # nothing closes, back home (are the fingers across the stalk?)
+    python manipulation/flower.py hover 15    # the same with the hand leaned 15 (or 30) deg: kept per lean, used
+                                              # only with LEAN_OK
     python manipulation/flower.py home        # the empty arm home from wherever it was left (slow, checked)
     python manipulation/flower.py calib       # tip length / wrist camera check by one touch (free drive)
     python manipulation/flower.py run [rl]    # the skill until Ctrl+C (the API's POST /skills/flower runs it)
@@ -56,6 +58,7 @@ TABLE_FILE = ROOT / "data" / "flower_table.json"      # the taught table plane (
 WRIST_CALIB = ROOT / "data" / "wrist_cam_calib.json"  # the wrist camera on the flange (vision/wrist_calib.py), local
 LOOKS_DIR = ROOT / "logs" / "flower_looks"             # every wrist look picture, time in the name (local, git-ignored)
 HOVER_FILE = ROOT / "data" / "flower_hover_ok.json"   # `hover` passed with the owner's yes (FIRST_TEST needs it), local
+LEAN_HOVER_FILE = ROOT / "data" / "flower_hover_lean_ok.json"   # `hover 15` / `hover 30` passed, by lean, local
 
 # ---------- the hand and the rose (measured by the owner, docs/private/flower/PLAN.md) ----------
 TIP_FLANGE_MM = (1.0, 1.0, 122.0)   # the closed finger tips in the flange frame (two near-vertical touches, 1 mm apart)
@@ -181,6 +184,9 @@ FIRST_TEST = True            # the first live runs (owner, 2026-12-10): straight
                              # point inside the triangle of the three table touches (`table`), no regrasp, and the skill
                              # refuses until `hover` was run and the owner said the fingers stood across the stalk
                              # (HOVER_FILE with this STALK_AXIS_DEG). False only after first runs worked
+LEAN_OK = False              # FIRST_TEST with leaned grasps too (straight down reaches only y <= ~350-400 mm): each lean
+                             # of LEANS only after `hover <lean>` passed for it (LEAN_HOVER_FILE); FIRST_TEST's other
+                             # gates stay. Off until the owner has watched the leaned hovers
 
 # ---------- the loop ----------
 MAX_FAILS = 3                # misses, drops or "can't tell" in_hand() in a row, then the skill stops (a reason)
@@ -270,14 +276,34 @@ def hover_key():
     return {"stalk_axis_deg": STALK_AXIS_DEG, "table": _file_hash(TABLE_FILE), "wrist": _file_hash(WRIST_CALIB)}
 
 
+def _key_matches(ok):
+    key = hover_key()
+    return isinstance(ok, dict) and abs(float(ok.get("stalk_axis_deg", 1e9)) - key["stalk_axis_deg"]) < 0.01 and \
+        ok.get("table") == key["table"] and ok.get("wrist") == key["wrist"]
+
+
 def hover_ok():
     try:
-        ok = json.loads(HOVER_FILE.read_text())
+        return _key_matches(json.loads(HOVER_FILE.read_text()))
     except (OSError, ValueError):
         return False
-    key = hover_key()
-    return abs(float(ok.get("stalk_axis_deg", 1e9)) - key["stalk_axis_deg"]) < 0.01 and \
-        ok.get("table") == key["table"] and ok.get("wrist") == key["wrist"]
+
+
+def _lean_name(lean):
+    return f"{abs(float(lean)):g}"
+
+
+def lean_hover_ok(lean):
+    """`hover <lean>` passed with the owner's yes for this lean (either side), jaw axis, table and wrist calibration."""
+    try:
+        return _key_matches(json.loads(LEAN_HOVER_FILE.read_text()).get(_lean_name(lean)))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def first_test_leans():
+    """The leans FIRST_TEST allows: straight down, and with LEAN_OK each lean of LEANS whose hover check passed."""
+    return (0.0,) + tuple(l for l in LEANS if l and LEAN_OK and lean_hover_ok(l))
 
 
 def _drain_heard():
@@ -1047,11 +1073,11 @@ def held_line_ok(held, p0, p1, plane, n=11):
     return True
 
 
-def choose_grasp(rose, plane=None, start=None, first_test=None, max_along=None):
+def choose_grasp(rose, plane=None, start=None, first_test=None, max_along=None, leans=None):
     """The best GraspPlan for the rose lying on the table, a Regrasp when it must be laid down again first, None when
     it can't be picked at all (too far: ask for it nearer). Pure calculation (offline kinematics). `first_test`
     (default FIRST_TEST): lean 0 only, the grasp point inside the touched triangle, no regrasp. `max_along`: no grasp
-    further from the free end (a leaf seen past it)."""
+    further from the free end (a leaf seen past it). `leans`: only these (default: LEANS; FIRST_TEST: first_test_leans())."""
     rose = as_rose(rose)
     if rose is None:
         return None
@@ -1063,7 +1089,8 @@ def choose_grasp(rose, plane=None, start=None, first_test=None, max_along=None):
         area = table_touches()
         if area is None:
             return None
-    leans = (0.0,) if first else LEANS
+    if leans is None:
+        leans = first_test_leans() if first else LEANS
     cap = GRIP_MM[1] if max_along is None else max_along
     first_band = (GRIP_BAND_MM[0], min(GRIP_BAND_MM[1], cap))
     last = (GRIP_MM[0], min(GRIP_BAND_MM[0] - 1.0, cap))
@@ -2283,7 +2310,7 @@ class FlowerSkill:
             if out is None:
                 log(f"the learned grasp lies more than {AREA_REACH_MM:.0f} mm outside the touched table triangle")
                 return None
-        leans = (0.0,) if FIRST_TEST else LEANS
+        leans = first_test_leans() if FIRST_TEST else LEANS
         for lean in sorted({l for x in leans for l in (x, -x)}, key=lambda l: abs(abs(l) - tilt)):
             p = _candidate(rose, along, u, lean, self.plane, start, clear=clear)
             if p is not None:
@@ -2321,10 +2348,14 @@ def teach_table():
           f"z {table_z(125, 350, (point, normal)):.1f} mm at the zone centre")
 
 
-def hover_check(wait_s=5.0):
+def hover_check(wait_s=5.0, lean=0.0):
     """The morning check, nothing closes: look, plan, over the stalk, the wrist camera's line, slowly down until the
     tips are DRY_MM above the stalk, hold `wait_s` (are the fingers across the stalk, either side of it?), back up and
-    home. Ctrl+C stops the arm."""
+    home. `lean` (deg, one of LEANS): only a grasp leaned this much (either side) is planned, and the owner's yes is
+    kept for that lean (LEAN_HOVER_FILE; the skill uses it only with LEAN_OK). Ctrl+C stops the arm."""
+    lean = abs(float(lean))
+    if lean not in LEANS:
+        sys.exit(f"lean {lean:g} is not one of {', '.join(f'{v:g}' for v in LEANS)}")
     skills._cancel.clear()
     skill = FlowerSkill("planned")
     skill._ready(hover=True)
@@ -2337,9 +2368,9 @@ def hover_check(wait_s=5.0):
         rose = skill.look()
         if rose is None:
             sys.exit("no rose seen")
-        plan = choose_grasp(rose, skill.plane, robot.joints())
+        plan = choose_grasp(rose, skill.plane, robot.joints(), leans=(lean,))
         if not isinstance(plan, GraspPlan):
-            sys.exit("no direct pick for the rose as it lies: put it in the near zone, any direction")
+            sys.exit(f"no direct pick leaned {lean:g} deg for the rose as it lies: put it elsewhere in the near zone")
         print(f"grasp {plan.along:.0f} mm from the free end at ({plan.point[0]:.0f}, {plan.point[1]:.0f}), "
               f"lean {plan.lean:.0f}, score {plan.score:.1f}")
         if path_margin(robot.joints(), plan.joints["align"], skill.plane) is None:
@@ -2365,16 +2396,41 @@ def hover_check(wait_s=5.0):
         yes = input("do the two fingers stand either side of the stalk, across it? [y/N] ").strip().lower() == "y"
         robot.move_line(plan.pose("align"), LINE_MM_S)
         robot.home()
-        if yes:
-            HOVER_FILE.write_text(json.dumps({**hover_key(), "off_mm": round(float(off), 2),
-                                              "time": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
-            print(f"saved {HOVER_FILE.relative_to(ROOT)}: the skill may run (FIRST_TEST)")
-        else:
-            HOVER_FILE.unlink(missing_ok=True)
-            print("not recorded: the jaw axis (STALK_AXIS_DEG) or the stalk line needs a look first")
+        _keep_hover(lean, yes, off)
     except KeyboardInterrupt:
         motion.stop()
         print("stopped")
+
+
+def _keep_hover(lean, yes, off):
+    """The owner's answer to a hover check: lean 0 in HOVER_FILE, a leaned one under its lean in LEAN_HOVER_FILE."""
+    entry = {**hover_key(), "off_mm": round(float(off), 2), "time": time.strftime("%Y-%m-%d %H:%M")}
+    if not lean:
+        if yes:
+            HOVER_FILE.write_text(json.dumps(entry, indent=1))
+            print(f"saved {_shown(HOVER_FILE)}: the skill may run (FIRST_TEST)")
+        else:
+            HOVER_FILE.unlink(missing_ok=True)
+            print("not recorded: the jaw axis (STALK_AXIS_DEG) or the stalk line needs a look first")
+        return
+    try:
+        kept = json.loads(LEAN_HOVER_FILE.read_text())
+    except (OSError, ValueError):
+        kept = {}
+    kept.pop(_lean_name(lean), None)
+    if yes:
+        kept[_lean_name(lean)] = entry
+    LEAN_HOVER_FILE.write_text(json.dumps(kept, indent=1))
+    print(f"saved {_shown(LEAN_HOVER_FILE)}: {lean:g} deg leaned grasps "
+          + ("may be used once LEAN_OK is True" if yes else "not recorded"))
+
+
+def _shown(path):
+    """A path as printed: from the repository root when it lies in it."""
+    try:
+        return str(Path(path).relative_to(ROOT))
+    except ValueError:
+        return str(path)
 
 
 def calib_check(out="/tmp/flower_calib_check.jpg"):
@@ -2456,7 +2512,7 @@ if __name__ == "__main__":
     elif cmd == "plan":
         dry_run()
     elif cmd == "hover":
-        hover_check()
+        hover_check(lean=float(sys.argv[2]) if len(sys.argv) > 2 else 0.0)
     elif cmd == "calib":
         calib_check()
     elif cmd == "home":
