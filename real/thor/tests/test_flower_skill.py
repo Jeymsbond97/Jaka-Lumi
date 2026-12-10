@@ -557,8 +557,9 @@ def test_rl_method_uses_the_policy_grasp(fast, monkeypatch):
 def test_wrist_camera_finds_it_near(fast):
     w = World(NEAR, people=[0.0])
     w.torso_sees = False                                  # too near for the torso camera
-    w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]   # vision/flower.py's look of 2026-12-10
-    out, robot = run_skill(w, heard=["thank you"])
+    from vision import flower as vision_flower
+    w.look_joints = list(vision_flower.LOOK_JOINTS)       # for the robot's wrist calibration (data/wrist_cam_calib.json)
+    out, robot = run_skill(w, heard=["thank you"], stop_after=("torso", 30))    # a look that does not pass: no hang
     assert out["given"] == 1
     look = flower.tips_of(kinematics.pose(w.look_joints))
     assert any(c[0] == "joints" and np.linalg.norm(flower.tips_of(c[1]) - look) < 1.0 for c in robot.calls)
