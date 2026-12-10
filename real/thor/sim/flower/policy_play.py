@@ -301,9 +301,11 @@ def main():
     ap.add_argument("--video", default=None)
     ap.add_argument("--cam-scale", type=float, default=1.0)
     ap.add_argument("--slips", type=float, default=0.35)
-    ap.add_argument("--dt", type=float, default=0.002, help="physics step (s)")
-    ap.add_argument("--pad-solref", type=float, default=None, help="contact time constant of the pads and the rose")
-    ap.add_argument("--eq-solref", type=float, default=None, help="time constant of the jaw coupling")
+    # the real gripper is stiff: by default the jaw coupling and the pad contacts are stiff too (2 ms, at a 1 ms step);
+    # --dt 0.002 --pad-solref 0 --eq-solref 0 gives the model's own softer values
+    ap.add_argument("--dt", type=float, default=0.001, help="physics step (s)")
+    ap.add_argument("--pad-solref", type=float, default=0.002, help="contact time constant of the pads and the rose (0: the model's)")
+    ap.add_argument("--eq-solref", type=float, default=0.002, help="time constant of the jaw coupling (0: the model's)")
     a = ap.parse_args()
     play = Play(a.onnx, a.seed, a.cam_scale, a.slips, a.dt, a.pad_solref, a.eq_solref)
     renderer, frames = None, None
