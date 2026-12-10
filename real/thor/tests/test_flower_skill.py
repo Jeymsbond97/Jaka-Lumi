@@ -1361,3 +1361,20 @@ def test_a_stalk_far_outside_the_gap_is_looked_at_again(fast):
     w.gap_err = 9.0                                      # the stalk would not be between the fingers at all
     out, robot = run_skill(w, stop_after=("move", 60))
     assert not any(c[0] == "close" for c in robot.calls)
+
+
+# ---------- the eighth live run (2026-12-10 15:25): offered head-down ----------
+def test_the_head_side_rule_is_logged(fast, monkeypatch):
+    lines = []
+    monkeypatch.setattr(flower, "log", lambda *a: lines.append(" ".join(map(str, a))))
+    est = {"free_end": [*NEAR.free[:2], TABLE + 2], "head_end": [*NEAR.head[:2], TABLE + 2], "oriented": True,
+           "head_seen": False, "notes": ["head side from the leaves", "free end not seen"]}
+    assert flower.head_rule(est) == "head side from the leaves"
+    assert flower.head_rule({**est, "head_seen": True, "notes": []}) == "the head seen"
+    w = World(NEAR, people=[0.0])
+    w.torso_sees = False                                 # the wrist camera's look
+    from vision import flower as vision_flower
+    w.look_joints = list(vision_flower.LOOK_JOINTS)
+    monkeypatch.setattr(FakeEyes, "rose_wrist", lambda self, img, pose, plane: est if self.w.rose is not None else None)
+    run_skill(w, heard=["thank you"], stop_after=("torso", 30))
+    assert any("seen by the wrist camera" in x and "head side: head side from the leaves" in x for x in lines), lines

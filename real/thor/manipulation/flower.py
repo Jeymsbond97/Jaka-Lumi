@@ -631,6 +631,18 @@ def _get(est, *names):
     return None
 
 
+def head_rule(est):
+    """Which rule set the head side of an estimate (vision's notes), for the log."""
+    if isinstance(est, Rose):
+        return "as given"
+    notes = [n for n in (_get(est, "notes") or []) if "head" in n]
+    if _get(est, "head_seen"):
+        notes = ["the head seen"] + [n for n in notes if n != "head side: the head seen"]
+    if _get(est, "oriented") is False and not any("guess" in n or "disagree" in n or "not seen" in n for n in notes):
+        notes.append("not oriented")
+    return "; ".join(notes) or "no rule given"
+
+
 def est_free(est):
     return _get(est, "free_end", "free_end_mm", "free")
 
@@ -1772,10 +1784,11 @@ class FlowerSkill:
             log("no torso depth: the torso camera's look does not count")
             r = None
         else:
-            r = self._on_table(as_rose(self.eyes.rose_torso(frame, depth, self.plane)), "torso")
+            est = self.eyes.rose_torso(frame, depth, self.plane)
+            r = self._on_table(as_rose(est), "torso")
         if r is not None:
             log(f"seen by the torso camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
-                f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
+                f"head end ({r.head[0]:.0f}, {r.head[1]:.0f}); head side: {head_rule(est)}")
             self.seen_from = "the torso camera"
             return r
         if time.time() - self.wrist_looked < WRIST_LOOK_S:
@@ -1812,7 +1825,7 @@ class FlowerSkill:
             down = -float((R @ Z_F)[2]) >= math.cos(math.radians(5.0))
             self.seen_from = f"the wrist camera ({tag}, {'straight down' if down else 'tilted'})"
             log(f"seen by {self.seen_from}: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
-                f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
+                f"head end ({r.head[0]:.0f}, {r.head[1]:.0f}); head side: {head_rule(est)}")
         return r
 
     def _look_near(self):
