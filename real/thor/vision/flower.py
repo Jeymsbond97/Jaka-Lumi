@@ -139,12 +139,13 @@ LOOK_TIPS_UP_MM = 150.0       # the finger tips at least this high over the tabl
 LOOK_MIN_Y_MM = 200.0         # ... the flange out over the table, not over the robot's own body
 LOOK_FROM = "ready"           # the taught pose picks start from: the look is chosen near it in joints ...
 LOOK_TRAVEL_PX = 0.3          # ... a degree of the largest joint turn from it weighs as this many px of picture margin
-# Computed by `python vision/flower.py look --controller` on 2026-12-10 (offline IK from `ready`'s configuration, the
-# controller's kine_inverse agrees): flange pose (x, y, z mm, rx, ry, rz deg) and joints (deg). The camera ~320 mm over
-# the zone's middle, the zone's corners at least 60 px inside the picture, the closed tips ~240 mm over the table.
-# Not driven to yet: the route from `ready` is checked by manipulation/flower.py before the first use.
-LOOK_POSE = [122.71, 335.53, 39.23, -174.94, 5.77, -45.38]
-LOOK_JOINTS = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]
+# Computed by `python vision/flower.py look` again on 2026-12-10 15:20 for the wrist calibration of 14:45 (the camera
+# had tilted ~12 deg on its mount since 12:16: the 01:21 pose [122.71, 335.53, 39.23, -174.94, 5.77, -45.38] no longer
+# saw the zone's far corners): flange pose (x, y, z mm, rx, ry, rz deg) and joints (deg), offline IK from `ready`'s
+# configuration, the zone's corners at least 61 px inside the picture. The zone's near edge (y 250) lies at row ~642,
+# where the finger tips hide its middle (u ~470-800). The route from `ready` is checked by manipulation/flower.py.
+LOOK_POSE = [124.02, 329.03, 25.72, -166.18, 14.01, -43.51]
+LOOK_JOINTS = [-236.36, -62.77, -75.52, -259.17, 99.05, -175.52]
 
 
 # ==================================================================================================== results

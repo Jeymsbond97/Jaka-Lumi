@@ -691,9 +691,12 @@ def test_wrist_picture_size_checked():
 
 
 def test_look_pose_sees_the_zone():
+    """With the robot's own wrist calibration (the look pose is for the camera as it sits on the flange now)."""
     if flower.LOOK_POSE is None:
         pytest.skip("no look pose")
-    ok, margin = flower.look_camera_ok(wrist_camera(flower.LOOK_POSE), TABLE_Z)
+    if not wrist_cam.CALIB.exists():
+        pytest.skip("no data/wrist_cam_calib.json on this copy")
+    ok, margin = flower.look_camera_ok(flower.wrist_camera(flower.LOOK_POSE, wrist_cam.load_calib(wrist_cam.CALIB)), TABLE_Z)
     assert ok and margin >= flower.LOOK_MARGIN_PX
     from robot import kinematics, motion
     motion.check(flower.LOOK_JOINTS)
