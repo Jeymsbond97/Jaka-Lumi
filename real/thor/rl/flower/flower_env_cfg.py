@@ -162,6 +162,8 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     table_dz_m = 0.0                  # table height +- this per episode (needs the kinematic table: FlowerSceneDRCfg)
 
     # the rose
+    spawn_margin = 0.06               # the dropped rose lies this far inside the table's edges (0.02 let it roll off)
+    off_needs_free = True             # "off the table" only for a rose out of the fingers (held past the edge is fine)
     spawn_lo = (0.02, 0.18)           # where the spawn's grip point lands (part of it lies out of reach: reach.py)
     spawn_hi = (0.52, 0.50)
     drop_h = (0.01, 0.10)             # the rose falls from this high onto the table (it lies as it lands)

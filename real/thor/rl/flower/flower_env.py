@@ -113,11 +113,15 @@ class FlowerEnv(DirectRLEnv):
         self.slip_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.given_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.off_now = torch.zeros(n, dtype=torch.bool, device=d)
+        self.off_held_now = torch.zeros(n, dtype=torch.bool, device=d)
+        self.spawn_fh = torch.zeros(n, 4, device=d)
         self.bad_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.close_empty_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.first_given_step = torch.full((n,), -1, dtype=torch.long, device=d)
         self.grip_votes = torch.zeros(n, dtype=torch.long, device=d)
         self.best_offer = torch.full((n,), 9.0, device=d)
+        self.min_dist = torch.full((n,), 9.0, device=d)       # closest the fingers came to the grippable stalk
+        self.ever_held = torch.zeros(n, dtype=torch.bool, device=d)
         self.best_rel = torch.zeros(n, 3, device=d)
         # diagnostics: steps upright within offer_tol, of them still, the longest still run, the rose speed there
         self.near_n = torch.zeros(n, device=d)
@@ -438,12 +442,16 @@ class FlowerEnv(DirectRLEnv):
         dropped = self.was_lifted & ~held & ~self.slip_now & ~self.given_now
         off = (low < table - 0.04) | (free[:, 0] - TABLE_C[0]).abs().gt(TABLE_HALF[0] + 0.3) | \
             (free[:, 1] - TABLE_C[1]).abs().gt(TABLE_HALF[1] + 0.3)
+        if c.off_needs_free:
+            off = off & ~held
         self.picks += (held & ~self.held).float()
         self.held = held
         self.was_lifted = torch.where(held, self.was_lifted | lifted, torch.zeros_like(self.was_lifted))
 
         # progress potential: reach the grippable stalk, hold, lift, turn head-up, bring it to the person
         reach_phi = 0.5 * (1 - torch.tanh(dist / 0.08))
+        self.min_dist = torch.minimum(self.min_dist, dist)
+        self.ever_held |= held
         # towards the person: a broad pull (felt 0.3 m away, the head-up rose was left ~0.3 m off: T10) and a sharp one
         near = 2.0 * (1 - torch.tanh(d_offer / c.offer_scale_m)) + 2.0 * (1 - torch.tanh(d_offer / 0.08))
         hold_phi = 1.0 + lift + lift * up + lift * up * near + at.float()
@@ -490,6 +498,7 @@ class FlowerEnv(DirectRLEnv):
         self.given_now = given & ~self.bad_now
         self.slip_now = slip & ~self.bad_now
         self.off_now = off & ~self.bad_now
+        self.off_held_now = self.off_now & held                 # the rose went below the table while in the fingers
         self.drops += dropped.float()
         self.given += self.given_now.float()
         self.first_given_step = torch.where(self.given_now & (self.first_given_step < 0), self.episode_length_buf,
@@ -583,13 +592,13 @@ class FlowerEnv(DirectRLEnv):
             free = g - s[:, None] * u
             head = free + R.ROSE_LEN * u
             tc = torch.tensor(TABLE_C, device=d)
-            th_ = torch.tensor(TABLE_HALF[:2], device=d) - 0.02
+            th_ = torch.tensor(TABLE_HALF[:2], device=d) - c.spawn_margin
             out = (((free - tc).abs() > th_) | ((head - tc).abs() > th_)).any(-1)
             th = torch.where(out, th + math.pi, th)
         u = torch.stack([torch.cos(th), torch.sin(th)], -1)
         free = g - s[:, None] * u
         tc = torch.tensor(TABLE_C, device=d)
-        th_ = torch.tensor(TABLE_HALF[:2], device=d) - 0.02
+        th_ = torch.tensor(TABLE_HALF[:2], device=d) - c.spawn_margin
         # still sticking out (both ways out near an edge): slide the whole rose onto the table (it fits any way round)
         head = free + R.ROSE_LEN * u
         lo_p, hi_p = torch.minimum(free, head), torch.maximum(free, head)
@@ -601,6 +610,7 @@ class FlowerEnv(DirectRLEnv):
         pos = torch.cat([free, (self.table_true[ids] + R.STALK_R + 0.002 + h)[:, None]], -1)
         # the head's sphere must clear the table: the stalk rises towards it
         pose = torch.cat([pos + self.scene.env_origins[ids], quat], -1)
+        self.spawn_fh[ids] = torch.cat([free, free + R.ROSE_LEN * u], -1)      # where it was dropped (diagnostics)
         self.rose.write_root_pose_to_sim_index(root_pose=pose, env_ids=ids)
         self.rose.write_root_velocity_to_sim_index(root_velocity=torch.zeros(m, 6, device=d), env_ids=ids)
         if self.cfg.student_obs:
@@ -638,6 +648,8 @@ class FlowerEnv(DirectRLEnv):
             t[env_ids] = 0.0
         self.first_given_step[env_ids] = -1
         self.best_offer[env_ids] = 9.0
+        self.min_dist[env_ids] = 9.0
+        self.ever_held[env_ids] = False
         for t in (self.near_n, self.near_still_n, self.near_v, self.near_w, self.near_tv, self.near_hw, self.near_rw,
                   self.held_pos, self.held_neg, self.up_pos, self.up_neg):
             t[env_ids] = 0.0
