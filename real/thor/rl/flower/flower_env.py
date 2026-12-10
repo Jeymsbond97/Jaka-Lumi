@@ -115,6 +115,7 @@ class FlowerEnv(DirectRLEnv):
         self.off_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.off_held_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.spawn_fh = torch.zeros(n, 4, device=d)
+        self.up_s = torch.zeros(n, device=d)
         self.bad_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.close_empty_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.first_given_step = torch.full((n,), -1, dtype=torch.long, device=d)
@@ -452,6 +453,7 @@ class FlowerEnv(DirectRLEnv):
         reach_phi = 0.5 * (1 - torch.tanh(dist / 0.08))
         self.min_dist = torch.minimum(self.min_dist, dist)
         self.ever_held |= held
+        self.up_s = torch.where(held & (ax[:, 2] > 0.9), s, self.up_s)     # where along the stalk a head-up rose is held
         # towards the person: a broad pull (felt 0.3 m away, the head-up rose was left ~0.3 m off: T10) and a sharp one
         near = 2.0 * (1 - torch.tanh(d_offer / c.offer_scale_m)) + 2.0 * (1 - torch.tanh(d_offer / 0.08))
         hold_phi = 1.0 + lift + lift * up + lift * up * near + at.float()
@@ -650,6 +652,7 @@ class FlowerEnv(DirectRLEnv):
         self.best_offer[env_ids] = 9.0
         self.min_dist[env_ids] = 9.0
         self.ever_held[env_ids] = False
+        self.up_s[env_ids] = 0.0
         for t in (self.near_n, self.near_still_n, self.near_v, self.near_w, self.near_tv, self.near_hw, self.near_rw,
                   self.held_pos, self.held_neg, self.up_pos, self.up_neg):
             t[env_ids] = 0.0

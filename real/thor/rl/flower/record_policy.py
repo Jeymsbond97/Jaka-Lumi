@@ -148,6 +148,7 @@ def main():
             best = env.best_offer.clone()
             mind, ever, bear = env.min_dist.clone(), env.ever_held.clone(), env.bearing.clone()
             sfh = env.spawn_fh.clone()
+            ups = env.up_s.clone()
             rel = env.best_rel.clone()
             diag = torch.stack([env.near_n, env.near_still_n, env.near_v, env.streak_max.float(), env.near_w, env.near_tv, env.near_hw, env.near_rw,
                                 env.held_pos, env.held_neg, env.up_pos, env.up_neg], -1).clone()
@@ -188,6 +189,8 @@ def main():
                 tot.setdefault("far_up", []).extend(zip(best[take][far_up].tolist(),
                                                         torch.rad2deg(bear[take][far_up]).tolist()))
                 tot.setdefault("far_rel", []).extend((1000 * rel[take][far_up]).round().int().tolist())
+                tot.setdefault("s_ok", []).extend(ups[take][(g > 0) & (ups[take] > 0)].tolist())
+                tot.setdefault("s_far", []).extend(ups[take][far_up & (ups[take] > 0)].tolist())
                 offk = fail & off_t
                 early = offk & ~ever[take] & (length[take] * env.step_dt < 3.0)
                 tot.setdefault("off_early", []).extend((1000 * sfh[take][early]).round().int().tolist())
@@ -220,6 +223,11 @@ def main():
         if tot.get("off_t"):
             import numpy as np
             msg += f"; off the table after (s) {np.round(np.sort(np.array(tot['off_t'])), 1).tolist()}"
+        if tot.get("s_far"):
+            import numpy as np
+            q_ = lambda v: np.round(1000 * np.percentile(np.array(v), [25, 50, 75])).astype(int).tolist() if v else []
+            msg += (f"; held head-up at (mm from the free end, quartiles) handed over {q_(tot.get('s_ok', []))}, "
+                    f"head-up but far {q_(tot['s_far'])}")
         if tot.get("far_rel"):
             msg += f"; head-up but far: the hand then relative to the point (mm) {tot['far_rel']}"
         if tot.get("off_early"):
