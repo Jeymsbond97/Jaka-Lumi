@@ -53,6 +53,8 @@ def main():
     name = args.name or f"{ckpt.parent.name}_it{it}"
     cfg = (fc.FlowerStudentRLEnvCfg() if student_rl else fc.FlowerDistillEnvCfg()) if student else fc.FlowerEnvCfg()
     cfg.scene.num_envs = 1
+    if fc.run_setting(ckpt, "reach_lean"):
+        cfg.reach_lean = fc.run_setting(ckpt, "reach_lean")
     with launch_simulation(cfg, args):
         env = fe.FlowerEnv(cfg)
         agent = handle_deprecated_rsl_rl_cfg((FlowerStudentPPORunnerCfg() if student_rl else FlowerDistillationRunnerCfg())

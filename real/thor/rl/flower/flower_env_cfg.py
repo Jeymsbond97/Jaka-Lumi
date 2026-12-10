@@ -115,6 +115,24 @@ class FlowerEventCfg:
                 "dynamic_friction_range": (0.45, 1.0), "restitution_range": (0.0, 0.2), "num_buckets": 64})
 
 
+def run_setting(ckpt, key):
+    """A tuple setting the training run used, from params/env.yaml next to the checkpoint (None if absent): the
+    evaluation and the export then act as the policy was trained (e.g. reach_lean)."""
+    f = Path(ckpt).resolve().parent / "params" / "env.yaml"
+    if not f.exists():
+        return None
+    lines = f.read_text().splitlines()
+    for i, ln in enumerate(lines):
+        if ln.startswith(f"{key}:"):
+            vals = []
+            for nxt in lines[i + 1:]:
+                if not nxt.startswith("- "):
+                    break
+                vals.append(float(nxt[2:]))
+            return tuple(vals) if vals else None
+    return None
+
+
 @configclass
 class FlowerEnvCfg(DirectRLEnvCfg):
     decimation = 40                   # policy 10 Hz, physics 400 Hz: at 200 Hz (MuJoCo's soft contacts can be no

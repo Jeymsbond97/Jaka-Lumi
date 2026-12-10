@@ -53,7 +53,8 @@ from rl.flower.agents.rsl_rl_distillation_cfg import FlowerDistillationRunnerCfg
 from rl.flower.agents.rsl_rl_ppo_cfg import FlowerPPORunnerCfg  # noqa: E402
 from rl.flower.agents.rsl_rl_student_ppo_cfg import FlowerStudentPPORunnerCfg  # noqa: E402
 from rl.flower.flower_env import FlowerEnv  # noqa: E402
-from rl.flower.flower_env_cfg import FlowerDistillEnvCfg, FlowerEnvCfg, FlowerStudentRLEnvCfg  # noqa: E402
+from rl.flower.flower_env_cfg import (FlowerDistillEnvCfg, FlowerEnvCfg, FlowerStudentRLEnvCfg,  # noqa: E402
+                                      run_setting)
 
 
 def wilson(k, n, z=1.96):
@@ -89,6 +90,9 @@ def main():
     student_rl = args.task == "Lumi-Flower-StudentRL-v0"
     cfg = (FlowerStudentRLEnvCfg() if student_rl else FlowerDistillEnvCfg()) if student else FlowerEnvCfg()
     cfg.stage = args.stage
+    lean = run_setting(ckpt, "reach_lean")
+    if lean:
+        cfg.reach_lean = lean                 # the outward lean the policy trained with
     cfg.stage_up = 9.0
     cfg.inhand_start = args.inhand        # the task as asked: every episode starts with the rose on the table
     cfg.pregrasp_start = 0.0
