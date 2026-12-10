@@ -1777,6 +1777,7 @@ class FlowerSkill:
         if rose_moved(self.waiting, ends):
             log("the rose was moved: looking again")
             self.waiting = None
+            self.wrist_looked = -1e9                        # moved by the person just now: the wrist camera looks at once
             return False
         return True
 
