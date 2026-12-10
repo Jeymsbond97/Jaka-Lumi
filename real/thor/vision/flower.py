@@ -979,6 +979,17 @@ def head_up_torso(frame, depth, centre, cam=None):
     return bool(np.sum(np.isfinite(d) & (d <= HEAD_NEAR_MM)) >= HEAD_MIN_POINTS)
 
 
+def head_side_torso(frame, depth, head_at, other_at, cam=None):
+    """Which end of the held rose its red head is at, from a torso picture and its depth: "head" when the head is seen
+    at `head_at` (where the plan puts it) and not at `other_at` (where it would be with the ends swapped), "other" for
+    the reverse, None when neither or both, or the camera does not see them."""
+    here = head_up_torso(frame, depth, head_at, cam)
+    there = head_up_torso(frame, depth, other_at, cam)
+    if here is None or there is None or here == there:
+        return None
+    return "head" if here else "other"
+
+
 def heads_torso(frame, depth, cam=None, plane=None):
     """red_heads() of a torso picture with its depth."""
     cam = cam or body_camera("torso")

@@ -1538,6 +1538,11 @@ class Eyes:
         v = self._v()
         return v.in_hand(img, stage) if _takes(v.in_hand, "stage") else v.in_hand(img)
 
+    def head_side(self, frame, depth, head_at, other_at):
+        """"head" / "other" / None: which end of the held rose the torso camera sees the red head at."""
+        fn = getattr(self._v(), "head_side_torso", None)
+        return fn(frame, depth, head_at, other_at) if fn else None
+
     def head_up(self, frame, depth, centre):
         """The torso camera sees the red head held up at `centre` (True / False; None: can't tell)."""
         fn = getattr(self._v(), "head_up_torso", None)
@@ -1615,6 +1620,8 @@ class FlowerSkill:
         self.seen_from = self.lie_from = "a look"           # which camera and pose gave the estimate (for the log)
         self.near = None                                    # (x, y) of the last grasp spot after a miss / put-back
         self.lie = None                                     # the rose as it lay at the last pick
+        self.head_hint = None                               # (x, y): the head lies at this end (the torso camera saw
+                                                            # the ends swapped after a pick)
 
     # ----- set-up -----
     def _ready(self, hover=False):
@@ -1704,6 +1711,11 @@ class FlowerSkill:
             df, dh = (rose.free - self.lie.free)[:2], (rose.head - self.lie.head)[:2]
             log(f"against the last estimate ({self.lie_from}): free end {df[0]:+.0f}, {df[1]:+.0f} mm, head end "
                 f"{dh[0]:+.0f}, {dh[1]:+.0f} mm (now {self.seen_from})")
+        if self.head_hint is not None:
+            if np.linalg.norm(rose.free[:2] - self.head_hint) < np.linalg.norm(rose.head[:2] - self.head_hint):
+                rose = Rose(rose.head.copy(), rose.free.copy())
+                log("head side: the torso camera saw the ends swapped at the last pick: turned round")
+            self.head_hint = None
         self.lie, self.lie_from = rose, self.seen_from
         start = self.robot.joints()
         plan = self.plan(rose, start)
@@ -2203,6 +2215,13 @@ class FlowerSkill:
         if held is not True:
             self._not_held(plan, held)
             return None
+        if self._head_check(plan, "raise") == "other":     # the ends were swapped: the offer the other way up
+            if not self._flip(plan):
+                log("no upright offer reaches with the ends swapped: the rose back on the table")
+                self._put_back(plan, sure=True)
+                self._swapped_back(plan)
+                return None
+            pose, jo, yaw = plan.offer
         if path_margin(self.robot.joints(), jo, self.plane, plan.held, empty_sag=False) is None:
             log("the way up to the offer is not clear from here: putting the rose back")
             self._put_back(plan, sure=True)
@@ -2218,6 +2237,13 @@ class FlowerSkill:
         if held is not True:                                # never offered on a drop or a guess
             self._not_held(plan, held, jo)
             return None
+        if self._head_check(plan, "offer") == "other":     # never offered head-down
+            log("the head hangs below the hand: not offered, the rose back on the table")
+            self._phase("putting_back")
+            self._to_raise(plan, jo, NO_PUT_BACK)
+            self._put_back(plan, sure=True)
+            self._swapped_back(plan)
+            return None
         self.fails = 0
         if facing is None:
             self._phase("no_person")
@@ -2231,6 +2257,39 @@ class FlowerSkill:
             self._take_back(plan, jo)
             return None
         return self._release(jo)
+
+    def _head_check(self, plan, where):
+        """The torso camera: is the held rose's red head where the plan puts it ("head"), at the other end ("other"),
+        or can't it tell (None)? Logged."""
+        if not hasattr(self.eyes, "head_side"):
+            return None
+        R, f = _frame_of(self.robot.tcp())
+        free, head, top = plan.held.points(R, f)
+        other = free - (top - head) / 2                     # the head's middle were the ends swapped
+        frame, depth = self.robot.torso()
+        side = self.eyes.head_side(frame, depth, (head + top) / 2, other)
+        log(f"head check at {where}: the torso camera sees the head "
+            + {"head": "where planned", "other": "at the other end (the ends were swapped)"}.get(side, "at neither end"))
+        return side
+
+    def _flip(self, plan):
+        """The plan for the held rose with its ends swapped: the offer worked out again from here (the wrist turns
+        the other way up on the way). False when no upright offer reaches."""
+        held = Held(plan.held.length - plan.along, -plan.held.hf, plan.held.length)
+        best = _offer(held, self.robot.joints(), self.plane)
+        if best is None:
+            return False
+        plan.held, plan.along, plan.head_sign, plan.offer = held, held.along, -plan.head_sign, best[1]
+        log("the ends were swapped: offering it the other way up")
+        return True
+
+    def _swapped_back(self, plan):
+        """Put back after the torso camera saw the ends swapped: the next estimate of this rose is turned round
+        unless its head is seen."""
+        self.near = plan.point[:2].copy()
+        R, f = _frame_of(plan.pose("grasp"))
+        free, head, top = plan.held.points(R, f)
+        self.head_hint = free[:2].copy()                    # the head really lies at the planned free end
 
     def _not_held(self, plan, held, jo=None):
         """_held() said False (the stalk seen lying on the table, or the hand clearly empty: open right here, look

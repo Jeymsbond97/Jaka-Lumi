@@ -209,6 +209,8 @@ class World:
         self.moved_after_waits = None                    # (n, rose): ... at the n-th wrist picture while waiting
         self.leaf_mm = None                              # leaves start this far from the free end
         self.head_up = None                              # the torso camera sees the held head up at the offer
+        self.swapped = False                             # the cameras' estimates have the ends swapped
+        self.grip = None                                 # (flange R, tips, unit to the true head, mm to its middle)
         self.gap_err = None                              # mm the real finger gap's centre lies along the jaw axis from
                                                          # TIP (the wrist camera sees it); None: the camera sees no gap
         self.wrist_shift = None                          # mm (x, y) the wrist camera's estimate is off (a biased look)
@@ -216,6 +218,7 @@ class World:
 
 class FakeRobot:
     def __init__(self, world, heard=(), stop_after=None):
+        world.robot = self
         self.w, self.j = world, list(HOME)
         self.heard = list(heard)
         self.stop_after = stop_after                     # (kind, n): STOP at the n-th call of that kind
@@ -295,6 +298,9 @@ class FakeRobot:
             deep = self.w.grip_max_mm is None or t[2] - TABLE <= self.w.grip_max_mm + 1e-6
             if d < 4.5 - self.w.miss and deep:
                 self.w.held, self.w.picked, self.w.rose = True, r, None
+                R = flower._frame_of(self.tcp())[0]
+                along = float((t[:2] - r.free[:2]) @ r.direction[:2])
+                self.w.grip = (R.T @ r.direction, r.length - along + flower.HEAD_MM / 2)
         self.calls.append(("close",))
 
     def open(self):
@@ -368,7 +374,22 @@ class FakeEyes:
         self.w = world
 
     def rose_torso(self, frame, depth, plane):
-        return self.w.rose if self.w.torso_sees else None
+        r = self.w.rose if self.w.torso_sees else None
+        return flower.Rose(r.head.copy(), r.free.copy()) if r is not None and self.w.swapped else r
+
+    def robot_pose(self):
+        return self.w.robot.tcp()
+
+    def head_side(self, frame, depth, head_at, other_at):
+        if not self.w.held or self.w.grip is None:
+            return None
+        R, f = flower._frame_of(self.robot_pose())
+        hf, dist = self.w.grip
+        true = flower.tips_of(self.robot_pose()) + R @ hf * dist
+        self.w.head_z = float(true[2] - flower.tips_of(self.robot_pose())[2])
+        if np.linalg.norm(true - head_at) < 60.0:
+            return "head"
+        return "other" if np.linalg.norm(true - other_at) < 60.0 else None
 
     def rose_wrist(self, img, pose, plane):
         r = self.w.rose if self.w.wrist_sees else None
@@ -1394,3 +1415,24 @@ def test_given_counts_when_stop_comes_during_the_look_after(fast, monkeypatch):
     w = World(NEAR, people=[0.0])
     out, robot = run_skill(w, heard=["감사합니다."])
     assert out["given"] == 1 and flower.WELCOME in robot.said
+
+
+def test_ends_swapped_are_offered_the_other_way_up(fast):
+    w = World(NEAR, people=[0.0])
+    w.swapped = True                                     # 15:25: the head side guessed the wrong way round
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and flower.OFFER in robot.said
+    assert w.head_z > 100.0                              # at the offer the head stands above the hand
+
+
+def test_never_offered_head_down(fast, monkeypatch):
+    w = World(NEAR, people=[0.0])
+    calls = []
+
+    def side(self, frame, depth, head_at, other_at):     # fine at "raise", below the hand at the offer
+        calls.append(1)
+        return "head" if len(calls) % 2 else "other"
+    monkeypatch.setattr(FakeEyes, "head_side", side)
+    out, robot = run_skill(w, stop_after=("torso", 8))
+    assert flower.OFFER not in robot.said and out["given"] == 0
+    assert any(ph == "putting_back" for ph, _ in robot.open_at)
