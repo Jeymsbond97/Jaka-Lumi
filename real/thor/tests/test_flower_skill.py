@@ -239,6 +239,7 @@ class FakeRobot:
         motion.check(j)
         self.j = motion.nearest(list(j), self.j)
         self.calls.append(("joints", self.tcp()))
+        self.w.tips_z = float(flower.tips_of(self.tcp())[2])
         if self.w.held and self.w.drop_at_offer and flower.state["phase"] == "turning":
             self.w.drop_at_offer -= 1
             self.w.held = False
@@ -549,7 +550,7 @@ def test_never_offers_when_not_sure_it_holds(fast):
     closes = [i for i, k in enumerate(kinds) if k == "close"]
     assert len(closes) == 3 and all("open" in kinds[i:] for i in closes)  # put down again after every close
     assert all(z >= TABLE + flower.TIP_CLEAR_MM + flower.UNSURE_DROP_MM - 0.5 for _, z in robot.open_at)
-    assert not any(c[0] == "turn" for c in robot.calls)
+    assert flower.OFFER not in robot.said and flower.state["drops"] == 0
 
 
 def test_no_close_when_the_stalk_stays_off(fast):
@@ -966,3 +967,32 @@ def test_rose_from_the_head_side():
     r = flower.rose_from((300.0, 340.0), (100.0, 340.0), side, TABLE + 2)
     assert np.allclose(r.head[:2], [480.0, 340.0]) and np.allclose(r.free[:2], [40.0, 340.0])
     assert flower.head_side((300.0, 340.0), (100.0, 340.0), [np.array([515.0, 340.0]), np.array([-120.0, 340.0])]) is None
+
+
+# ---------- the fourth live run (2026-12-10 12:13): in_hand() said no on a held stalk ----------
+def test_in_hand_no_alone_is_not_a_drop(fast):
+    w = World(NEAR, people=[0.0])
+    w.tilted_below_mm = 300.0                            # in_hand() says no at 40 mm, 120 mm and "raise"; yes held out
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and out["drops"] == 0
+    assert any(c[0] == "turn" for c in robot.calls) and flower.OFFER in robot.said
+    for tag in ("grip_lift_false", "grip_120mm_false", "grip_raise_false", "grip_offer_true", "grip_table_bare"):
+        assert tag in robot.saved, tag
+
+
+def test_in_hand_no_at_the_offer_puts_it_back(fast):
+    w = World(NEAR, people=[0.0])
+    w.tilted_below_mm = 1e4                              # in_hand() never says yes; the table there is out of view
+    robot = FakeRobot(w, ["thank you"])
+    with pytest.raises(skills.SkillError, match=flower.TOO_MANY_FAILS):
+        flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert flower.state["drops"] == 0 and robot.opens_offering == 0 and flower.OFFER not in robot.said
+    assert all(z >= TABLE + flower.TIP_CLEAR_MM + flower.UNSURE_DROP_MM - 0.5 for _, z in robot.open_at)
+    assert robot.saved.count("grip_offer_false") == 3 * flower.IN_HAND_READS
+
+
+def test_a_stalk_on_the_table_is_a_drop(fast):
+    w = World(NEAR, people=[0.0])
+    w.drop_at_offer = 1                                  # in_hand() says no and the stalk lies at the grasp spot
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["drops"] == 1 and "grip_table_lying" in robot.saved

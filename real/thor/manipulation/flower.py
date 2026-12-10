@@ -89,7 +89,9 @@ HOVER_MM = 30.0              # from here the last part down runs at DESCEND_MM_S
 LIFT_MM = 40.0               # first lift after closing, slow, then in_hand()
 LIFT2_MM = 120.0             # in_hand() not sure / no at LIFT_MM: on up slowly to here and look again (a tilted stalk
                              # with its other end still dragging can look empty between the fingers)
-LYING_MM = 10.0              # the wrist camera's stalk line this near the grasp point: the rose still lies there
+LYING_MM = 10.0              # the wrist camera's stalk line this near the grasp point (or the point under the hand):
+                             # the rose lies there. in_hand() said no on held stalks (2026-12-10 12:14, 3 of 3 picks):
+                             # with the gripper closed above LIFT_MM it is held unless the stalk is seen lying so
 HEAD_ASIDE_MM = 60.0         # a red head this near the stalk's line (across it) ...
 HEAD_REACH_MM = 250.0        # ... and at most this far past one end of the stalk seen tells which end is the head
 END_LOOK_PAST_MM = 130.0     # the wrist looks along the stalk: centred this far past each end seen (the head's middle
@@ -120,7 +122,7 @@ ALIGN_MAX_DEG = 25.0         # ... or turned more than this
 ALIGN_GATE_MM = 3.0          # no close unless the stalk line seen from the corrected pose is this near the grasp
                              # point across the fingers (4.5 mm room each side; calibration up to 3.7 mm off)
 ALIGN_FIXES = 1              # corrections after the first before looking again
-IN_HAND_READS = 3            # in_hand() read this often while it can't tell (None)
+IN_HAND_READS = 3            # in_hand() read this often while it can't tell (None); at the offer also while it says no
 
 # ---------- the offer ----------
 OFFER_TIPS = ((0.0, 560.0, 60.0), (60.0, 560.0, 60.0), (-60.0, 540.0, 60.0), (0.0, 500.0, 120.0),
@@ -1662,12 +1664,58 @@ class FlowerSkill:
         R = calib.rpy_matrix(*g[3:])
         return pose_for(tips_of(g) + [0.0, 0.0, dz], R)
 
-    def _in_hand(self):
-        """in_hand() at focus "grip", read again up to IN_HAND_READS times while it can't tell; None when it never could."""
+    def _in_hand(self, where="", again_on_no=False):
+        """in_hand() at focus "grip", read again up to IN_HAND_READS times while it can't tell (`again_on_no`: also
+        while it says no); None when it never could. Every picture is kept, tagged grip_<where>_<answer>."""
+        held = None
         for _ in range(IN_HAND_READS):
-            held = self.eyes.in_hand(self.robot.wrist_image("grip"))
-            if held is not None:
+            img = self.robot.wrist_image("grip")
+            held = self.eyes.in_hand(img)
+            self.robot.save_look(img, "_".join(["grip", where, str(held).lower()]).replace("__", "_"))
+            if held is True or (held is False and not again_on_no):
                 return held
+        return held
+
+    def _table_view(self, plan):
+        """What the wrist camera sees on the table from here: "lying" (a stalk line within LYING_MM of the grasp spot
+        or of the point right under the hand), "bare" (both points in the picture, no stalk there) or None (it can't
+        see them). The picture is kept, tagged grip_table_<answer>."""
+        img = self.robot.wrist_image("table")
+        pose = self.robot.tcp()
+        t = tips_of(pose)
+        spots = [np.array(plan.point[:2], float), t[:2]]
+        line = _line_of(self.eyes.stalk_wrist(img, pose, self.plane, hint=plan.point[:2]))
+        seen = None
+        if line is not None:
+            p, d = line
+            if min(abs(float(d[0] * (q - p)[1] - d[1] * (q - p)[0])) for q in spots) <= LYING_MM:
+                seen = "lying"
+        if seen is None:
+            try:
+                cam = _wrist_calib()
+                px = to_pixel([[q[0], q[1], table_z(q[0], q[1], self.plane)] for q in spots], pose, cam)
+                w, h = cam[2]
+                if not (np.isnan(px).any() or px.min() < 0 or px[:, 0].max() > w or px[:, 1].max() > h) and line is None:
+                    seen = "bare"
+            except skills.SkillError:
+                pass
+        self.robot.save_look(img, f"grip_table_{seen or 'unseen'}")
+        return seen
+
+    def _held(self, plan, where, offer=False):
+        """Is the rose in the closed hand (above LIFT_MM)? in_hand() True: yes. Else the wrist camera's table view
+        decides (in_hand() alone never says dropped): the stalk lying at the grasp spot or under the hand: no (False).
+        Before the offer anything else counts as held (True). At the offer a positive check is needed: the grasp spot
+        and the table under the hand seen bare: True; not seen: None (can't tell)."""
+        held = self._in_hand(where, again_on_no=offer)
+        if held is True:
+            return True
+        view = self._table_view(plan)
+        log(f"held check at {where}: in hand {held}, the table view: {view or 'does not see the grasp spot'}")
+        if view == "lying":
+            return False
+        if not offer or view == "bare":
+            return True
         return None
 
     def _off_across(self, plan):
@@ -1709,8 +1757,8 @@ class FlowerSkill:
         skills._go_on()
         self.robot.close()
         self._wait(GRIP_SETTLE_S)                           # the full grip force before anything lifts
-        self.robot.move_line(plan.pose("lift"), DESCEND_MM_S)   # slowly to LIFT_MM: in_hand() is reliable there
-        held = self._in_hand()
+        self.robot.move_line(plan.pose("lift"), DESCEND_MM_S)   # slowly to LIFT_MM
+        held = self._in_hand("lift")
         if held is not True:
             held = self._held_higher(plan, held)
         log(f"in hand after the lift: {held}")
@@ -1730,27 +1778,13 @@ class FlowerSkill:
 
     def _held_higher(self, plan, held):
         """in_hand() said no / not sure at LIFT_MM: on up slowly to LIFT2_MM (a tilted stalk whose other end still
-        drags looks empty between the fingers), ask again, and look at the table where it was gripped. A miss (False)
-        only when the fingers look empty AND the stalk still lies at the grasp spot; True when either says held."""
+        drags looks empty between the fingers) and decide there (_held: held unless the stalk is seen lying on the
+        table at the grasp spot)."""
         log(f"in hand at {LIFT_MM:.0f} mm: {held}: on up to {LIFT2_MM:.0f} mm and looking again")
         R = calib.rpy_matrix(*plan.pose("lift")[3:])
         up = tips_of(plan.pose("grasp")) + [0.0, 0.0, LIFT2_MM]
         self.robot.move_line(pose_for(up, R), DESCEND_MM_S)
-        held2 = self._in_hand()
-        img = self.robot.wrist_image("table")
-        line = _line_of(self.eyes.stalk_wrist(img, self.robot.tcp(), self.plane, hint=plan.point[:2]))
-        lying = False
-        if line is not None:
-            p, d = line
-            v = plan.point[:2] - p
-            lying = abs(float(d[0] * v[1] - d[1] * v[0])) <= LYING_MM
-        log(f"at {LIFT2_MM:.0f} mm: in hand {held2}, stalk still on the table at the grasp spot: {lying}")
-        if held2 is True:
-            return True
-        if lying:
-            return False if held2 is False or held is False else None
-        return True if (held2 is False or held is False) else None   # not on the table: it is in the hand (the
-        # offer still needs in_hand True at "raise")
+        return self._held(plan, f"{LIFT2_MM:.0f}mm")
 
     def lay_down(self, rg):
         """Carry the held rose to rg.place and let go of it there, then up."""
@@ -1774,7 +1808,7 @@ class FlowerSkill:
         _drain_heard()
         self._phase("turning")
         pose, jo, yaw = plan.offer
-        held = self._in_hand()
+        held = self._held(plan, "raise")
         if held is not True:
             self._not_held(plan, held)
             return None
@@ -1789,7 +1823,7 @@ class FlowerSkill:
             facing = person[1]
             self.robot.turn_to(person[0])                   # the waist first, the arm still in; then reach out
         self.robot.move_joints(jo, holding=True)            # head up: slow, the wrist turns gradually
-        held = self._in_hand()
+        held = self._held(plan, "offer", offer=True)
         if held is not True:                                # never offered on a drop or a guess
             self._not_held(plan, held, jo)
             return None
@@ -1808,11 +1842,11 @@ class FlowerSkill:
         return self._release(jo)
 
     def _not_held(self, plan, held, jo=None):
-        """in_hand() said False (dropped: open, home) or None (can't tell: the rose back down on the table) at "raise"
-        or, with `jo`, at the offer."""
+        """_held() said False (the stalk seen lying on the table: open, home) or None (can't tell: the rose back down on
+        the table) at "raise" or, with `jo`, at the offer."""
         if held is False:
             state["drops"] += 1
-            log("dropped on the way up")
+            log("dropped on the way up: the wrist camera sees the stalk on the table")
             self.robot.open()                               # the next pick must come down open
             self._go_deeper()
             if jo is None:
@@ -1894,7 +1928,7 @@ class FlowerSkill:
         _drain_heard()
         self.robot.open()
         self._wait(SETTLE_S)
-        if self._in_hand():
+        if self._in_hand("released"):
             log("still between the fingers: opening again")
             self.robot.open()
             self._wait(SETTLE_S)
