@@ -1,0 +1,201 @@
+"""Record or evaluate a trained flower policy: loads a checkpoint (model_<iteration>.pt), writes an mp4 from Isaac Lab's
+Newton view (one table close up, or a grid of scenes) for a chosen case, or with --evaluate runs N episodes and
+prints the success with its Wilson 95 % interval (as rl/sorting/record_policy.py). Prints its result and stays: end
+it by PID with plain kill.
+
+    cd ~/isaaclab-spike && . ./env.sh && IsaacLab/.venv/bin/python ~/Dev/lumi-wave/rl/flower/record_policy.py \
+        --checkpoint logs/rsl_rl/lumi_flower/<run>/model_300.pt --case random --seconds 30 --viz newton
+    ... --evaluate 1000 --num_envs 256 --viz none
+
+Cases: random (as in training), far (grip point at the reach edge), slip (the rose is knocked out while lifting,
+every pick), left / right / front (the person there), lying (dropped from 10-15 cm, any roll).
+Clips go to rl/flower/media/ (not in git): <run>_it<it>_<case>_<shot>_0000.mp4
+"""
+import argparse
+import math
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from isaaclab.app import add_launcher_args, launch_simulation
+
+parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+parser.add_argument("--checkpoint", required=True)
+parser.add_argument("--stage", type=int, default=2)
+parser.add_argument("--case", default="random", choices=("random", "far", "slip", "left", "right", "front", "lying"))
+parser.add_argument("--shot", choices=("close", "grid"), default="close")
+parser.add_argument("--seconds", type=float, default=40.0)
+parser.add_argument("--seed", type=int, default=7)
+parser.add_argument("--out", default="media")
+parser.add_argument("--offer", default=None, help="x,y,dz: the hand-over centre and height, if trained with others")
+parser.add_argument("--inhand", type=float, default=0.0, help="share of episodes starting with the rose in hand")
+parser.add_argument("--evaluate", type=int, default=0, help="no clip: this many episodes, success with 95 %% interval")
+parser.add_argument("--num_envs", type=int, default=256)
+parser.add_argument("--task", default="Lumi-Flower-v0")
+parser.add_argument("--no-slips", action="store_true")
+parser.add_argument("--stress", type=float, default=1.0, help="camera noise / bias / dropout times this (student)")
+add_launcher_args(parser)
+args, _ = parser.parse_known_args()
+
+import torch  # noqa: E402
+
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg  # noqa: E402
+from isaaclab.utils.seed import configure_seed  # noqa: E402
+from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper, create_rsl_rl_runner, handle_deprecated_rsl_rl_cfg  # noqa: E402
+from isaaclab_rl.rsl_rl.utils import check_rsl_rl_version  # noqa: E402
+from isaaclab_visualizers.newton import NewtonGLVisualizerCfg  # noqa: E402
+
+from rl.flower.agents.rsl_rl_distillation_cfg import FlowerDistillationRunnerCfg  # noqa: E402
+from rl.flower.agents.rsl_rl_ppo_cfg import FlowerPPORunnerCfg  # noqa: E402
+from rl.flower.agents.rsl_rl_student_ppo_cfg import FlowerStudentPPORunnerCfg  # noqa: E402
+from rl.flower.flower_env import FlowerEnv  # noqa: E402
+from rl.flower.flower_env_cfg import FlowerDistillEnvCfg, FlowerEnvCfg, FlowerStudentRLEnvCfg  # noqa: E402
+
+
+def wilson(k, n, z=1.96):
+    if n == 0:
+        return 0.0, 0.0, 0.0
+    p = k / n
+    c = (p + z * z / (2 * n)) / (1 + z * z / n)
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return p, c - h, c + h
+
+
+def apply_case(cfg):
+    c = args.case
+    if c == "far":
+        cfg.spawn_lo, cfg.spawn_hi = (0.40, 0.38), (0.52, 0.48)
+    elif c == "slip":
+        cfg.slip_prob = 1.0
+    elif c in ("left", "right", "front"):
+        b = {"left": (-90.0, -60.0), "right": (60.0, 90.0), "front": (-10.0, 10.0)}[c]
+        cfg.person_bearing_deg = b
+    elif c == "lying":
+        cfg.drop_h = (0.10, 0.15)
+    if args.no_slips:
+        cfg.slip_prob = 0.0
+
+
+def main():
+    ckpt = Path(args.checkpoint).resolve()
+    it = re.search(r"model_(\d+)\.pt", ckpt.name).group(1)
+    student = args.task in ("Lumi-Flower-Distill-v0", "Lumi-Flower-StudentRL-v0")
+    student_rl = args.task == "Lumi-Flower-StudentRL-v0"
+    cfg = (FlowerStudentRLEnvCfg() if student_rl else FlowerDistillEnvCfg()) if student else FlowerEnvCfg()
+    cfg.stage = args.stage
+    cfg.stage_up = 9.0
+    cfg.inhand_start = args.inhand        # the task as asked: every episode starts with the rose on the table
+    cfg.pregrasp_start = 0.0
+    if args.offer:
+        x, y, dz = (float(v) for v in args.offer.split(","))
+        cfg.offer_centre, cfg.offer_dz = (x, y), dz
+    cfg.seed = args.seed
+    apply_case(cfg)
+    if args.stress != 1.0:
+        cfg.cam_bias_m *= args.stress
+        cfg.cam_noise_m = tuple(v * args.stress for v in cfg.cam_noise_m)
+        cfg.cam_angle_deg *= args.stress
+        cfg.cam_dropout = min(0.9, cfg.cam_dropout * args.stress)
+    if args.evaluate:
+        cfg.scene.num_envs = args.num_envs
+    elif args.shot == "close":
+        cfg.scene.num_envs = 1
+        eye, look = (0.70, 0.95, 0.05), (0.18, 0.36, -0.22)
+    else:
+        cfg.scene.num_envs = 9
+        eye, look = (3.4, 5.6, 1.6), (0.2, 1.6, -0.5)
+    if not args.evaluate:
+        cfg.sim.visualizer_cfgs = [NewtonGLVisualizerCfg(headless=True, eye=eye, lookat=look, window_width=1280,
+                                                         window_height=720, max_visible_envs=cfg.scene.num_envs,
+                                                         visible_env_indices=list(range(cfg.scene.num_envs)),
+                                                         randomly_sample_visible_envs=False)]
+    fps = round(1 / (cfg.sim.dt * cfg.decimation))
+    steps = int(args.seconds * fps)
+    tag = "student" if student else "teacher"
+    if not args.evaluate:
+        cfg.video_recorders = [VideoRecorderCfg(
+            source="visualizer:newton", output_dir=str(Path(__file__).resolve().parent / args.out),
+            output_filename_prefix=f"{ckpt.parent.name}_it{it}_{tag}_{args.case}_{args.shot}", video_length=steps,
+            fps=fps)]
+    configure_seed(args.seed)
+    with launch_simulation(cfg, args):
+        env = FlowerEnv(cfg)
+        agent = handle_deprecated_rsl_rl_cfg((FlowerStudentPPORunnerCfg() if student_rl else FlowerDistillationRunnerCfg())
+                                             if student else FlowerPPORunnerCfg(), check_rsl_rl_version())
+        agent.device = env.device
+        wenv = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
+        runner = create_rsl_rl_runner(wenv, agent)
+        runner.load(str(ckpt))
+        policy = runner.get_inference_policy(device=env.device)
+        obs = wenv.get_observations()
+        per_env = -(-args.evaluate // env.num_envs) if args.evaluate else 10 ** 9
+        counted = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+        tot = {"episodes": 0, "success": 0, "given": 0, "picks": 0, "slips": 0, "drops": 0, "off": 0, "t_first": 0.0,
+               "repick_after_slip": 0, "slip_eps": 0}
+        n = 0
+        while (n < steps + 5) if not args.evaluate else bool((counted < per_env).any()):
+            # read the episode's counters before a reset clears them
+            given, picks, slips, drops = env.given.clone(), env.picks.clone(), env.slips.clone(), env.drops.clone()
+            first = env.first_given_step.clone()
+            best = env.best_offer.clone()
+            rel = env.best_rel.clone()
+            diag = torch.stack([env.near_n, env.near_still_n, env.near_v, env.streak_max.float(), env.near_w, env.near_tv], -1).clone()
+            length = env.episode_length_buf.clone()
+            with torch.inference_mode():
+                obs, _, dones, _ = wenv.step(policy(obs))
+                policy.reset(dones)
+            given_now = env.given_now.clone()
+            take = dones.bool() & (counted < per_env)
+            counted += take.long()
+            if take.any():
+                g = given[take] + given_now[take].float()   # + a hand-over on this step (stage 1 ends the episode there)
+                tot["episodes"] += int(take.sum())
+                tot["success"] += int((g > 0).sum())
+                tot["given"] += int(g.sum())
+                tot["picks"] += int(picks[take].sum())
+                tot["slips"] += int(slips[take].sum())
+                tot["drops"] += int(drops[take].sum())
+                tot["off"] += int(env.off_now[take].sum())
+                tot.setdefault("best", []).extend(best[take].tolist())
+                tot.setdefault("rel", []).extend(rel[take][best[take] < 9].tolist())
+                tot.setdefault("diag", []).extend(diag[take].tolist())
+                first = torch.where((first < 0) & given_now, length, first)  # stage 1: this step
+                ok = first[take] >= 0
+                tot["t_first"] += float((first[take][ok].float() * env.step_dt).sum())
+                se = slips[take] > 0
+                tot["slip_eps"] += int(se.sum())
+                tot["repick_after_slip"] += int((se & (g > 0)).sum())
+            n += 1
+        e = max(tot["episodes"], 1)
+        p, lo, hi = wilson(tot["success"], tot["episodes"])
+        msg = (f"{'evaluated' if args.evaluate else 'recorded'} {tag} iteration {it}, case {args.case}, stage {args.stage}: "
+               f"{tot['success']} of {tot['episodes']} episodes with a hand-over = {100 * p:.1f} % "
+               f"(95 % interval {100 * lo:.1f}-{100 * hi:.1f} %); hand-overs per 40 s episode {tot['given'] / e:.2f}, "
+               f"picks {tot['picks'] / e:.2f}, slips {tot['slips'] / e:.2f}, own drops {tot['drops'] / e:.2f}, "
+               f"off the table {tot['off']}; mean time to the first hand-over "
+               f"{tot['t_first'] / max(tot['success'], 1):.1f} s; episodes with a slip {tot['slip_eps']}, of them handed "
+               f"over after a re-pick {tot['repick_after_slip']}; head up in {sum(b < 9 for b in tot.get('best', []))} "
+               f"episodes, closest to the hand-over point then (median) "
+               f"{1000 * sorted([b for b in tot.get('best', []) if b < 9] or [float('nan')])[len([b for b in tot.get('best', []) if b < 9]) // 2]:.0f} mm")
+        if tot.get("rel"):
+            import numpy as np
+            r = np.array(tot["rel"]) * 1000
+            msg += (f"; the hand then relative to the point (mm, median x y z) {np.median(r, 0).round().tolist()}, "
+                    f"spread {np.percentile(r, 25, 0).round().tolist()} ... {np.percentile(r, 75, 0).round().tolist()}")
+        if tot.get("diag"):
+            import numpy as np
+            dg = np.array(tot["diag"])
+            nn = dg[:, 0].sum()
+            msg += (f"; steps upright within {env.cfg.offer_tol * 1000:.0f} mm {nn / e:.1f} per episode, of them still "
+                    f"{100 * dg[:, 1].sum() / max(nn, 1):.0f} %, head speed there {dg[:, 2].sum() / max(nn, 1):.3f} m/s, "
+                    f"turn rate {dg[:, 4].sum() / max(nn, 1):.2f} rad/s, hand speed {dg[:, 5].sum() / max(nn, 1):.3f} m/s, "
+                    f"longest still run (median of episodes with one) "
+                    f"{np.median(dg[dg[:, 3] > 0, 3]) if (dg[:, 3] > 0).any() else 0:.0f} steps")
+        print(msg, flush=True)
+        env.close()
+
+
+if __name__ == "__main__":
+    main()
