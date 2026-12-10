@@ -12,13 +12,16 @@ by name instead (FOCUS). The camera has no depth; distances come from the torso 
 
 Only one program can have the camera open: end `view` before starting anything else that uses it.
 """
+import json
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 DEVICE = "/dev/v4l/by-id/usb-046d_HD_Pro_Webcam_C920-video-index0"   # by name: /dev/videoN changes when it is re-plugged
@@ -32,6 +35,7 @@ DROP_FRAMES = 4              # frames buffered before a change, read and thrown 
 SNAPSHOT = ROOT / "logs" / "wrist_cam.jpg"
 VIEW_PORT = 8102             # the live picture: http://<robot>:8102
 VIEW_QUALITY = 80            # JPEG quality of the live picture
+CALIB = ROOT / "data" / "wrist_cam_calib.json"   # lens + camera on the flange, written by vision/wrist_calib.py (local)
 VIEW_PAGE = (b"<!doctype html><title>Wrist camera</title><body style='margin:0;background:#111'>"
              b"<img src='/live.mjpg' style='width:100%;height:100vh;object-fit:contain'>")
 
@@ -113,6 +117,87 @@ class WristCam:
 
     def __exit__(self, *exc):
         self.close()
+
+
+@dataclass
+class Calib:
+    """The wrist camera's calibration: lens (K, dist), where it sits on the flange (T_flange_cam, mm) and the focus it
+    holds for. Pictures taken at another focus are slightly off (the lens moves)."""
+    K: np.ndarray
+    dist: np.ndarray
+    T_flange_cam: np.ndarray
+    size: tuple
+    focus: int
+    euler: str = "Rz Ry Rx"
+
+
+_calib_cache = {}
+
+
+def load_calib(path=CALIB):
+    """Calib from data/wrist_cam_calib.json (read again when the file changes)."""
+    path = Path(path)
+    try:
+        mtime = path.stat().st_mtime
+    except FileNotFoundError:
+        raise FileNotFoundError(f"{path} is missing: calibrate the wrist camera first (vision/wrist_calib.py)") from None
+    hit = _calib_cache.get(str(path))
+    if hit and hit[0] == mtime:
+        return hit[1]
+    d = json.loads(path.read_text())
+    c = Calib(np.array(d["K"], float), np.array(d["dist"], float).ravel(), np.array(d["T_flange_cam"], float),
+              tuple(d.get("size", SIZE)), int(d.get("focus", FOCUS["table"])), d.get("euler", "Rz Ry Rx"))
+    _calib_cache[str(path)] = (mtime, c)
+    return c
+
+
+def camera_pose(flange_position, calib=None):
+    """4x4 camera pose in the arm base frame (mm) at the flange pose `flange_position` (get_data's actual_position:
+    x, y, z mm, rx, ry, rz deg, R = Rz Ry Rx)."""
+    from vision.calib import flange_pose
+    calib = calib or load_calib()
+    return flange_pose(flange_position, calib.euler) @ calib.T_flange_cam
+
+
+def as_plane(plane):
+    """(point, unit normal) of a plane given as a height z (mm, horizontal) or as (point, normal)."""
+    if np.isscalar(plane):
+        return np.array([0.0, 0.0, float(plane)]), np.array([0.0, 0.0, 1.0])
+    point, normal = (np.asarray(v, float) for v in plane)
+    return point, normal / np.linalg.norm(normal)
+
+
+def pixel_rays(pixels, flange_position, calib=None):
+    """(camera centre, unit ray directions Nx3) in the arm base frame for picture pixels Nx2 (lens distortion undone)."""
+    calib = calib or load_calib()
+    uv = np.asarray(pixels, np.float64).reshape(-1, 1, 2)
+    xy = cv2.undistortPoints(uv, calib.K, calib.dist).reshape(-1, 2)
+    T = camera_pose(flange_position, calib)
+    d = np.column_stack([xy, np.ones(len(xy))]) @ T[:3, :3].T
+    return T[:3, 3], d / np.linalg.norm(d, axis=1, keepdims=True)
+
+
+def pixel_to_table(pixels, flange_position, plane, calib=None):
+    """Points (Nx3, arm base frame, mm) where the lines of sight of picture pixels Nx2 meet the plane (a height z or
+    (point, normal)). NaN for a pixel looking away from the plane."""
+    origin, rays = pixel_rays(pixels, flange_position, calib)
+    p0, n = as_plane(plane)
+    along = rays @ n
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = ((p0 - origin) @ n) / along
+    t = np.where((t > 0) & np.isfinite(t), t, np.nan)
+    return origin + rays * t[:, None]
+
+
+def table_to_pixel(points, flange_position, calib=None):
+    """Picture pixels Nx2 of arm base points Nx3 (with the lens distortion); NaN for points behind the camera."""
+    calib = calib or load_calib()
+    T = np.linalg.inv(camera_pose(flange_position, calib))
+    P = np.asarray(points, float).reshape(-1, 3) @ T[:3, :3].T + T[:3, 3]
+    uv, _ = cv2.projectPoints(P.reshape(-1, 1, 3), np.zeros(3), np.zeros(3), calib.K, calib.dist)
+    uv = uv.reshape(-1, 2)
+    uv[P[:, 2] <= 0] = np.nan
+    return uv
 
 
 class View:
