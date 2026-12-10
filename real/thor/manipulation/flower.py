@@ -1522,6 +1522,7 @@ class FlowerSkill:
         self.given_at = None
         self.deeper = 0.0                                   # mm the next grasp goes below TIP_CLEAR_MM (same lie)
         self.max_along = None                               # no grasp further from the free end (a leaf seen; same lie)
+        self.seen_from = self.lie_from = "a look"           # which camera and pose gave the estimate (for the log)
         self.near = None                                    # (x, y) of the last grasp spot after a miss / put-back
         self.lie = None                                     # the rose as it lay at the last pick
 
@@ -1608,7 +1609,11 @@ class FlowerSkill:
                                         np.linalg.norm((rose.head - self.lie.head)[:2])) > LIE_MOVED_MM:
             log("the rose lies elsewhere now: grasp depth back to normal")
             self.deeper, self.max_along = 0.0, None
-        self.lie = rose
+        if self.lie is not None:                            # both estimates: a biased look shows here
+            df, dh = (rose.free - self.lie.free)[:2], (rose.head - self.lie.head)[:2]
+            log(f"against the last estimate ({self.lie_from}): free end {df[0]:+.0f}, {df[1]:+.0f} mm, head end "
+                f"{dh[0]:+.0f}, {dh[1]:+.0f} mm (now {self.seen_from})")
+        self.lie, self.lie_from = rose, self.seen_from
         start = self.robot.joints()
         plan = self.plan(rose, start)
         if plan is None and not self._near_home():         # maybe it reaches from home: worked out first, the arm
@@ -1692,6 +1697,7 @@ class FlowerSkill:
         if r is not None:
             log(f"seen by the torso camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
                 f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
+            self.seen_from = "the torso camera"
             return r
         if time.time() - self.wrist_looked < WRIST_LOOK_S:
             return None
@@ -1723,7 +1729,10 @@ class FlowerSkill:
         if r is None and est is not None and _get(est, "oriented") is False:
             r = self._on_table(self._orient(est), "wrist")
         if r is not None:
-            log(f"seen by the wrist camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
+            R = calib.rpy_matrix(*self.robot.tcp()[3:])
+            down = -float((R @ Z_F)[2]) >= math.cos(math.radians(5.0))
+            self.seen_from = f"the wrist camera ({tag}, {'straight down' if down else 'tilted'})"
+            log(f"seen by {self.seen_from}: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
                 f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
         return r
 

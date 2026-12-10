@@ -1208,3 +1208,13 @@ def test_a_miss_opens_up_there_and_looks_from_there(fast):
     up = TABLE + flower.TIP_CLEAR_MM + flower.LIFT2_MM
     assert any(ph == "picking" and abs(z - up) < 1.0 for ph, z in robot.open_at)    # opened at 120 mm, not down
     assert robot.saved[robot.saved.index("grip_table_lying") + 1] == "near"           # then a look from there
+
+
+def test_both_estimates_are_logged(fast, monkeypatch):
+    lines = []
+    real = flower.log
+    monkeypatch.setattr(flower, "log", lambda *a: (lines.append(" ".join(map(str, a))), real(*a)))
+    w = World(NEAR, people=[0.0], drop_on_lift=1)
+    run_skill(w, heard=["thank you"])
+    assert any(x.startswith("against the last estimate (the torso camera)") and "straight down" in x for x in lines), \
+        [x for x in lines if "estimate" in x or "seen by" in x]
