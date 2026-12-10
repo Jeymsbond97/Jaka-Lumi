@@ -765,3 +765,27 @@ def test_joint_moves_with_the_rose_are_slow(fast, monkeypatch):
     monkeypatch.setattr(motion, "move_joints", lambda j, speed: moved.update(deg_s=motion.joint_deg_s(speed)))
     flower.Robot().move_joints(HOME, holding=True)
     assert moved["deg_s"] <= motion.JOINT_SPEED["slow"] * flower.HOLD_PERCENT / 100 + 1e-6
+
+
+# ---------- the second live run (2026-12-10 11:38) ----------
+def test_home_from_the_wrist_look_takes_the_way_back():
+    stuck = [123.1, -72.9, -53.2, -254.0, 110.0, -185.3]   # vision/flower.py's look, where arm_route refused
+    way = flower.home_way(stuck, PLANE)
+    home = motion.nearest(HOME, stuck)
+    assert len(way) == 2 and np.allclose(way[0][3:], stuck[3:]) and np.allclose(way[0][:3], home[:3])
+    assert np.allclose(way[-1], home)
+
+
+def test_robot_home_falls_back_when_arm_route_refuses(monkeypatch):
+    from manipulation import arm_route
+    stuck = [123.1, -72.9, -53.2, -254.0, 110.0, -185.3]
+
+    def refuse(*a, **k):
+        raise arm_route.RouteError(*arm_route.BLOCKED)
+    sent = []
+    monkeypatch.setattr(arm_route, "goto", refuse)
+    monkeypatch.setattr(skills, "_joints", lambda: list(stuck))
+    monkeypatch.setattr(motion, "move_joints", lambda j, speed="slow", wait=True: sent.append((list(j), speed)))
+    flower.Robot().home()
+    assert len(sent) == 2 and all(sp == flower.JOINT_SPEED for _, sp in sent)
+    assert np.allclose(sent[-1][0], motion.nearest(HOME, stuck))

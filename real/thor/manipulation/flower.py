@@ -8,6 +8,7 @@ put back on the table (or dropped) is picked and offered again. It goes on until
                                               # the grasp chosen with every waypoint and its joints
     python manipulation/flower.py hover       # the first live check: over the stalk, down to DRY_MM above it,
                                               # nothing closes, back home (are the fingers across the stalk?)
+    python manipulation/flower.py home        # the empty arm home from wherever it was left (slow, checked)
     python manipulation/flower.py calib       # tip length / wrist camera check by one touch (free drive)
     python manipulation/flower.py run [rl]    # the skill until Ctrl+C (the API's POST /skills/flower runs it)
 
@@ -505,6 +506,32 @@ def path_margin(j0, j1, plane, held=None, empty_sag=True):
     return m if m >= 0 else None
 
 
+def home_way(here, plane):
+    """Checked joint moves [joints, ...] from `here` home (skills.home()) for an empty hand, when arm_route refuses:
+    the arm joints J1-J3 home first with the wrist as it is (the reverse of the way out to vision/flower.py's look),
+    else straight home, else the wrist first. [] at home; RouteError when no way passes path_margin."""
+    from manipulation import arm_route
+    home = motion.nearest(motion.poses()[skills.home()], list(here))
+    if max(abs(a - b) for a, b in zip(here, home)) <= 1.0:
+        return []
+    for way in ([list(home[:3]) + list(here[3:]), home], [home], [list(here[:3]) + list(home[3:]), home]):
+        prev, ok = list(here), True
+        for j in way:
+            j = motion.nearest(list(j), prev)
+            try:
+                motion.check(j)
+            except Exception:
+                ok = False
+                break
+            if path_margin(prev, j, plane) is None:
+                ok = False
+                break
+            prev = j
+        if ok:
+            return [motion.nearest(list(j), list(here)) for j in way]
+    raise arm_route.RouteError(*arm_route.BLOCKED)
+
+
 def joint_margin(joints):
     """deg the joints stay inside motion's limits (with its margin) and |J5| above skills.WRIST_MIN_DEG."""
     lim = min(lim - motion.LIMIT_MARGIN - abs(v) for j in joints for v, lim in zip(j, motion.LIMITS))
@@ -893,11 +920,20 @@ class Robot:
         motion.move_linear(target=list(pose), mm_s=mm_s)    # mm_s as given: the slider does not scale it
 
     def home(self):
-        """Home along arm_route's checked graph at JOINT_SPEED (its own default is the 60 deg/s route speed)."""
+        """Home along arm_route's checked graph at JOINT_SPEED (its own default is the 60 deg/s route speed); where
+        arm_route refuses (nothing was sent: e.g. from the tilted wrist look, "the gripper dips"), home_way's checked
+        joint moves (the way out to the look, backwards)."""
         skills._go_on()
         from manipulation import arm_route
         with _speed_cap():
-            arm_route.goto(skills.home(), leaf=True, speed=JOINT_SPEED)
+            try:
+                arm_route.goto(skills.home(), leaf=True, speed=JOINT_SPEED)
+                return
+            except arm_route.RouteError as e:
+                log(f"arm_route refuses the way home ({e.args[0]}): the checked way back instead")
+            for j in home_way(self.joints(), table_plane()):
+                skills._go_on()
+                motion.move_joints(list(j), JOINT_SPEED)
 
     def begin(self):
         """At the start of a run only: an old body STOP (tasks/fetch.py's flag, set by POST /stop) must not end this
@@ -1754,6 +1790,20 @@ def calib_check(out="/tmp/flower_calib_check.jpg"):
               + ("  OK" if err <= ALIGN_GATE_MM else "  TOO FAR: no picks until the wrist calibration is redone"))
 
 
+def go_home():
+    """`home`: the empty arm home from wherever the skill left it, slowly: arm_route's way, else home_way's checked joint
+    moves (from the wrist look: the arm in first, the wrist last). Ctrl+C stops the arm."""
+    skills._cancel.clear()
+    robot = Robot()
+    print("from", [round(v, 1) for v in robot.joints()])
+    try:
+        robot.home()
+    except KeyboardInterrupt:
+        motion.stop()
+        sys.exit("stopped")
+    print("home:", [round(v, 1) for v in robot.joints()])
+
+
 def dry_run():
     """Look with the torso camera (nothing moves), plan, print."""
     plane = table_plane()
@@ -1791,6 +1841,8 @@ if __name__ == "__main__":
         hover_check()
     elif cmd == "calib":
         calib_check()
+    elif cmd == "home":
+        go_home()
     elif cmd == "run":
         try:
             print(run("rl" if "rl" in sys.argv[2:] else "planned"))
