@@ -185,6 +185,8 @@ LINE_MM_S = 60.0 if FAST else 25.0           # straight moves in the air, empty 
 APPROACH_MM_S = 25.0         # "align" down to "hover", the last approach to the stalk: slow in both modes
 DESCEND_MM_S = 8.0           # the last HOVER_MM down to the stalk and the first lift: slow in both modes
 HOLD_MM_S = 30.0 if FAST else 10.0           # straight moves with the rose in the hand (above the first lift)
+KEEP_WRIST_CAM = FAST         # the wrist camera open for the whole run (opened and closed for every picture: 3.3 s
+                             # each, 8+ pictures a round), its focus changed in place (0.8 s)
 HOLD_PERCENT = 70.0 if FAST else 50.0        # joint moves with the rose in the hand (up to head-up, to the offer, back):
                              # this % of JOINT_SPEED and of its acceleration (motion scales both), the wrist turns slowly
 GRIP_SETTLE_S = 0.5          # s after the close before lifting: the gripper reaches its full force
@@ -1284,6 +1286,7 @@ class Robot:
         self.lang = lang
         self._listen = listen
         self._speaking = threading.Lock()
+        self._wrist = None                                  # the open wrist camera (KEEP_WRIST_CAM)
 
     # the arm
     def _read(self, fn, what):
@@ -1420,9 +1423,29 @@ class Robot:
 
     # the cameras
     def wrist_image(self, focus):
+        """A wrist picture taken now, focused for `focus`. KEEP_WRIST_CAM: from the camera kept open, the frames
+        buffered while the arm moved thrown away first."""
         from vision import wrist_cam
-        with wrist_cam.WristCam(focus) as cam:
-            return cam.read()
+        if not KEEP_WRIST_CAM:
+            with wrist_cam.WristCam(focus) as cam:
+                return cam.read()
+        if self._wrist is None:
+            self._wrist = wrist_cam.WristCam(focus)
+            return self._wrist.read()
+        cam = self._wrist
+        if cam.cap is None:                                 # it dropped off the USB and did not open again
+            cam.open()
+        before = cam.focus_now
+        cam.focus(focus)                                    # a new focus throws the old frames away itself
+        if cam.focus_now == before:
+            cam._drop()
+        return cam.read()
+
+    def close_cameras(self):
+        """Let go of the wrist camera (the end of a run): other programs may open it then."""
+        if self._wrist is not None:
+            self._wrist.close()
+            self._wrist = None
 
     def save_look(self, img, tag):
         """Keep a wrist look picture in LOOKS_DIR (for looking into a failure later); never fails the skill."""
@@ -1698,6 +1721,8 @@ class FlowerSkill:
                 raise
         finally:
             _running.clear()
+            if hasattr(self.robot, "close_cameras"):
+                self.robot.close_cameras()
         state["stopped"] = True
         log(f"stopped: given {state['given']}, picks {state['picks']}, drops {state['drops']}")
         return {"given": state["given"], "picks": state["picks"], "drops": state["drops"], "stopped": True}

@@ -1485,6 +1485,7 @@ def test_fast_false_is_the_slow_mode():
     slow = flower_with(FAST=False)
     assert (slow.JOINT_SPEED, slow.LINE_MM_S, slow.HOLD_MM_S, slow.HOLD_PERCENT) == ("slow", 25.0, 10.0, 50.0)
     assert (slow.APPROACH_MM_S, slow.DESCEND_MM_S, slow.SPEED_CAP_PERCENT) == (25.0, 8.0, 100.0)
+    assert slow.KEEP_WRIST_CAM is False
 
 
 def test_fast_is_slow_near_the_table():
@@ -1502,3 +1503,65 @@ def test_fast_is_slow_near_the_table():
     near = [mm_s for mm_s, z in lines if z <= flower.HOVER_MM + 1.0]       # to "hover" and lower
     assert near and max(near) <= flower.APPROACH_MM_S
     assert max(mm_s for mm_s, z in lines) > flower.APPROACH_MM_S         # higher up: faster
+
+
+class _Cam:
+    """vision/wrist_cam.py WristCam without the camera: counts opens, focus changes, frames thrown away, closes."""
+    log = []
+
+    def __init__(self, focus="far"):
+        self.focus_now, self.cap = focus, object()
+        _Cam.log.append(("open", focus))
+
+    def open(self):
+        self.cap = object()
+        _Cam.log.append(("open", self.focus_now))
+
+    def focus(self, focus):
+        if focus != self.focus_now:
+            self.focus_now = focus
+            _Cam.log.append(("focus", focus))
+        return focus
+
+    def _drop(self):
+        _Cam.log.append(("drop",))
+
+    def read(self):
+        return np.zeros((8, 8, 3), np.uint8)
+
+    def close(self):
+        self.cap = None
+        _Cam.log.append(("close",))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def test_the_wrist_camera_stays_open_while_fast(monkeypatch):
+    from vision import wrist_cam
+    monkeypatch.setattr(wrist_cam, "WristCam", _Cam)
+    _Cam.log = []
+    robot = flower.Robot()
+    for f in ("table", "table", "grip", "table"):
+        robot.wrist_image(f)
+    assert flower.KEEP_WRIST_CAM
+    assert _Cam.log == [("open", "table"), ("drop",), ("focus", "grip"), ("focus", "table")]
+    robot.close_cameras()
+    assert _Cam.log[-1] == ("close",)
+    _Cam.log = []
+    monkeypatch.setattr(flower, "KEEP_WRIST_CAM", False)              # FAST=False: opened for every picture
+    robot.wrist_image("table")
+    robot.wrist_image("table")
+    assert [e[0] for e in _Cam.log] == ["open", "close", "open", "close"]
+
+
+def test_the_wrist_camera_is_let_go_at_the_end(fast):
+    w = World(NEAR, people=[0.0])
+    robot = FakeRobot(w, ["thank you"])
+    closed = []
+    robot.close_cameras = lambda: closed.append(True)
+    flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert closed == [True]
