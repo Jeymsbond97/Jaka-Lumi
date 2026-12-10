@@ -729,3 +729,29 @@ def test_finger_gap_in_the_hover_frame():
     assert 2.0 <= along <= 3.0
     assert abs(float((R.T @ (gap["centre"] - skill.tips_of(tcp))) @ skill.J_F)) < 0.6     # TIP_FLANGE_MM now there
     assert flower.finger_gap(np.full((720, 1280, 3), 200, np.uint8), tcp, old[2]) is None  # no fingers: None
+
+
+@pytest.mark.parametrize("name", ["flower_look_152539.jpg", "flower_look_125333.jpg"])
+def test_the_head_side_from_the_pale_leaves(name):
+    """Look pictures of 2026-12-10 (git-ignored, from logs/flower_looks/): the head out of the picture, the pale leaf
+    cluster at the picture's left end of the stalk, a finger tip near the other end. 15:25 the head side came out
+    swapped (a knot's green cut by a finger counted as the leaves) and the rose was offered head-down."""
+    path = DATA / name
+    if not path.exists() or not wrist_cam.CALIB.exists():
+        pytest.skip(f"no tests/data/{name} or no wrist calibration on this copy")
+    img = cv2.imread(str(path))
+    c = wrist_cam.load_calib(wrist_cam.CALIB)
+    est = flower.find_rose_wrist(img, flower.LOOK_POSE, TABLE_Z, c)
+    cam = flower.wrist_camera(flower.LOOK_POSE, c, img)
+    head_u, free_u = cam.project([est.head_end, est.free_end])[:, 0]
+    assert head_u < free_u and est.oriented and "head side from the leaves" in est.notes
+
+
+def test_finger_tips_are_not_the_rose():
+    """A dark finger tip at the bottom edge with green just beside it (a stalk cut by the finger): no leaves there."""
+    img = np.full((720, 1280, 3), 210, np.uint8)
+    cv2.rectangle(img, (500, 600), (560, 719), (20, 20, 20), -1)
+    cv2.rectangle(img, (720, 600), (790, 719), (20, 20, 20), -1)
+    m = flower.finger_mask(img, 0)
+    assert m[700, 530] and m[700, 750] and not m[300, 640] and not m[700, 640]
+    assert flower.finger_mask(img, 40)[700, 820] and not flower.finger_mask(np.full((720, 1280, 3), 210, np.uint8)).any()

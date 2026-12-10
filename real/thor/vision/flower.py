@@ -90,6 +90,11 @@ GAP_MM = 60.0                # a stalk run may be broken this much (a knot's shi
 MIN_RUN_MM = 60.0            # a stalk shorter than this in view is not trusted
 MIN_FILL = 0.25              # ... nor one with fewer than this share of its length seen green
 LEAF_MM = 160.0              # leaves are looked for this far in from each end of the stalk seen
+LEAF_HSV = ((25, 85), 35, 40)   # leaf green in plain HSV (H range, S and V at least): the pale leaves colour_masks()
+                             # misses (2026-12-10 15:25: only a knot's green next to a finger counted as wide, the
+                             # leaf cluster at the other end not at all: the head side came out swapped)
+FINGER_CLEAR_PX = 40         # a wrist picture: nothing within this many px of the finger tips counts (colour bleeds,
+                             # the stalk cut by a finger looks wide)
 WIDE_FACTOR = 1.9            # green this many times wider than the stalk would be there is a leaf, not the stalk ...
 WIDE_PLUS_PX = 4.0           # ... plus this (colour bleeds 1-2 px each side: blur, JPEG's half-size colour)
 CUT_SURE_MM = 300.0          # one end out of the picture orients the rose only with this much stalk seen
@@ -100,7 +105,11 @@ LENGTH_TOL_MM = (60.0, 40.0) # free end to head end may be this much shorter / l
 
 # ---------- the finger gap (wrist camera at focus "table": since 2026-12-10 the finger tips are in view) ----------
 FINGER_V = 45                # the black fingers: V at most this (fingers V 18-28, the green stalk 60-85, table 100+)
-FINGER_MIN_PX = 1500         # a finger: a dark patch at least this big touching the picture's bottom edge
+FINGER_MIN_PX = 1500         # a finger: a dark patch at least this big touching the picture's bottom edge ...
+FINGER_MAX_SHARE = 0.05      # ... at most this share of the picture, its top in the picture's lower part (the fingers
+FINGER_REL = 0.25            # and darker than this share of the picture's median V (a dim picture's shadows are not)
+FINGER_TOP_MIN = 0.6         # sit on the flange like the camera: ~590 of 720 rows down, ~8000 px each); a dark
+                             # picture's shadow is not a finger
 FINGER_ROWS = (4, 20)        # the inner edges read this many rows below the higher finger's top (the tips)
 GAP_WIDTH_MM = (6.0, 40.0)   # an open gap this wide, else not the fingers
 
@@ -629,6 +638,7 @@ def _see(img, cam, plane, depth=None, rng=None):
     stalk_px, mm_px = _footprint(cam, plane)
     ref = table_colour(img, cam, plane)
     red, green, table = colour_masks(img, ref, GREEN_REL_NEAR if stalk_px >= NEAR_STALK_PX else GREEN_REL)
+    region = None
     if cam.name != "wrist":                                   # a body camera sees the room too: only the table top
         if depth is not None:                                 # where depth says the table is
             region = depth_region(cam, depth, plane)
@@ -637,7 +647,20 @@ def _see(img, cam, plane, depth=None, rng=None):
         if region is None or not region.any():
             return None
         red, green = red & region, green & region
-    thin, wide = _thin_and_wide(green, stalk_width_px(cam, plane, green.shape))
+    if cam.name == "wrist":                                   # the finger tips in view: not the rose
+        near_fingers = finger_mask(img, FINGER_CLEAR_PX)
+        red, green = red & ~near_fingers, green & ~near_fingers
+    width_px = stalk_width_px(cam, plane, green.shape)
+    thin, wide = _thin_and_wide(green, width_px)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    (l_lo, l_hi), l_s, l_v = LEAF_HSV
+    l_v = min(l_v, 0.25 * float(np.median(hsv[..., 2])))      # a dim picture: relative to its table
+    leafy = (hsv[..., 0] >= l_lo) & (hsv[..., 0] <= l_hi) & (hsv[..., 1] >= l_s) & (hsv[..., 2] >= l_v)
+    if cam.name == "wrist":
+        leafy &= ~near_fingers
+    elif region is not None:
+        leafy &= region
+    wide = wide | _thin_and_wide(leafy, width_px)[1]          # the leaves in either colour test
     notes = []
 
     def on_table(uv, up_mm):
@@ -662,7 +685,7 @@ def _see(img, cam, plane, depth=None, rng=None):
     P3, uv_thin = P3[ok], uv_thin[ok]
     band = STALK_D_MM / 2 + 2.0 * mm_px + 1.0
     blobs = _red_blobs(red, cam, plane, on_table, rng)
-    uv_wide = _pixels(wide, rng)
+    uv_wide = _pixels(wide, np.random.default_rng(RANSAC_SEED + 1))   # own draws: the leaves do not move the line
     W = np.zeros((0, 2))
     if len(uv_wide):
         W, okw = on_table(uv_wide, 5.0)
@@ -819,11 +842,22 @@ def find_rose(img, cam, depth=None, plane=None, fit_plane=True):
     a, d, ends = seen["a"], seen["d"], seen["ends"]
     notes = list(seen["notes"])
     oriented = True
+    leaf = seen["leaf_side"]
     if seen["head_end_i"] is not None:
         hi = seen["head_end_i"]
-    elif seen["leaf_side"] is not None:
-        hi = seen["leaf_side"]
+        notes.append("head side: the head seen")
+        if leaf is not None and leaf != hi:
+            oriented = False
+            notes.append("head side: the head and the leaves disagree")
+    elif leaf is not None:
+        hi = leaf
         notes.append("head side from the leaves")
+        cut = [not cam.inside(cam.project([_lift(e + o * 15.0, seen["plane"], STALK_D_MM / 2)]), 3)[0]
+               for e, o in ((ends[0], -d), (ends[1], d))]
+        if cut[0] != cut[1] and (0 if cut[0] else 1) != leaf and \
+                abs(_t(seen, ends[1]) - _t(seen, ends[0])) >= CUT_SURE_MM:
+            oriented = False
+            notes.append("head side: the leaves and the end out of the picture disagree")
     else:
         # neither: when one end runs out of the picture, the head is likely there, but a dull or washed out head in view
         # is missed too; only a long run (more than the free part could be) makes it sure
@@ -881,7 +915,7 @@ def find_rose(img, cam, depth=None, plane=None, fit_plane=True):
         grip_to=z(free_end + towards * GRIP_MM, STALK_D_MM / 2),
         visible=(z(free_run_end, STALK_D_MM / 2), z(head_run_end, STALK_D_MM / 2)),
         table_z=plane_z(plane, free_end), confidence=0.0, head_seen=head_seen, free_end_seen=bool(free_seen),
-        oriented=oriented or head_seen, camera=cam.name, rms_mm=seen["rms"], notes=notes)
+        oriented=oriented, camera=cam.name, rms_mm=seen["rms"], notes=notes)
     est.confidence = _confidence(seen, head_seen, free_seen, length_ok, est.oriented)
     return est
 
@@ -977,6 +1011,30 @@ def find_rose_wrist(img, flange_pose, plane=None, calib=None):
     return find_rose(img, wrist_camera(flange_pose, calib, img), None, plane)
 
 
+def finger_mask(img, grow_px=0):
+    """The finger tips in a wrist picture: the dark patches touching its bottom edge (FINGER_V, FINGER_MIN_PX), grown
+    by `grow_px`. bool mask (all False when none)."""
+    lab, keep = _finger_blobs(img)
+    mask = np.isin(lab, keep).astype(np.uint8) if keep else np.zeros(lab.shape, np.uint8)
+    if grow_px and keep:
+        mask = cv2.dilate(mask, np.ones((2 * grow_px + 1, 2 * grow_px + 1), np.uint8))
+    return mask > 0
+
+
+def _finger_blobs(img):
+    """(labels, [label of each finger tip]) of a wrist picture: dark patches touching the bottom edge, finger sized,
+    in the picture's lower part."""
+    v = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 2]
+    thr = min(FINGER_V, FINGER_REL * float(np.median(v)))
+    dark = cv2.morphologyEx((v <= thr).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    h, w = dark.shape
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(dark, 8)
+    keep = [k for k in range(1, n) if FINGER_MIN_PX <= stats[k, cv2.CC_STAT_AREA] <= FINGER_MAX_SHARE * h * w and
+            stats[k, cv2.CC_STAT_TOP] + stats[k, cv2.CC_STAT_HEIGHT] >= h and
+            stats[k, cv2.CC_STAT_TOP] >= FINGER_TOP_MIN * h]
+    return lab, keep
+
+
 def finger_gap(img, flange_pose, tips_z, calib=None):
     """Where the open fingers' gap is, from a wrist picture (focus "table") at `flange_pose` with the finger tips in
     view at the bottom: the two dark fingers touching the bottom edge, their inner edges just below their tips,
@@ -985,16 +1043,12 @@ def finger_gap(img, flange_pose, tips_z, calib=None):
     if img is None:
         return None
     cam = wrist_camera(flange_pose, calib, img)
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    dark = cv2.morphologyEx((hsv[..., 2] <= FINGER_V).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    h, w = dark.shape
-    n, lab, stats, _ = cv2.connectedComponentsWithStats(dark, 8)
-    fingers = [k for k in range(1, n) if stats[k, cv2.CC_STAT_AREA] >= FINGER_MIN_PX and
-               stats[k, cv2.CC_STAT_TOP] + stats[k, cv2.CC_STAT_HEIGHT] >= h]
+    lab, fingers = _finger_blobs(img)
+    h = lab.shape[0]
     if len(fingers) != 2:
         return None
-    left, right = sorted(fingers, key=lambda k: stats[k, cv2.CC_STAT_LEFT])
-    top = max(stats[left, cv2.CC_STAT_TOP], stats[right, cv2.CC_STAT_TOP])
+    left, right = sorted(fingers, key=lambda k: np.nonzero(lab == k)[1].min())
+    top = max(np.nonzero(lab == left)[0].min(), np.nonzero(lab == right)[0].min())
     rows, edges = [], []
     for y in range(top + FINGER_ROWS[0], min(h, top + FINGER_ROWS[1])):
         xl, xr = np.nonzero(lab[y] == left)[0], np.nonzero(lab[y] == right)[0]
