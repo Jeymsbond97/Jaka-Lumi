@@ -1601,3 +1601,27 @@ def test_a_last_resort_grasp_moves_the_rose_slowly(monkeypatch):
     monkeypatch.setattr(motion, "joints", lambda: list(HOME))
     flower.Robot().move_joints(HOME, **flower._hold(plan(80.0)))
     assert moved["deg_s"] <= motion.JOINT_SPEED["slow"] * 0.5 + 1e-6        # as in the slow mode
+
+
+# ---------- owner, 2026-12-10 evening (c): roses beyond straight-down reach ----------
+TABLE_1455 = [[-128.63, 185.86, -328.93], [316.74, 393.92, -321.67], [86.66, 411.15, -322.61],
+              [1.09, 197.1, -328.4], [-79.87, 314.43, -325.75]]     # the five touches of 14:55 (data/flower_table.json)
+
+
+def test_the_plane_is_trusted_outside_the_touches_only_as_far_as_its_fit():
+    s = [3 * flower.plane_sigma_mm(p, TABLE_1455) for p in ((125, 350), (125, 500), (300, 550), (-150, 500))]
+    assert s[0] < s[1] < 1.0 and s[2] < 1.0 < s[3]           # inside small, far middle and right fine, far left not
+    assert flower.plane_sigma_mm((125, 350), TABLE_1455[:3]) is None   # three touches: no scatter to go by
+    p0, n0 = flower.plane_from(TABLE_1455)
+    flower.TABLE_FILE.write_text(json.dumps({"point": p0.tolist(), "normal": n0.tolist(), "touches": TABLE_1455}))
+    try:
+        tri = flower.table_touches()
+        assert flower.area_clear((125.0, 500.0), tri)[0] is not None
+        assert flower.outside_mm((-180.0, 420.0), tri) < flower.AREA_REACH_MM          # near enough, but the fit
+        assert flower.area_clear((-180.0, 420.0), tri) == (None, None)                  # is not sure there
+        why = {}
+        far_left = rose((-360.0, 420.0), (80.0, 420.0))
+        list(flower.candidates(far_left, (p0, n0), HOME, leans=(30.0,), area=tri, band=(180.0, 180.0), why=why))
+        assert any("touch the table nearer" in n for n in why[180.0])
+    finally:
+        flower.TABLE_FILE.write_text(json.dumps({"point": PLANE[0].tolist(), "normal": PLANE[1].tolist()}))

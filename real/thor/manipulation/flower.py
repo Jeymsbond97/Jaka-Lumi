@@ -139,6 +139,9 @@ AREA_REACH_MM = 150.0        # FIRST_TEST: a grasp point at most this far outsid
                              # rose further out unpicked) ...
 AREA_CLEAR_PER_MM = 0.5 / 150.0   # ... with the tips this much higher per mm outside it ...
 AREA_CLEAR_MAX_MM = 0.5      # ... at most this much (owner, 13:50)
+PLANE_SIGMA_MIN_MM = 0.2     # the touches' scatter about their plane counted at least this (the arm's repeatability)
+PLANE_3SIGMA_MAX_MM = 1.0    # outside the touched area only where the plane fit puts the table within this (3 sigma):
+                             # the far zone needs no leaned touches (their finger corner is one more estimate)
 TABLE_AREA = ((-300.0, 350.0), (270.0, 800.0))   # mm (x, y) where a rose may be laid down; estimate: the tips touched
                              # the table at y 300-330 and the torso camera sees it to y 889 (PLAN); confirm with owner
 
@@ -467,6 +470,25 @@ def table_plane():
     return np.array(d["point"], float), _unit(d["normal"])
 
 
+def plane_sigma_mm(p, touches=None):
+    """1-sigma mm the least-squares table plane through the touches (TABLE_FILE's) may be off at p (x, y): their
+    scatter about the plane (at least PLANE_SIGMA_MIN_MM) carried out to p; None with fewer than 4 touches."""
+    if touches is None:
+        try:
+            touches = json.loads(TABLE_FILE.read_text()).get("touches")
+        except (OSError, ValueError):
+            return None
+    t = np.asarray(touches or [], float)
+    if len(t) < 4:
+        return None
+    A = np.c_[t[:, :2], np.ones(len(t))]
+    coef = np.linalg.lstsq(A, t[:, 2], rcond=None)[0]
+    r = t[:, 2] - A @ coef
+    s = max(float(np.sqrt(float(r @ r) / (len(t) - 3))), PLANE_SIGMA_MIN_MM)
+    a = np.array([float(p[0]), float(p[1]), 1.0])
+    return s * float(np.sqrt(a @ np.linalg.inv(A.T @ A) @ a))
+
+
 def table_touches():
     """The touched table area: the convex hull (x, y mm, counter-clockwise) of the taught touches (3 or more), None
     when the table file has fewer."""
@@ -525,10 +547,13 @@ def outside_mm(p, area):
 
 def area_clear(p, tri):
     """(mm outside the touched table area, extra tip clearance mm) of a grasp point; (None, None) when it lies further out
-    than AREA_REACH_MM or outside SEEN_AREA."""
+    than AREA_REACH_MM, outside SEEN_AREA, or (outside the area) where the plane fit is not sure to PLANE_3SIGMA_MAX_MM."""
     (x0, x1), (y0, y1) = SEEN_AREA
     d = outside_mm(p, tri)
     if d > AREA_REACH_MM or not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
+        return None, None
+    s = plane_sigma_mm(p) if d > 0 else None
+    if s is not None and 3.0 * s > PLANE_3SIGMA_MAX_MM:
         return None, None
     return d, min(AREA_CLEAR_MAX_MM, d * AREA_CLEAR_PER_MM)
 
@@ -1041,7 +1066,10 @@ def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None
                 if out is None:
                     if notes is not None:
                         o = outside_mm(rose.at(along), area)
+                        s = plane_sigma_mm(rose.at(along))
                         notes.append(f"{o:.0f} mm outside the touched table area" if o > AREA_REACH_MM else
+                                     f"the taught plane is sure there only to {3 * s:.1f} mm: touch the table nearer"
+                                     if s is not None and 3 * s > PLANE_3SIGMA_MAX_MM else
                                      "outside the table area the cameras see")
                     continue
             for u in (d, -d):
