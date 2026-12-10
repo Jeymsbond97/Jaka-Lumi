@@ -1211,11 +1211,12 @@ def rose_now(camera="torso"):
 
 
 # ==================================================================================================== the person
-def nearest_person(dets, now=None, fresh_s=PERSON_FRESH_S, max_m=None, waist=None):
+def nearest_person(dets, now=None, fresh_s=PERSON_FRESH_S, max_m=None, waist=None, intrinsics=None):
     """The nearest person in camera service detections {camera: det dict}: dict(bearing_deg, distance_m, camera,
     position_mm, base_bearing_deg) or None. bearing: deg from the waist's front, + to the left (the robot's own
     frame); base_bearing adds the waist's turn (from the AGV base's front): the head's detections carry it
-    (head_pose), for the torso give `waist` (deg); None when it is not known."""
+    (head_pose), for the torso give `waist` (deg); None when it is not known. chest_mm: the person's chest in the arm
+    base frame from the torso camera's box and depth (_chest_mm; `intrinsics` default the camera service's), or None."""
     now = time.time() if now is None else now
     best = None
     for cam, d in dets.items():
@@ -1228,15 +1229,42 @@ def nearest_person(dets, now=None, fresh_s=PERSON_FRESH_S, max_m=None, waist=Non
             if best is None or dist < best[0]:
                 pose = d.get("head_pose")
                 turn = pose[1] if pose and pose[1] is not None else waist
-                best = (dist, float(p["angle_deg"]), cam, None if turn is None else float(turn))
+                best = (dist, float(p["angle_deg"]), cam, None if turn is None else float(turn), p.get("box"))
     if best is None:
         return None
-    dist, bearing, cam, waist = best
+    dist, bearing, cam, waist, box = best
     a = math.radians(bearing)
     origin = _camera_origin(cam)
     pos = origin + np.array([-math.sin(a), math.cos(a), 0.0]) * dist * 1000.0     # base x right, y forward
+    chest = _chest_mm(cam, box, dist, intrinsics)
     return {"bearing_deg": round(bearing, 1), "distance_m": round(dist, 2), "camera": cam,
-            "position_mm": [round(float(v)) for v in pos], "base_bearing_deg": None if waist is None else round(bearing + waist, 1)}
+            "position_mm": [round(float(v)) for v in pos], "base_bearing_deg": None if waist is None else round(bearing + waist, 1),
+            "chest_mm": None if chest is None else [round(float(v)) for v in chest]}
+
+
+CHEST_ROW = 0.375            # the person box's row (from its top) at the middle of the patch camview's distance is read on
+
+
+def _chest_mm(cam, box, dist_m, intrinsics=None):
+    """The person's chest (mm, arm base frame): the torso camera's pixel at the middle of the depth patch the person's
+    distance was read on (camview: the box's centre half across, its second quarter down), at that depth. None for the
+    head camera, without a box or an intrinsics file, or when the box's top touches the picture's edge (the head is cut
+    off: that row is not the chest)."""
+    if cam != "torso" or box is None or dist_m is None:
+        return None
+    try:
+        K = intrinsics or __import__("vision.camview", fromlist=["intrinsics"]).intrinsics(cam)
+        if not K:
+            return None
+        x1, y1, x2, y2 = (float(v) for v in box)
+        if y1 <= 2.0:
+            return None
+        u, v, z = (x1 + x2) / 2, y1 + CHEST_ROW * (y2 - y1), dist_m * 1000.0
+        p = np.array([(u - K["cx"]) / K["fx"] * z, (v - K["cy"]) / K["fy"] * z, z, 1.0])
+        T = np.array(json.loads((ROOT / "data" / "camera_extrinsics.json").read_text())["T_base_cam"], float)
+        return (T @ p)[:3]
+    except Exception:
+        return None
 
 
 def _camera_origin(cam):

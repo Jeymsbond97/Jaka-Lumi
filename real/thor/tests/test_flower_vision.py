@@ -658,6 +658,23 @@ def test_nearest_person():
     assert flower.nearest_person({}, now=now) is None
 
 
+def test_the_persons_chest_from_the_torso_camera():
+    now = 1000.0
+    K = {"fx": 640.0, "fy": 640.0, "cx": 640.0, "cy": 360.0}
+    box = [540, 100, 740, 700]                                 # the head in the picture, the chest row 325
+    dets = {"torso": {"time": now - 0.1, "people": [{"distance_m": 1.5, "angle_deg": 0.0, "box": box}]}}
+    path = flower.ROOT / "data" / "camera_extrinsics.json"
+    if not path.exists():
+        pytest.skip("no torso camera extrinsics here")
+    T = np.array(json.loads(path.read_text())["T_base_cam"], float)
+    p = flower.nearest_person(dets, now=now, intrinsics=K)
+    v = 100 + flower.CHEST_ROW * 600
+    want = T @ np.array([0.0, (v - 360.0) / 640.0 * 1500.0, 1500.0, 1.0])
+    assert np.allclose(p["chest_mm"], want[:3], atol=1.0)
+    dets["torso"]["people"][0]["box"] = [540, 0, 740, 700]     # the head cut off: no chest
+    assert flower.nearest_person(dets, now=now, intrinsics=K)["chest_mm"] is None
+
+
 def test_table_plane_must_be_known():
     """No silent level table: a missing or broken plane file, a zero normal or no plane at all raise."""
     keep = flower.TABLE_FILE

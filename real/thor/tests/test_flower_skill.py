@@ -1747,3 +1747,48 @@ def test_a_rose_not_seen_lying_is_still_put_back(fast, monkeypatch):
     _drop_lands_elsewhere(w, monkeypatch, hide=True)     # not seen lying: it might still be in the hand
     out, robot = run_skill(w, stop_after=("close", 2))
     assert any(ph == "putting_back" for ph, _ in robot.open_at)
+
+
+# ---------- owner, 2026-12-10 17:45: the offer point toward the person, OFFER_TIPS only the fallback ----------
+def _person_seen(monkeypatch, detail):
+    def person(self):
+        self.last_person = detail
+        return (0.0, 0.0) if detail is not None else None
+    monkeypatch.setattr(FakeEyes, "person", person)
+
+
+def test_the_offer_is_held_toward_the_person(fast, monkeypatch):
+    lines = []
+    monkeypatch.setattr(flower, "log", lambda m: lines.append(m))
+    chest = [-300.0, 1100.0, 300.0]                       # 1.14 m away, a little to the left, chest high
+    _person_seen(monkeypatch, {"position_mm": chest[:2] + [0.0], "chest_mm": chest})
+    out, robot = run_skill(World(NEAR, people=[0.0]), heard=["thank you"])
+    assert out["given"] == 1
+    said = [m for m in lines if m.startswith("offer: held at")]
+    assert said and "below the chest" in said[0]
+    x, y, z = (float(v) for v in re.match(r"offer: held at \((-?\d+), (-?\d+), (-?\d+)\)", said[0]).groups())
+    tips = flower.person_offer_tips({"chest_mm": chest})
+    assert any(np.allclose((x, y, z), t, atol=1.0) for t, _ in tips)    # one of the points toward them
+    assert x < 0 and z > max(t[2] for t in flower.OFFER_TIPS) - 1.0      # to the left, chest high
+    assert any(abs(flower.tips_of(call[1])[2] - z) < 1.0 for call in robot.calls if call[0] == "joints")
+
+
+def test_the_offer_falls_back_to_the_fixed_points(fast, monkeypatch):
+    lines = []
+    monkeypatch.setattr(flower, "log", lambda m: lines.append(m))
+    _person_seen(monkeypatch, {"position_mm": None, "chest_mm": None})
+    out, robot = run_skill(World(NEAR, people=[0.0]), heard=["thank you"])
+    assert out["given"] == 1 and any(m.startswith("offer: the fixed offer point") for m in lines)
+
+
+def test_offer_points_stay_within_reach_and_height():
+    far = flower.person_offer_tips({"chest_mm": [2500.0, 300.0, 900.0]})
+    for (x, y, z), _ in far:
+        assert flower.OFFER_REACH_MM[0] - 1 <= math.hypot(x, y) <= flower.OFFER_REACH_MM[1] + 1
+        assert abs(math.degrees(math.atan2(-x, y))) <= flower.OFFER_SIDE_DEG + 1e-6
+        assert flower.OFFER_Z_MM[0] <= z <= flower.OFFER_Z_MM[1]
+    c, _ = flower._waist_frame()
+    a = math.radians(30.0)                               # a person the waist then turns 30 deg to
+    p = c[:2] + np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]) @ (np.array([0.0, 1100.0]) - c[:2])
+    (x, y, _), _ = flower.person_offer_tips({"chest_mm": [*p, 300.0]}, turned=30.0)[0]
+    assert abs(math.degrees(math.atan2(-x, y))) < 1.0    # straight ahead after the turn

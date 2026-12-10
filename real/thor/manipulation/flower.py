@@ -169,6 +169,15 @@ IN_HAND_READS = 3            # in_hand() read this often while it can't tell (No
 # ---------- the offer ----------
 OFFER_TIPS = ((0.0, 560.0, 60.0), (60.0, 560.0, 60.0), (-60.0, 540.0, 60.0), (0.0, 500.0, 120.0),
               (80.0, 520.0, 20.0), (0.0, 620.0, 20.0))   # mm, the held point; "give" holds the hand out near (-20, 640, 13)
+OFFER_TOWARD = True          # the offer point worked out toward the person the body cameras see; OFFER_TIPS the fallback
+OFFER_GAP_MM = 450.0         # the held point this far short of the person's chest (their arm reaches the rest)
+OFFER_REACH_MM = (480.0, 640.0)   # the held point's distance from the arm's base (OFFER_TIPS lie 500 to 620 mm out)
+OFFER_SIDE_DEG = 45.0        # and at most this far to the side of the arm's front (after the waist turn)
+OFFER_BELOW_CHEST_MM = 150.0 # the held point this far below the chest the torso camera measures ...
+OFFER_Z_MM = (20.0, 200.0)   # ... within these heights (arm base frame; OFFER_TIPS hold it at 20 to 120)
+OFFER_NEAR = ((0.0, 0.0, 0.0), (-40.0, 0.0, 0.0), (0.0, 0.0, -40.0), (-40.0, 0.0, -40.0), (0.0, 10.0, 0.0),
+              (-40.0, 10.0, -40.0), (-80.0, 0.0, -80.0), (0.0, 20.0, -40.0), (-80.0, 20.0, -80.0))   # (mm nearer, deg toward the front,
+                             # mm higher) tried in turn when the point toward the person does not pass the checks
 OFFER_YAWS = (90.0, 60.0, 120.0, 30.0, 150.0, 0.0, 180.0)   # deg the fingers point (90 = ahead, +y), the first preferred
 WAIST_MAX_DEG = 30.0         # deg the waist turns to the person at most, the head covers the rest (as wave_greet)
 FOLLOW_DEG = 20.0            # deg the person may move off before Lumi turns to them again while offering
@@ -1199,12 +1208,46 @@ class Regrasp:
     score: float = 0.0
 
 
-def _offer(held, j_from, plane, why=None):
+def person_offer_tips(person, turned=0.0):
+    """[(held point (x, y, z) mm, why)] toward the person (vision nearest_person: position_mm, chest_mm when the torso
+    camera measured it), in the arm base frame after the waist turned `turned` deg (+ left) since they were seen: on
+    the line from the arm's base to them, OFFER_GAP_MM short of them within OFFER_REACH_MM and OFFER_SIDE_DEG of the
+    front, OFFER_BELOW_CHEST_MM below the chest within OFFER_Z_MM (OFFER_TIPS' height without a chest), then the
+    OFFER_NEAR variations. [] when the person's place is not known."""
+    chest = _get(person, "chest_mm")
+    at = chest if chest is not None else _get(person, "position_mm")
+    if at is None:
+        return []
+    c, _ = _waist_frame()
+    a = math.radians(-turned)                               # the person seen before the turn, in the turned frame
+    v = np.array(at[:2], float) - c[:2]
+    v = c[:2] + np.array([math.cos(a) * v[0] - math.sin(a) * v[1], math.sin(a) * v[0] + math.cos(a) * v[1]])
+    dist = float(np.linalg.norm(v))                         # from the arm's base (the origin)
+    side = math.degrees(math.atan2(-v[0], v[1]))            # + left of the front (+y), as the bearings
+    r = min(max(dist - OFFER_GAP_MM, OFFER_REACH_MM[0]), OFFER_REACH_MM[1])
+    z = OFFER_TIPS[0][2] if chest is None else min(max(float(chest[2]) - OFFER_BELOW_CHEST_MM, OFFER_Z_MM[0]),
+                                                    OFFER_Z_MM[1])
+    out = []
+    for dr, da, dz in OFFER_NEAR:
+        s = max(-OFFER_SIDE_DEG, min(OFFER_SIDE_DEG, side))
+        s = s - math.copysign(min(da, abs(s)), s)           # toward the front
+        rr, zz = max(OFFER_REACH_MM[0], r + dr), min(max(z + dz, OFFER_Z_MM[0]), OFFER_Z_MM[1])
+        t = (float(-rr * math.sin(math.radians(s))), float(rr * math.cos(math.radians(s))), zz)
+        why = (f"toward the person {dist:.0f} mm away {side:+.0f} deg from the front, {rr:.0f} mm out at "
+               f"{s:+.0f} deg, " + ("at the default height" if chest is None else
+                                    f"{chest[2] - zz:.0f} mm below the chest seen at {chest[2]:.0f}"))
+        if all(np.linalg.norm(np.subtract(t, o)) > 1.0 for o, _ in out):
+            out.append((t, why))
+    return out
+
+
+def _offer(held, j_from, plane, why=None, tips=OFFER_TIPS):
     """(score, (flange pose, joints, finger yaw)) of the best offer pose reached from `j_from` by one checked joint
-    move (the first scoring GOOD_SCORE is taken); None when there is none (then why it failed appended to `why`)."""
+    move, the held point at one of `tips` (the first scoring GOOD_SCORE is taken; earlier tips preferred); None when
+    there is none (then why it failed appended to `why`)."""
     best = None
     no_ik = rose = way = near = 0
-    for k, tip in enumerate(OFFER_TIPS):
+    for k, tip in enumerate(tips):
         for n, yaw in enumerate(OFFER_YAWS):
             R = hand_upright(held.hf, yaw)
             t = np.array(tip, float)          # the stalk hangs `along` below the held point: high enough over the table
@@ -1989,6 +2032,7 @@ class Eyes:
         """(bearing deg from the waist's front, + left; the same from the base's front) of the nearest person, None
         when nobody is seen."""
         p = self._v().person_direction()
+        self.last_person = p
         if p is None:
             return None
         b = float(_get(p, "bearing_deg", "bearing"))
@@ -2694,13 +2738,19 @@ class FlowerSkill:
             return None
         person = self.eyes.person()
         facing = None                                       # the person's bearing from the base's front
+        turned = 0.0                                        # deg the waist turned to them
         if person is not None:
             facing = person[1]
             why = self._waist_why(person[0], plan.held)
             if why:
                 log(f"not turning to the person: {why}")
             else:
+                w0 = self._body()[0]
                 self.robot.turn_to(person[0])               # the waist first, the arm still in; then reach out
+                turned = self._body()[0] - w0 if hasattr(self.robot, "read_body") else \
+                    (max(-WAIST_MAX_DEG, min(WAIST_MAX_DEG, w0 + person[0])) - w0 if abs(person[0]) >= 5.0 else 0.0)
+        if OFFER_TOWARD:
+            pose, jo, yaw = self._toward_person(plan, pose, jo, yaw, person, turned)
         self.robot.move_joints(jo, **_hold(plan))           # head up: slow, the wrist turns gradually
         held = self._held(plan, "offer", offer=True)
         if held is not True:                                # never offered on a drop or a guess
@@ -2725,6 +2775,32 @@ class FlowerSkill:
             self._take_back(plan, jo)
             return None
         return self._release(jo)
+
+    def _toward_person(self, plan, pose, jo, yaw, person, turned):
+        """The offer (flange pose, joints, finger yaw) held toward the person the body cameras see (person_offer_tips,
+        checked as every offer: one checked joint move from here with the rose), else the planned one from OFFER_TIPS.
+        Logged with why."""
+        detail = getattr(self.eyes, "last_person", None) if person is not None else None
+        tips = person_offer_tips(detail, turned) if detail is not None else []
+        if not tips:
+            log("offer: the fixed offer point (" + ("nobody seen" if person is None else "the person's place not known")
+                + f"): held at ({', '.join(f'{v:.0f}' for v in tips_of(pose))})")
+            return pose, jo, yaw
+        here = self.robot.joints()
+        for k, (tip, why) in enumerate(tips):               # in order: the first that passes, its best finger yaw
+            got = _offer(plan.held, here, self.plane, tips=[tip])
+            if got is not None:
+                break
+        else:
+            log(f"offer: no offer toward the person passes the checks ({tips[0][1]}): the fixed offer point, held at "
+                f"({', '.join(f'{v:.0f}' for v in tips_of(pose))})")
+            return pose, jo, yaw
+        pose, jo, yaw = got[1]
+        t = tips_of(pose)
+        log(f"offer: held at ({t[0]:.0f}, {t[1]:.0f}, {t[2]:.0f}), {why}" + ("" if k == 0 else
+            f" (point {k + 1} tried: the ones closer to the person did not pass the checks)"))
+        plan.offer = (pose, jo, yaw)
+        return pose, jo, yaw
 
     def _head_check(self, plan, where):
         """The torso camera: is the held rose's red head where the plan puts it ("head"), at the other end ("other"),
