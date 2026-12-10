@@ -100,15 +100,17 @@ class Play:
     def spawn_rose(self, drop=(0.01, 0.10)):
         rng = self.rng
         tc, th = np.array(build.TABLE_C), np.array(build.TABLE_HALF[:2]) - 0.02
-        g = np.array([rng.uniform(0.02, 0.52), rng.uniform(0.18, 0.50)])
-        ang = rng.uniform(0, 2 * math.pi)
-        s = rng.uniform(0.05, 0.27)
-        for _ in range(2):
+        # draw until the whole rose lies on the table: near the table's front edge neither direction may fit, and a
+        # clipped free end then left the head hanging over the edge (the rose fell off before the first move)
+        for _ in range(100):
+            g = np.array([rng.uniform(0.02, 0.52), rng.uniform(0.18, 0.50)])
+            ang = rng.uniform(0, 2 * math.pi)
+            s = rng.uniform(0.05, 0.27)
             u = np.array([math.cos(ang), math.sin(ang)])
             free = g - s * u
             head = free + R.ROSE_LEN * u
-            if (np.abs(free - tc) > th).any() or (np.abs(head - tc) > th).any():
-                ang += math.pi
+            if (np.abs(free - tc) <= th).all() and (np.abs(head - tc) <= th).all():
+                break
         u = np.array([math.cos(ang), math.sin(ang)])
         free = np.clip(g - s * u, tc - th, tc + th)
         h = rng.uniform(*drop)
