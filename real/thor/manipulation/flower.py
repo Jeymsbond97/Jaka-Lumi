@@ -187,7 +187,7 @@ MOVE_TRIES = 3               # a move whose call dropped: sent again only from a
 ON_WAY_DEG = 2.0             # joints this near the straight joint line start -> target count as on the checked way
 ON_WAY_MM = 2.0              # ... the tips this near a straight move's line (and the hand turned at most ON_WAY_DEG)
 STILL_S = 5.0                # s to wait for the arm to stand still before judging where a dropped move left it
-NEAR_ASK_S = 60.0            # "please put it nearer" said at most this often
+NEAR_ASK_S = 60.0            # "please move it" said again at most this often while the rose lies where it was
 SPEAK_MAX_S = 15.0           # s a line of Lumi's may take before listening starts anyway
 WRIST_LOOK_S = 20.0          # nothing seen: the arm goes round the wrist camera's looks at most this often (the
                              # torso camera looks every LOOK_EVERY_S without moving anything)
@@ -199,6 +199,10 @@ REMIND = ("Please take it by the stalk.", "줄기를 잡아 주세요.")   # no 
 WELCOME = ("You're welcome.", "천만에요.")
 FELL = ("It fell. I'll pick it up again.", "떨어졌네요. 다시 집을게요.")
 CLOSER = ("Could you put the rose a little closer to me?", "장미를 제 쪽으로 조금 더 가까이 놓아 주시겠어요?")
+AWAY = ("Could you move the rose a little away from me?", "장미를 저에게서 조금 떨어지게 놓아 주시겠어요?")
+# the person stands across the table facing Lumi: Lumi's right (+x, the arm's base frame) is their left
+YOUR_LEFT = ("Could you move the rose a little to your left?", "장미를 보시기에 왼쪽으로 조금 옮겨 주시겠어요?")
+YOUR_RIGHT = ("Could you move the rose a little to your right?", "장미를 보시기에 오른쪽으로 조금 옮겨 주시겠어요?")
 TURN_ROSE = ("Could you turn the rose a little for me?", "장미를 조금 돌려 주시겠어요?")
 PUT_BACK = ("I'll put the rose back on the table.", "장미를 테이블에 다시 놓을게요.")
 NO_RL = "The learned flower policy isn't there yet."
@@ -448,6 +452,36 @@ def area_clear(p, tri):
     if d > AREA_REACH_MM or not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
         return None, None
     return d, min(AREA_CLEAR_MAX_MM, d * AREA_CLEAR_PER_MM)
+
+
+def move_hint(rose, area=None):
+    """What to ask when no grasp reaches the rose: the way its grasp band's middle must go to the touched triangle's
+    centre (else the near zone's), along the larger of x and y: CLOSER (y too big), AWAY, YOUR_LEFT (x too small for
+    Lumi: to Lumi's right, the person's left), YOUR_RIGHT."""
+    along = min(max(sum(GRIP_BAND_MM) / 2, GRIP_MM[0]), grip_hi(rose))
+    m = rose.at(along)
+    if area is not None:
+        c = np.mean(np.asarray(area, float)[:, :2], axis=0)
+    else:
+        (x0, x1), (y0, y1) = ZONE
+        c = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
+    v = c - m[:2]
+    if abs(v[0]) > abs(v[1]):
+        return YOUR_LEFT if v[0] > 0 else YOUR_RIGHT
+    return CLOSER if v[1] < 0 else AWAY
+
+
+def rose_moved(rose, ends):
+    """Whether points `ends` (x, y: the ends of a stalk seen) lie off the rose's free end - head end segment by more
+    than LIE_MOVED_MM (it was moved, or it is another one)."""
+    a, b = rose.free[:2], rose.head[:2]
+    ab = b - a
+    for p in ends:
+        p = np.asarray(p, float)[:2]
+        t = min(1.0, max(0.0, float((p - a) @ ab) / max(float(ab @ ab), 1e-9)))
+        if np.linalg.norm(p - (a + t * ab)) > LIE_MOVED_MM:
+            return True
+    return False
 
 
 def table_z(x, y, plane=None):
@@ -1440,6 +1474,8 @@ class FlowerSkill:
         self.looks = None                                   # look_poses(), worked out at the first wrist look
         self.wrist_looked = -1e9                            # when the wrist camera last went round its looks
         self.asked_at = -1e9
+        self.waiting = None                                 # the rose no grasp reached: plan again once it is moved
+        self.ask = CLOSER                                   # ... and what the person was asked
         self.given_at = None
         self.deeper = 0.0                                   # mm the next grasp goes below TIP_CLEAR_MM (same lie)
         self.near = None                                    # (x, y) of the last grasp spot after a miss / put-back
@@ -1513,9 +1549,15 @@ class FlowerSkill:
             self._phase("looking")
             rose = self.look()
         if rose is None:
+            self.waiting = None
             self._phase("no_rose")
             self._wait(LOOK_EVERY_S)
             return None
+        if self.waiting is not None:
+            if not rose_moved(self.waiting, (rose.free, rose.head)):
+                return self._wait_moved()
+            log("the rose was moved: planning again")
+            self.waiting = None
         if self.lie is not None and max(np.linalg.norm((rose.free - self.lie.free)[:2]),
                                         np.linalg.norm((rose.head - self.lie.head)[:2])) > LIE_MOVED_MM:
             log("the rose lies elsewhere now: grasp depth back to normal")
@@ -1528,9 +1570,11 @@ class FlowerSkill:
             plan = self.plan(rose, self.robot.joints())
         if plan is None:
             self._phase("no_rose")
-            if time.time() - self.asked_at > NEAR_ASK_S:
-                self.robot.say(CLOSER)
-                self.asked_at = time.time()
+            self.ask = move_hint(rose, table_touches() if FIRST_TEST else None)
+            log(f"no grasp reaches the rose here: asking \"{self.ask[0]}\", then waiting for it to be moved")
+            self.robot.say(self.ask)
+            self.asked_at = time.time()
+            self.waiting = rose
             self._wait(LOOK_EVERY_S)
             return None
         if isinstance(plan, Regrasp):
@@ -1544,6 +1588,15 @@ class FlowerSkill:
             self.near = plan.point[:2].copy()               # look again from here, over where it was gripped
             return None
         return self.hand_over(plan)
+
+    def _wait_moved(self):
+        """The rose still lies where no grasp reached it: ask again now and then, wait, no plan."""
+        self._phase("no_rose")
+        if time.time() - self.asked_at > NEAR_ASK_S:
+            self.robot.say(self.ask)
+            self.asked_at = time.time()
+        self._wait(LOOK_EVERY_S)
+        return None
 
     def plan(self, rose, start):
         if self.method == "rl":

@@ -204,6 +204,7 @@ class World:
         self.tilted_below_mm = None                      # held, but in_hand() says no below this tip height
         self.tips_z = 0.0
         self.wrist_sees = True                           # the wrist camera finds the rose
+        self.moved_at = None                             # (n, rose): the person moves it at the n-th torso look
 
 
 class FakeRobot:
@@ -312,6 +313,8 @@ class FakeRobot:
 
     def torso(self):
         self.counts["torso"] = self.counts.get("torso", 0) + 1
+        if self.w.moved_at and self.counts["torso"] == self.w.moved_at[0]:
+            self.w.rose = self.w.moved_at[1]
         if self.stop_after == ("torso", self.counts["torso"]):
             skills._cancel.set()
         if self.w.given and self.w.put_back is not None:
@@ -1114,3 +1117,29 @@ def test_a_grasp_far_from_the_head_still_turns_it_head_up(fast, monkeypatch, alo
     w = World(r, people=[0.0])
     out, robot = run_skill(w, heard=["thank you"])
     assert out["given"] == 1 and flower.OFFER in robot.said and robot.close_z == [0.5]
+
+
+def test_the_ask_says_which_way_to_move_the_rose(monkeypatch):
+    tri = REAL_TABLE["touches"]
+    for free, head in LIVE_5[:4]:                        # out of reach further out than the touches
+        r = flower.Rose(np.array([*free, -322.0]), np.array([*head, -322.0]))
+        assert flower.move_hint(r, tri) == flower.CLOSER
+    assert flower.move_hint(rose((-460.0, 290.0), (-20.0, 290.0)), tri) == flower.YOUR_LEFT     # far to Lumi's left
+    assert flower.move_hint(rose((300.0, 290.0), (740.0, 290.0)), tri) == flower.YOUR_RIGHT
+    assert flower.move_hint(rose((-150.0, 120.0), (290.0, 120.0)), tri) == flower.AWAY
+    for line in (flower.CLOSER, flower.AWAY, flower.YOUR_LEFT, flower.YOUR_RIGHT):
+        assert len(line) == 2 and line[0] and line[1]
+
+
+FAR = rose((-100.0, 700.0), (340.0, 700.0))              # no grasp reaches it
+
+
+def test_no_plan_again_until_the_rose_is_moved(fast, monkeypatch):
+    plans = []
+    monkeypatch.setattr(flower, "choose_grasp", lambda r, plane=None, start=None: (plans.append(r), cached_choose(r, plane, start))[1])
+    w = World(FAR, people=[0.0])
+    w.wrist_sees = False
+    w.moved_at = (5, NEAR)                               # the person moves it after a while
+    out, robot = run_skill(w, heard=["thank you"])
+    assert robot.said.count(flower.CLOSER) == 1 and out["given"] == 1
+    assert len([r for r in plans if r.free[1] > 600]) <= 2   # planned once (and once from home), not at every look
