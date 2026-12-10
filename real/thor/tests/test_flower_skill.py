@@ -711,7 +711,8 @@ def test_first_test_mode(fast, monkeypatch):
     with pytest.raises(skills.SkillError, match=flower.NO_HOVER):             # the table taught again since
         run_skill(World(NEAR))
     p = _real_choose(NEAR, PLANE, HOME, first_test=True)
-    assert p.lean == 0.0 and flower.in_triangle(p.point[:2], np.array(tri)[:, :2])
+    out = flower.outside_mm(p.point[:2], np.array(tri)[:, :2])
+    assert p.lean == 0.0 and out <= flower.AREA_REACH_MM and p.clear == pytest.approx(min(2.0, out / 100.0))
     off = rose((-40.0, 500.0), (400.0, 520.0))                               # the whole grasp part outside it
     assert _real_choose(off, PLANE, HOME, first_test=True) is None
 
@@ -1053,3 +1054,30 @@ def test_why_a_grasp_fails_is_logged(monkeypatch):
     for along in (200, 220, 240, 260, 280):
         line = next(x for x in lines if x.startswith(f"  {along} mm: "))
         assert "raise" in line and ("J5" in line or "no IK" in line), line
+
+
+# ---------- the fifth live run (2026-12-10 12:53): every grasp outside the touched triangle ----------
+LIVE_5 = [((-102.0, 395.0), (327.0, 492.0)), ((258.0, 435.0), (-175.0, 358.0)), ((280.0, 423.0), (-151.0, 336.0)),
+          ((316.0, 528.0), (-70.0, 316.0)), ((358.0, 451.0), (-64.0, 327.0))]
+
+
+def test_outside_the_triangle_in_mm():
+    tri = np.array(REAL_TABLE["touches"])[:, :2]
+    assert flower.outside_mm((40.0, 290.0), tri) == 0.0
+    assert flower.outside_mm((8.97, 492.62), tri) == pytest.approx(100.0, abs=0.5)    # 100 mm past the top vertex
+    assert flower.area_clear((8.97, 492.62), tri)[1] == pytest.approx(1.0, abs=0.01)
+    assert flower.area_clear((8.97, 592.62), tri) == (None, None)                    # 200 mm out: too far
+    assert flower.area_clear((0.0, 600.0), [(-50, 500), (50, 500), (0, 590)])[1] == pytest.approx(0.1, abs=0.01)
+
+
+def test_a_rose_beyond_the_touches_is_picked_a_little_higher(monkeypatch):
+    flower.TABLE_FILE.write_text(json.dumps(REAL_TABLE))
+    monkeypatch.setattr(flower, "FIRST_TEST", True)
+    plane, tri = flower.table_plane(), flower.table_touches()
+    free, head = LIVE_5[4]                               # the rose no grasp reached at 12:55
+    p = _real_choose(flower.Rose(np.array([*free, -322.0]), np.array([*head, -322.0])), plane, HOME)
+    assert isinstance(p, flower.GraspPlan) and p.lean == 0.0
+    out = flower.outside_mm(p.point[:2], tri)
+    assert 0.0 < out <= flower.AREA_REACH_MM and p.clear == pytest.approx(min(2.0, out / 100.0))
+    t = flower.tips_of(p.pose("grasp"))
+    assert t[2] - flower.table_z(t[0], t[1], plane) == pytest.approx(flower.TIP_CLEAR_MM + p.clear, abs=0.01)

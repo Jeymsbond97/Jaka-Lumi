@@ -114,6 +114,11 @@ SEEN_AREA = ((-500.0, 550.0), (200.0, 800.0))   # mm (x, y): a rose seen with an
                              # is not on the table (2026-12-10: a pink flower in the room seen at y 829); estimate, the
                              # table's far edge is not measured
 AREA_MARGIN_MM = 20.0
+AREA_REACH_MM = 150.0        # FIRST_TEST: a grasp point at most this far outside the touched table triangle (the plane
+                             # is extrapolated there: 2026-12-10 12:53, the triangle's top vertex at y 393 left every
+                             # rose further out unpicked) ...
+AREA_CLEAR_PER_MM = 0.01     # ... with the tips this much higher per mm outside it (1 mm per 100 mm) ...
+AREA_CLEAR_MAX_MM = 2.0      # ... at most this much (the 4 mm stalk's centre lies 2 mm up: still between the fingers)
 TABLE_AREA = ((-300.0, 350.0), (270.0, 800.0))   # mm (x, y) where a rose may be laid down; estimate: the tips touched
                              # the table at y 300-330 and the torso camera sees it to y 889 (PLAN); confirm with owner
 
@@ -421,6 +426,29 @@ def in_triangle(p, tri):
     return not (min(d) < 0 < max(d))
 
 
+def outside_mm(p, tri):
+    """mm point p (x, y) lies outside the triangle tri (3x2); 0 inside."""
+    if in_triangle(p, tri):
+        return 0.0
+    p = np.asarray(p, float)[:2]
+    out = []
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        a, b = np.asarray(tri[a], float)[:2], np.asarray(tri[b], float)[:2]
+        t = min(1.0, max(0.0, float((p - a) @ (b - a)) / max(float((b - a) @ (b - a)), 1e-9)))
+        out.append(float(np.linalg.norm(p - (a + t * (b - a)))))
+    return min(out)
+
+
+def area_clear(p, tri):
+    """(mm outside the touched triangle, extra tip clearance mm) of a grasp point; (None, None) when it lies further out
+    than AREA_REACH_MM or outside SEEN_AREA."""
+    (x0, x1), (y0, y1) = SEEN_AREA
+    d = outside_mm(p, tri)
+    if d > AREA_REACH_MM or not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
+        return None, None
+    return d, min(AREA_CLEAR_MAX_MM, d * AREA_CLEAR_PER_MM)
+
+
 def table_z(x, y, plane=None):
     p, n = plane if plane is not None else table_plane()
     return float(p[2] - (n[0] * (x - p[0]) + n[1] * (y - p[1])) / n[2])
@@ -696,6 +724,7 @@ class GraspPlan:
     held: Held
     offer: tuple = None           # (flange pose, joints, finger yaw deg)
     score: float = 0.0
+    clear: float = 0.0            # mm the tips stay higher than TIP_CLEAR_MM (a grasp outside the touched triangle)
 
     def pose(self, name):
         return dict(self.way)[name]
@@ -746,22 +775,23 @@ def _offer(held, j_from, plane, why=None):
     return best
 
 
-def _grasp_way(point, u, lean, plane):
-    """Waypoints for a grasp at `point` (x, y) with the hand along `u`, leaned `lean`."""
+def _grasp_way(point, u, lean, plane, clear=0.0):
+    """Waypoints for a grasp at `point` (x, y) with the hand along `u`, leaned `lean`, the tips `clear` mm higher."""
     R = hand_down(u, lean)
     z = table_z(point[0], point[1], plane)
-    low = TIP_CLEAR_MM + FINGER_HALF_MM * math.sin(math.radians(abs(lean)))   # a leaned finger's lower corner
+    low = TIP_CLEAR_MM + clear + FINGER_HALF_MM * math.sin(math.radians(abs(lean)))   # a leaned finger's lower corner
     p = np.array([point[0], point[1], z])
     return R, [("align", pose_for(p + [0, 0, ALIGN_MM], R)), ("hover", pose_for(p + [0, 0, low + HOVER_MM], R)),
                ("grasp", pose_for(p + [0, 0, low], R)), ("lift", pose_for(p + [0, 0, low + LIFT_MM], R))]
 
 
-def _candidate(rose, along, u, lean, plane, start, offer=True, why=None):
-    """A GraspPlan for one grasp, or None when some part does not reach or is not safe (why: appended to `why`).
-    "raise" goes as high as the hanging stalk needs, else to the first of RAISE_MM that reaches."""
+def _candidate(rose, along, u, lean, plane, start, offer=True, why=None, clear=0.0):
+    """A GraspPlan for one grasp (the tips `clear` mm higher), or None when some part does not reach or is not safe
+    (why: appended to `why`). "raise" goes as high as the hanging stalk needs, else to the first of RAISE_MM that
+    reaches."""
     note = why.append if why is not None else (lambda m: None)
     point = rose.at(along)
-    R, way = _grasp_way(point, u, lean, plane)
+    R, way = _grasp_way(point, u, lean, plane, clear)
     d = rose.direction
     head_sign = 1 if float(d @ u) > 0 else -1
     held = Held(along, R.T @ d, rose.length)
@@ -791,7 +821,7 @@ def _candidate(rose, along, u, lean, plane, start, offer=True, why=None):
             extra = abs(lean) / 5.0 + com_penalty(rose, along)     # straight down, a short lever: better
             score = min(joint_margin(list(joints.values())), m / 10.0)
             plan = GraspPlan(along, np.array([point[0], point[1], z]), u, lean, head_sign, w, joints, held, None,
-                             score - extra)
+                             score - extra, clear)
             if not offer:
                 return plan
             sub = []
@@ -832,22 +862,28 @@ def _alongs(rose):
 
 
 def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None, why=None):
-    """Every GraspPlan for `rose`, straightest first; with `area` (a 3x2 triangle) only grasp points inside it, with
-    `band` (lo, hi mm from the free end) only points in it. `why` (a dict): the failed checks of each point by mm."""
+    """Every GraspPlan for `rose`, straightest first; with `area` (a 3x2 triangle) only grasp points at most
+    AREA_REACH_MM outside it (and in SEEN_AREA), the tips higher the further out (area_clear), with `band` (lo, hi mm
+    from the free end) only points in it. `why` (a dict): the failed checks of each point by mm."""
     d = rose.direction
     for lean in leans:
         for along in _alongs(rose):
             if band is not None and not band[0] <= along <= band[1]:
                 continue
             notes = why.setdefault(along, []) if why is not None else None
-            if area is not None and not in_triangle(rose.at(along), area):
-                if notes is not None:
-                    notes.append("outside the touched table triangle")
-                continue
+            clear = 0.0
+            if area is not None:
+                out, clear = area_clear(rose.at(along), area)
+                if out is None:
+                    if notes is not None:
+                        o = outside_mm(rose.at(along), area)
+                        notes.append(f"{o:.0f} mm outside the touched table triangle" if o > AREA_REACH_MM else
+                                     "outside the table area the cameras see")
+                    continue
             for u in (d, -d):
                 skills._go_on()                              # STOP ends a long search too
                 for lean_s in ((lean,) if not lean else (lean, -lean)):
-                    p = _candidate(rose, along, u, lean_s, plane, start, offer, notes)
+                    p = _candidate(rose, along, u, lean_s, plane, start, offer, notes, clear)
                     if p is not None:
                         yield p
 
@@ -954,7 +990,8 @@ def choose_grasp(rose, plane=None, start=None, first_test=None):
                 return best
         if band is not None:
             log(f"no grasp {band[0]:.0f}-{band[1]:.0f} mm from the free end reaches an upright offer here"
-                + (" inside the touched table triangle" if area is not None else "") + ": trying nearer the free end")
+                + (f" within {AREA_REACH_MM:.0f} mm of the touched table triangle" if area is not None else "")
+                + ": trying nearer the free end")
             for along in sorted(why):                   # J5 +-118.2 / -118.1 ...: one line each
                 notes = (re.sub(r"(J\d) -?(\d+)\.\d+ deg", r"\1 ±\2 deg", n) for n in why[along])
                 log(f"  {along:.0f} mm: " + "; ".join(dict.fromkeys(notes)))
@@ -1679,7 +1716,7 @@ class FlowerSkill:
         if off > ALIGN_MAX_MM or turn > ALIGN_MAX_DEG:
             raise _Relook("the stalk is not where it was seen")
         u3 = np.array([d[0], d[1], 0.0])
-        R, way = _grasp_way(foot, u3, plan.lean, self.plane)
+        R, way = _grasp_way(foot, u3, plan.lean, self.plane, plan.clear)
         last = plan.way[-1]                                  # "raise" (to the offer) or "carry" (a regrasp)
         way.append((last[0], pose_for([foot[0], foot[1], tips_of(last[1])[2]], R)))
         here = self.robot.joints()
@@ -1704,6 +1741,10 @@ class FlowerSkill:
             return False
         log(f"grasp {plan.along:.0f} mm from the free end at ({plan.point[0]:.0f}, {plan.point[1]:.0f}), "
             f"lean {plan.lean:+.0f} deg, score {plan.score:.1f}")
+        area = table_touches() if FIRST_TEST else None
+        if area is not None and outside_mm(plan.point, area) > 0:
+            log(f"the grasp point lies {outside_mm(plan.point, area):.0f} mm outside the touched table triangle: "
+                f"tips {plan.clear:.1f} mm higher")
         self.robot.move_joints(plan.joints["align"])
         if self.deeper:
             self._phase("repicking")
@@ -2062,14 +2103,16 @@ class FlowerSkill:
         u = d if float((R @ S_F) @ d) >= 0 else -d                  # its wrist direction, the hand along the stalk
         tilt = math.degrees(math.acos(min(1.0, max(-1.0, -float((R @ Z_F)[2])))))
         log(f"learned grasp {along:.0f} mm from the free end, fingers {tilt:.0f} deg from vertical")
+        clear = 0.0
         if FIRST_TEST:
             area = table_touches()
-            if area is None or not in_triangle(rose.at(along), area):
-                log("the learned grasp lies outside the touched table triangle")
+            out, clear = area_clear(rose.at(along), area) if area is not None else (None, None)
+            if out is None:
+                log(f"the learned grasp lies more than {AREA_REACH_MM:.0f} mm outside the touched table triangle")
                 return None
         leans = (0.0,) if FIRST_TEST else LEANS
         for lean in sorted({l for x in leans for l in (x, -x)}, key=lambda l: abs(abs(l) - tilt)):
-            p = _candidate(rose, along, u, lean, self.plane, start)
+            p = _candidate(rose, along, u, lean, self.plane, start, clear=clear)
             if p is not None:
                 return p
         log("the learned grasp does not pass the checks")
