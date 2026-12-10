@@ -1,0 +1,701 @@
+"""manipulation/flower.py without the robot: the grasp choice with the offline kinematics (fingers across the stalk,
+the offer head up, nothing under the table), the words (thank you in English and Korean only while offering, the
+spoken command), and whole runs of FlowerSkill with a stand-in arm, gripper, cameras, body and voice: a drop while
+lifting, the rose put back on the table, nobody there, a Korean thank you, no release without one, STOP mid-way.
+Run: .venv/bin/python -m pytest tests/test_flower_skill.py -q"""
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import no_robot                                     # noqa: F401,E402  any connection to the robot fails the test
+from manipulation import flower, skills             # noqa: E402
+from robot import kinematics, motion                # noqa: E402
+from vision import calib                            # noqa: E402
+
+TABLE = -324.0
+PLANE = (np.array([125.0, 350.0, TABLE]), np.array([0.0, 0.0, 1.0]))
+HOME = motion.poses()[skills.home()]
+TMP = Path(tempfile.mkdtemp())
+
+
+@pytest.fixture(autouse=True)
+def setup(monkeypatch):
+    flower.TABLE_FILE = TMP / "flower_table.json"
+    flower.TABLE_FILE.write_text(json.dumps({"point": PLANE[0].tolist(), "normal": PLANE[1].tolist()}))
+    if not flower.WRIST_CALIB.exists():          # the calibration of 2026-12-09 (PLAN.md), for a copy without it
+        cal = TMP / "wrist.json"
+        X = [[0.6988, 0.6800, 0.2219, -42.99], [-0.7152, 0.6676, 0.2068, -45.82], [-0.0075, -0.3033, 0.9529, 58.76],
+             [0, 0, 0, 1]]
+        cal.write_text(json.dumps({"K": [[939, 0, 678], [0, 939, 377], [0, 0, 1]], "T_flange_cam": X,
+                                   "size": [1280, 720]}))
+        monkeypatch.setattr(flower, "WRIST_CALIB", cal)
+    monkeypatch.setattr(flower, "FIRST_TEST", False, raising=False)   # its own tests below
+    monkeypatch.setattr(flower, "SETTLE_S", 0.0)
+    monkeypatch.setattr(flower, "LOOK_EVERY_S", 0.0)
+    monkeypatch.setattr(flower, "HEAR_S", 0.0)
+    monkeypatch.setattr(flower, "PERSON_EVERY_S", 0.0)
+    monkeypatch.setattr(flower, "look_poses", lambda plane, start: [])    # the torso camera sees it in these runs
+    skills._cancel.clear()
+    yield
+    skills._cancel.clear()
+
+
+def rose(free, head):
+    return flower.Rose(np.array([*free, TABLE + 2.0]), np.array([*head, TABLE + 2.0]))
+
+
+_plans = {}
+_real_choose = flower.choose_grasp
+
+
+def cached_choose(r, plane=None, start=None):
+    """choose_grasp once per rose and start (it takes seconds with the offline kinematics)."""
+    key = (tuple(np.round(r.free[:2])), tuple(np.round(r.head[:2])), tuple(np.round(start if start is not None else HOME)))
+    if key not in _plans:
+        _plans[key] = _real_choose(r, plane, start)
+    p = _plans[key]
+    if isinstance(p, flower.GraspPlan):       # the skill corrects a plan in place: hand out a copy
+        import copy
+        return copy.deepcopy(p)
+    return p
+
+
+NEAR = rose((40.0, 340.0), (480.0, 340.0))           # free end left, head to the right, in the near zone
+
+
+# ---------- the grasp choice ----------
+def test_near_rose_grasp_and_offer_head_up():
+    p = cached_choose(NEAR, PLANE, HOME)
+    assert isinstance(p, flower.GraspPlan)
+    assert flower.GRIP_MM[0] <= p.along <= flower.GRIP_MM[1]
+    R = calib.rpy_matrix(*p.pose("grasp")[3:])
+    assert abs((R @ flower.Z_F)[2] + 1.0) < 1e-6 or p.lean       # fingers straight down (or leaned when needed)
+    assert abs(float((R @ flower.J_F) @ NEAR.direction)) < 1e-6   # the jaws close across the stalk
+    tips = flower.tips_of(p.pose("grasp"))
+    assert TABLE + flower.TIP_CLEAR_MM - 0.01 <= tips[2] <= TABLE + flower.TIP_CLEAR_MM + 3.0   # never into the table
+    assert np.linalg.norm(tips[:2] - NEAR.at(p.along)) < 1e-6
+    Ro = calib.rpy_matrix(*p.offer[0][3:])
+    assert (Ro @ p.held.hf)[2] > 0.99                            # held head up
+    _, head, top = p.held.points(Ro, np.array(p.offer[0][:3]))
+    free, _, _ = p.held.points(Ro, np.array(p.offer[0][:3]))
+    assert top[2] > head[2] > free[2] > TABLE + flower.TAIL_CLEAR_MM
+    for name in ("align", "hover", "grasp", "lift", "raise"):
+        motion.check(p.joints[name])                              # inside the joint limits
+    rows = skills.ik_chain(p.way[1:], p.joints["align"])
+    assert not rows[-1][3]
+
+
+def test_both_directions_and_other_turns():
+    for r in (rose((480.0, 340.0), (40.0, 340.0)), rose((120.0, 290.0), (120.0, 730.0)),
+              rose((200.0, 300.0), (-111.0, 611.0))):
+        p = cached_choose(r, PLANE, HOME)
+        assert isinstance(p, flower.GraspPlan), r
+        Ro = calib.rpy_matrix(*p.offer[0][3:])
+        assert (Ro @ p.held.hf)[2] > 0.99
+        assert abs(float((calib.rpy_matrix(*p.pose("grasp")[3:]) @ flower.J_F) @ r.direction)) < 1e-6
+
+
+def test_far_rose_cannot_be_picked():
+    assert flower.choose_grasp(rose((100.0, 950.0), (100.0, 1390.0)), PLANE, HOME) is None
+
+
+def test_regrasp_when_no_offer(monkeypatch):
+    real = flower._offer
+    far = rose((150.0, 320.0), (150.0, 760.0))
+
+    def offer(held, j_from, plane):                      # the rose as it lies now can't be held out upright
+        tips = flower.tips_of(kinematics.pose(j_from))
+        if abs(tips[0] - 150.0) < 1.0:
+            return None
+        return real(held, j_from, plane)
+    monkeypatch.setattr(flower, "_offer", offer)
+    monkeypatch.setattr(flower, "REGRASP_S", 120.0)
+    p = flower.choose_grasp(far, PLANE, HOME)
+    assert isinstance(p, flower.Regrasp)
+    (x0, x1), (y0, y1) = flower.ZONE
+    assert x0 <= p.place[0] <= x1 and y0 <= p.place[1] <= y1
+    laid = flower._laid(p.pick, p.place, p.u)
+    assert flower._on_table(laid)
+    assert flower.tips_of(dict(p.way)["down"])[2] >= TABLE + flower.TIP_CLEAR_MM
+
+
+def test_plane_and_table_z():
+    pt, n = flower.plane_from([[0, 300, -320.0], [200, 300, -320.0], [0, 500, -312.8]])
+    assert n[2] > 0
+    assert abs(flower.table_z(100, 400, (pt, n)) - (-316.4)) < 0.01
+
+
+def test_as_rose_needs_the_head_side():
+    est = {"free_end": [0, 300, -322], "head_end": [0, 740, -322], "oriented": True, "confidence": 0.9}
+    assert flower.as_rose(est).length == pytest.approx(440.0)
+    assert flower.as_rose({**est, "oriented": False}) is None
+
+
+# ---------- the words ----------
+@pytest.mark.parametrize("text", ["Thank you!", "thanks Lumi", "Oh, thank you so much", "고마워요", "감사합니다",
+                                  "고맙습니다 루미야", "땡큐"])
+def test_thanks(text):
+    assert flower.is_thanks(text)
+
+
+@pytest.mark.parametrize("text", ["no thanks", "No, thank you.", "hello", "괜찮아요 감사합니다", "rahmat", "спасибо",
+                                  "thanks for watching", ""])
+def test_not_thanks(text):
+    assert not flower.is_thanks(text)
+
+
+@pytest.mark.parametrize("text", ["give me the flower", "Lumi, give me the rose please", "can I have the flower?",
+                                  "hand me a rose", "꽃 줘", "장미 주세요", "꽃 좀 주세요", "루미야 꽃 줄래?"])
+def test_order(text):
+    assert flower.is_order(text)
+
+
+@pytest.mark.parametrize("text", ["don't give me the flower", "what a nice flower", "꽃 주지 마", "the rose is red",
+                                  "give me the cup"])
+def test_not_order(text):
+    assert not flower.is_order(text)
+
+
+def test_heard_only_while_offering():
+    flower._running.set()
+    try:
+        flower.state["phase"] = "picking"
+        assert not flower.heard("thank you")             # a plain thanks elsewhere: small talk, nothing opens
+        flower.state["phase"] = "waiting_thanks"
+        assert not flower.heard("hello")
+        assert flower.heard("감사합니다")
+        assert flower.wait_heard(0.1) == "감사합니다"
+    finally:
+        flower._running.clear()
+        flower.state["phase"] = "looking"
+    assert not flower.heard("thank you")
+
+
+# ---------- whole runs with stand-ins ----------
+class World:
+    """The table, the rose and the person."""
+
+    def __init__(self, r, people=None, drop_on_lift=0, fall_on_release=0, put_back=None, miss_stalk_mm=0.0):
+        self.rose, self.held = r, False
+        self.people = list(people or [])                 # person() answers in turn; the last one stays
+        self.drop_on_lift, self.fall_on_release = drop_on_lift, fall_on_release
+        self.put_back = put_back                         # a rose laid on the table again after the first given ...
+        self.put_back_in = 2                             # ... seen at this many looks after it (not at the check)
+        self.miss = miss_stalk_mm
+        self.given = 0
+        self.torso_sees, self.look_joints, self.no_depth = True, None, False
+        self.unsure = False                              # in_hand() can't tell
+        self.stalk_shift = None                          # mm the wrist camera's stalk line moves at each look
+        self.stalk_reads = 0
+        self.drop_at_offer = 0                           # slips out on the way up to the offer
+        self.on_close = None                             # called at every close (a test's hook)
+
+
+class FakeRobot:
+    def __init__(self, world, heard=(), stop_after=None):
+        self.w, self.j = world, list(HOME)
+        self.heard = list(heard)
+        self.stop_after = stop_after                     # (kind, n): STOP at the n-th call of that kind
+        self.calls, self.said, self.opens_offering = [], [], 0
+        self.counts = {}
+        self.gripper = None                              # unknown until the first open
+        self.open_at = []                                # (phase, tips z) at every open
+
+    def _count(self, kind):
+        self.counts[kind] = self.counts.get(kind, 0) + 1
+        if self.stop_after and self.stop_after[0] == kind and self.counts[kind] == self.stop_after[1]:
+            skills._cancel.set()                         # STOP pressed (skills.cancel without the controller)
+        skills._go_on()
+
+    def joints(self):
+        return list(self.j)
+
+    def tcp(self):
+        return kinematics.pose(self.j)
+
+    def confirm(self, way, ja):
+        return True
+
+    def move_joints(self, j, speed=None):
+        self._count("move")
+        motion.check(j)
+        self.j = motion.nearest(list(j), self.j)
+        self.calls.append(("joints", self.tcp()))
+        if self.w.held and self.w.drop_at_offer and flower.state["phase"] == "turning":
+            self.w.drop_at_offer -= 1
+            self.w.held = False
+            self.w.rose = self.w.picked                  # it lies on the table again
+
+    def move_line(self, pose, mm_s=None):
+        self._count("move")
+        j = kinematics.ik(pose, self.j)
+        assert j is not None, f"no IK for a straight move to {pose}"
+        self.j = motion.nearest(j, self.j)
+        t = flower.tips_of(pose)
+        assert t[2] >= flower.table_z(t[0], t[1], PLANE) + flower.TIP_CLEAR_MM - 0.5, "the fingers into the table"
+        self.calls.append(("line", pose, mm_s))
+        if self.w.held and self.w.drop_on_lift and t[2] < TABLE + 100:
+            self.w.drop_on_lift -= 1                     # slips out while lifting: it lies where it was
+            self.w.held = False
+            self.w.rose = self.w.picked
+
+    def home(self):
+        self._count("move")
+        self.j = list(HOME)
+        self.calls.append(("home",))
+
+    def begin(self):
+        self.calls.append(("begin",))
+
+    def close(self):
+        self._count("close")
+        assert self.gripper == "open", "closing without opening first (down onto the stalk with closed fingers)"
+        self.gripper = "closed"
+        if self.w.on_close:
+            self.w.on_close()
+        t = flower.tips_of(self.tcp())
+        r = self.w.rose
+        if r is not None and t[2] < TABLE + 10:
+            v = t[:2] - r.free[:2]
+            d = abs(float(r.direction[0] * v[1] - r.direction[1] * v[0]))
+            if d < 4.5 - self.w.miss:
+                self.w.held, self.w.picked, self.w.rose = True, r, None
+        self.calls.append(("close",))
+
+    def open(self):
+        self._count("open")
+        self.gripper = "open"
+        self.open_at.append((flower.state["phase"], float(flower.tips_of(self.tcp())[2])))
+        self.calls.append(("open", flower.state["phase"]))
+        if flower.state["phase"] in ("offering", "waiting_thanks", "no_person"):
+            self.opens_offering += 1
+        if self.w.held:
+            self.w.held = False
+            if flower.state["phase"] == "releasing":
+                if self.w.fall_on_release:
+                    self.w.fall_on_release -= 1
+                    self.w.rose = rose((60.0, 330.0), (500.0, 330.0))   # it fell on the table
+                else:
+                    self.w.given += 1
+            else:
+                self.w.rose = self.w.picked                # let go at the table: it lies there
+
+    def wrist_image(self, focus):
+        return focus
+
+    def torso(self):
+        self.counts["torso"] = self.counts.get("torso", 0) + 1
+        if self.stop_after == ("torso", self.counts["torso"]):
+            skills._cancel.set()
+        if self.w.given and self.w.put_back is not None:
+            self.w.put_back_in -= 1
+            if self.w.put_back_in <= 0:
+                self.w.rose, self.w.put_back = self.w.put_back, None
+        self.empty = getattr(self, "empty", 0) + 1 if self.w.rose is None and not self.w.held else 0
+        if self.empty >= 3:
+            skills._cancel.set()                         # nothing on the table for a while: STOP
+        return "torso", (None if self.w.no_depth else "depth")
+
+    def turn_to(self, bearing):
+        self._count("turn")
+        self.turn_tips = flower.tips_of(self.tcp())
+        self.calls.append(("turn", bearing))
+
+    def front(self):
+        self._count("front")                             # STOP honoured
+        self.calls.append(("front",))
+
+    def say(self, line):
+        self.said.append(line)
+
+    def hear(self, wait_s):
+        self._count("hear")
+        got = flower.wait_heard(0.0)                     # as Robot.hear: what the assistant passed on first
+        if got:
+            return got
+        if not self.heard:
+            skills._cancel.set()                         # nothing more to say: STOP
+            return None
+        return self.heard.pop(0)
+
+
+class FakeEyes:
+    def __init__(self, world):
+        self.w = world
+
+    def rose_torso(self, frame, depth, plane):
+        return self.w.rose if self.w.torso_sees else None
+
+    def rose_wrist(self, img, pose, plane):
+        return self.w.rose
+
+    def stalk_wrist(self, img, pose, plane, hint=None):
+        r = self.w.rose
+        if r is None:
+            return None
+        p = np.array([*r.at(100.0), TABLE + 2])
+        if self.w.stalk_shift:                           # a wrist camera that does not agree with itself
+            n = np.array([-r.direction[1], r.direction[0], 0.0])
+            p = p + n * self.w.stalk_shift * self.w.stalk_reads
+            self.w.stalk_reads += 1
+        return {"point": p, "direction": r.direction}
+
+    def in_hand(self, img):
+        return None if self.w.unsure else self.w.held
+
+    def look_joints(self):
+        return self.w.look_joints
+
+    def person(self):
+        if not self.w.people:
+            return None
+        p = self.w.people.pop(0) if len(self.w.people) > 1 else self.w.people[0]
+        return None if p is None else (p, p)
+
+
+def run_skill(world, heard=(), stop_after=None, method="planned"):
+    robot = FakeRobot(world, heard, stop_after)
+    skill = flower.FlowerSkill(method, robot=robot, eyes=FakeEyes(world))
+    out = skill.run()
+    return out, robot
+
+
+@pytest.fixture
+def fast(monkeypatch):
+    monkeypatch.setattr(flower, "choose_grasp", cached_choose)
+
+
+def test_run_drop_korean_thanks_put_back_stop(fast):
+    phases = []
+    real = flower.FlowerSkill._phase
+    flower.FlowerSkill._phase = lambda self, p: (phases.append(p), real(self, p))
+    try:
+        w = World(NEAR, people=[20.0], drop_on_lift=1, put_back=rose((80.0, 300.0), (80.0, 740.0)))
+        out, robot = run_skill(w, heard=["hello", "what a nice rose", "감사합니다", "lovely", "is it real?"])
+    finally:
+        flower.FlowerSkill._phase = real
+    assert out["stopped"] and flower.state["stopped"]
+    assert w.given == 1 and out["given"] == 1
+    assert out["drops"] == 1                              # slipped once while lifting, picked again
+    assert out["picks"] == 2                              # the first rose, then the one put back on the table
+    assert robot.opens_offering == 0                      # opened only after the thank you (phase releasing)
+    assert ("turn", 20.0) in robot.calls
+    assert flower.OFFER in robot.said and flower.WELCOME in robot.said
+    for p in ("looking", "picking", "repicking", "turning", "offering", "waiting_thanks", "releasing"):
+        assert p in phases, p
+    assert w.held                                          # STOP while offering the second time: still holding it
+
+
+def test_no_release_without_thanks(fast):
+    w = World(NEAR, people=[0.0])
+    out, robot = run_skill(w, heard=["hello", "nice", "no thanks", "rahmat", "thanks for watching"])
+    assert out["given"] == 0 and w.held
+    assert not any(c[0] == "open" and c[1] in ("offering", "waiting_thanks", "releasing", "no_person")
+                   for c in robot.calls)
+
+
+def test_nobody_there_then_someone(fast):
+    phases = []
+    real = flower.FlowerSkill._phase
+    flower.FlowerSkill._phase = lambda self, p: (phases.append(p), real(self, p))
+    try:
+        w = World(NEAR, people=[None, None, -35.0])
+        out, robot = run_skill(w, heard=[None, None, "thank you"])
+    finally:
+        flower.FlowerSkill._phase = real
+    assert "no_person" in phases
+    assert ("turn", -35.0) in robot.calls                 # turned once someone came
+    assert out["given"] == 1
+
+
+def test_fell_on_release_is_picked_again(fast):
+    w = World(NEAR, people=[10.0], fall_on_release=1)
+    out, robot = run_skill(w, heard=["thank you", "thank you"])
+    assert flower.FELL in robot.said
+    assert out["given"] == 1 and out["picks"] == 2
+
+
+def test_stop_mid_pick(fast):
+    w = World(NEAR, people=[0.0])
+    out, robot = run_skill(w, stop_after=("close", 1))
+    assert out["stopped"] and out["given"] == 0
+    assert robot.calls[-1][0] == "line"                   # STOP came at the close: nothing moved after the way down
+    assert flower.tips_of(robot.calls[-1][1])[2] < TABLE + 5
+
+
+def test_missed_three_times_stops_with_a_reason(fast):
+    w = World(NEAR, people=[0.0], miss_stalk_mm=10.0)    # the fingers never get it
+    robot = FakeRobot(w)
+    with pytest.raises(skills.SkillError, match=flower.TOO_MANY_FAILS):
+        flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert flower.state["drops"] == 3 and flower.state["picks"] == 0
+    assert robot.calls[-1] == ("home",) and robot.gripper == "open"   # the next GO is not refused (NOT_HOME)
+
+
+def test_refusals_before_moving(monkeypatch):
+    flower.TABLE_FILE.unlink()
+    with pytest.raises(skills.SkillError, match="table"):
+        run_skill(World(NEAR))
+    flower.TABLE_FILE.write_text(json.dumps({"point": PLANE[0].tolist(), "normal": PLANE[1].tolist()}))
+    monkeypatch.setitem(sys.modules, "rl.flower.runner", None)    # the learned policy not there
+    with pytest.raises(skills.SkillError, match=flower.NO_RL):
+        run_skill(World(NEAR), method="rl")
+    with pytest.raises(skills.SkillError):
+        flower.FlowerSkill("magic")
+
+
+def test_state_shape():
+    assert set(flower.state) == {"phase", "given", "picks", "drops", "method", "stopped"}
+
+
+def test_rl_method_uses_the_policy_grasp(fast, monkeypatch):
+    import types
+    planned = cached_choose(NEAR, PLANE, HOME)
+    seen = {}
+
+    class FlowerPolicy:
+        def act(self, obs):
+            seen.update(obs)
+            return {"pose": planned.pose("grasp"), "close": True, "steps": []}
+    monkeypatch.setitem(sys.modules, "rl.flower.runner", types.SimpleNamespace(FlowerPolicy=FlowerPolicy))
+    w = World(NEAR, people=[5.0])
+    out, robot = run_skill(w, heard=["thank you"], method="rl")
+    assert out["given"] == 1 and flower.state["method"] == "rl"
+    assert seen["rose_free"][:2] == [40.0, 340.0] and len(seen["joints"]) == 6 and len(seen["table"]) == 2
+
+    class NoGrasp:
+        def act(self, obs):
+            return {"pose": None, "reason": "target out of reach"}
+    monkeypatch.setitem(sys.modules, "rl.flower.runner", types.SimpleNamespace(FlowerPolicy=NoGrasp))
+    with pytest.raises(skills.SkillError, match=flower.NO_RL_GRASP):
+        run_skill(World(NEAR, people=[5.0]), method="rl")
+
+
+def test_wrist_camera_finds_it_near(fast):
+    w = World(NEAR, people=[0.0])
+    w.torso_sees = False                                  # too near for the torso camera
+    w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]   # vision/flower.py's look of 2026-12-10
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1
+    look = flower.tips_of(kinematics.pose(w.look_joints))
+    assert any(c[0] == "joints" and np.linalg.norm(flower.tips_of(c[1]) - look) < 1.0 for c in robot.calls)
+
+
+def test_no_torso_depth_is_not_seen(fast):
+    w = World(NEAR, people=[0.0])
+    w.no_depth = True                                     # colour alone could take the floor for the table
+    out, robot = run_skill(w, stop_after=("torso", 4))
+    assert out["picks"] == 0 and not any(c[0] == "close" for c in robot.calls)
+
+
+def test_reasons_are_fixed_sentences():
+    assert len(set(flower.REASONS)) == len(flower.REASONS)
+    assert all(r.endswith((".", "?")) and "{" not in r for r in flower.REASONS)
+
+
+def test_never_offers_when_not_sure_it_holds(fast):
+    w = World(NEAR, people=[0.0])
+    w.unsure = True
+    robot = FakeRobot(w, ["thank you"])
+    with pytest.raises(skills.SkillError, match=flower.TOO_MANY_FAILS):    # 3 times "can't tell": stops
+        flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert robot.opens_offering == 0 and w.given == 0
+    kinds = [c[0] for c in robot.calls]
+    closes = [i for i, k in enumerate(kinds) if k == "close"]
+    assert len(closes) == 3 and all("open" in kinds[i:] for i in closes)  # put down again after every close
+    assert all(z >= TABLE + flower.TIP_CLEAR_MM + flower.UNSURE_DROP_MM - 0.5 for _, z in robot.open_at)
+    assert not any(c[0] == "turn" for c in robot.calls)
+
+
+def test_no_close_when_the_stalk_stays_off(fast):
+    w = World(NEAR, people=[0.0])
+    w.stalk_shift = 4.0                                   # every look 4 mm further across: the gate never passes
+    out, robot = run_skill(w, stop_after=("move", 40))
+    assert not any(c[0] == "close" for c in robot.calls)
+
+
+
+# ---------- the safety review of 2026-12-10 ----------
+def test_drop_at_the_offer_opens_before_the_next_pick(fast):
+    w = World(NEAR, people=[0.0])
+    w.drop_at_offer = 1
+    out, robot = run_skill(w, heard=["thank you"])        # the fake refuses a close without an open first
+    assert out["drops"] == 1 and out["given"] == 1 and out["picks"] == 2
+
+
+def test_waist_turns_first_then_the_arm_reaches_out(fast):
+    w = World(NEAR, people=[20.0])
+    out, robot = run_skill(w, heard=["thank you"])
+    k = robot.calls.index(("turn", 20.0))
+    assert robot.calls[k + 1][0] == "joints"              # the reach out comes after the turn
+
+
+def _fake_fetch(monkeypatch, turn=0.0):
+    import threading
+    import types
+    f = types.ModuleType("tasks.fetch")
+    f._stop = threading.Event()
+    f.at = [turn]
+    f.steps = []
+
+    class Stopped(Exception):
+        pass
+    f.Stopped = Stopped
+    f._waist_turn = lambda: f.at[0]
+
+    def waist_to(rel, in_place=False, look=None):
+        f.steps.append(rel)
+        f.at[0] = rel
+        return True
+    f._waist_to = waist_to
+    f.head_ahead = lambda: None
+    import tasks
+    monkeypatch.setitem(sys.modules, "tasks.fetch", f)
+    monkeypatch.setattr(tasks, "fetch", f, raising=False)
+    return f
+
+
+def test_turn_never_clears_stop_and_turns_in_small_steps(monkeypatch):
+    f = _fake_fetch(monkeypatch)
+    robot = flower.Robot()
+    robot.turn_to(25.0)
+    assert f.steps == [10.0, 20.0, 25.0]                  # WAIST_STEP_DEG steps
+    robot.front()
+    assert f.steps[-1] == 0.0 and all(abs(a - b) <= 10.0 for a, b in zip(f.steps, f.steps[1:]))
+    f.steps.clear()
+    f._stop.set()                                         # POST /stop (the body's flag)
+    with pytest.raises(f.Stopped):
+        robot.turn_to(25.0)
+    assert f._stop.is_set() and f.steps == []             # never cleared, nothing turned
+    f._stop.clear()
+    skills._cancel.set()                                  # the skill's STOP
+    with pytest.raises(skills.SkillError):
+        robot.turn_to(25.0)
+    with pytest.raises(skills.SkillError):
+        robot.front()
+    assert f.steps == []
+
+
+def test_a_body_stop_ends_the_run_as_stop(fast):
+    class Stopped(Exception):
+        pass
+    w = World(NEAR, people=[20.0])
+    robot = FakeRobot(w, ["thank you"])
+
+    def turn(bearing):
+        raise Stopped()                                   # tasks/fetch.py's Stopped from the waist
+    robot.turn_to = turn
+    out = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert out["stopped"] and flower.state["stopped"]
+
+
+def test_home_is_slow_and_the_slider_is_capped(monkeypatch):
+    from manipulation import arm_route
+    got = {}
+
+    def goto(target, holding=False, leaf=False, speed=None):
+        got.update(speed=speed, deg_s=motion.joint_deg_s(speed or arm_route.SPEED))
+    monkeypatch.setattr(arm_route, "goto", goto)
+    monkeypatch.setattr(motion, "_speed", 150.0)          # the app's slider at its top
+    flower.Robot().home()
+    assert got["speed"] == flower.JOINT_SPEED == "slow"
+    assert got["deg_s"] <= motion.JOINT_SPEED["slow"]     # 20 deg/s, not 30 or the route's 60
+    moved = {}
+    monkeypatch.setattr(motion, "move_joints", lambda j, speed: moved.update(deg_s=motion.joint_deg_s(speed)))
+    flower.Robot().move_joints(HOME)
+    assert moved["deg_s"] <= motion.JOINT_SPEED["slow"]
+
+
+def test_regrasp_lays_down_with_the_picks_lean():
+    r = rose((40.0, 340.0), (480.0, 340.0))
+    pick = next(flower.candidates(r, PLANE, HOME, offer=False, leans=(30.0,)))
+    u2 = np.array([0.0, 1.0, 0.0])
+    level = flower.hand_down(u2, pick.lean)
+    flat = flower.hand_down(u2)
+    above = lambda R: flower.pose_for([100.0, 350.0, TABLE + 80.0], R)
+    down = lambda R: flower.pose_for([100.0, 350.0, TABLE + 6.0], R)
+    assert flower.held_line_ok(pick.held, above(level), down(level), PLANE)
+    assert not flower.held_line_ok(pick.held, above(flat), down(flat), PLANE)   # the old way: one end in the table
+
+
+def test_refuses_away_from_home_before_opening(fast):
+    w = World(NEAR)
+    robot = FakeRobot(w)
+    robot.j = list(motion.poses()["ready"]) if "ready" in motion.poses() else [v + 20.0 for v in HOME]
+    with pytest.raises(skills.SkillError, match=flower.NOT_HOME):
+        flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert not any(c[0] == "open" for c in robot.calls)
+
+
+def test_an_old_thank_you_does_not_let_go(fast):
+    w = World(NEAR, people=[0.0])
+    w.on_close = lambda: flower._heard.put("thank you")  # said while it was still picking
+    out, robot = run_skill(w, heard=[None, None])
+    assert out["given"] == 0 and robot.opens_offering == 0 and w.held
+
+
+def test_offer_timeout_puts_it_back(fast, monkeypatch):
+    monkeypatch.setattr(flower, "OFFER_TIMEOUT_S", 0.0)
+    w = World(NEAR, people=[0.0])
+    out, robot = run_skill(w, stop_after=("close", 2))  # STOP at the next pick of the rose put back
+    assert flower.PUT_BACK in robot.said and out["given"] == 0
+    assert robot.opens_offering == 0
+    backs = [z for ph, z in robot.open_at if ph == "putting_back"]
+    assert backs and min(backs) >= TABLE + flower.TIP_CLEAR_MM + flower.UNSURE_DROP_MM - 0.5
+
+
+def test_first_test_mode(fast, monkeypatch):
+    monkeypatch.setattr(flower, "FIRST_TEST", True)
+    monkeypatch.setattr(flower, "HOVER_FILE", TMP / "hover_ok.json")
+    flower.HOVER_FILE.unlink(missing_ok=True)
+    with pytest.raises(skills.SkillError, match=flower.NO_TOUCHES):          # the table file has no touches
+        run_skill(World(NEAR))
+    tri = [[0.0, 260.0, TABLE], [300.0, 260.0, TABLE], [150.0, 440.0, TABLE]]
+    flower.TABLE_FILE.write_text(json.dumps({"point": PLANE[0].tolist(), "normal": PLANE[1].tolist(), "touches": tri}))
+    with pytest.raises(skills.SkillError, match=flower.NO_HOVER):
+        run_skill(World(NEAR))
+    flower.HOVER_FILE.write_text(json.dumps({**flower.hover_key(), "stalk_axis_deg": flower.STALK_AXIS_DEG + 5}))
+    with pytest.raises(skills.SkillError, match=flower.NO_HOVER):             # checked with another jaw axis
+        run_skill(World(NEAR))
+    flower.HOVER_FILE.write_text(json.dumps(flower.hover_key()))
+    flower.FlowerSkill("planned", robot=FakeRobot(World(NEAR)), eyes=FakeEyes(World(NEAR)))._ready()   # passes
+    flower.TABLE_FILE.write_text(json.dumps({"point": [125.0, 350.0, TABLE + 1], "normal": [0, 0, 1], "touches": tri}))
+    with pytest.raises(skills.SkillError, match=flower.NO_HOVER):             # the table taught again since
+        run_skill(World(NEAR))
+    p = _real_choose(NEAR, PLANE, HOME, first_test=True)
+    assert p.lean == 0.0 and flower.in_triangle(p.point[:2], np.array(tri)[:, :2])
+    off = rose((-40.0, 500.0), (400.0, 520.0))                               # the whole grasp part outside it
+    assert _real_choose(off, PLANE, HOME, first_test=True) is None
+
+
+def test_stop_ends_the_grasp_search():
+    skills._cancel.set()
+    with pytest.raises(skills.SkillError):
+        _real_choose(NEAR, PLANE, HOME)
+
+
+
+# ---------- the verify pass of 2026-12-10 ----------
+def test_follow_turn_pulls_the_arm_in_first(fast):
+    w = World(NEAR, people=[None, None, -35.0])          # nobody at the offer, then someone comes
+    out, robot = run_skill(w, heard=[None, None, "thank you"])
+    assert ("turn", -35.0) in robot.calls and out["given"] == 1
+    assert robot.turn_tips[1] < 400.0                     # at "raise" over the stalk (y 340), not out at the offer
+
+
+def test_first_test_never_turns_while_the_arm_is_out(fast, monkeypatch):
+    monkeypatch.setattr(flower, "FIRST_TEST", True)
+    monkeypatch.setattr(flower, "HOVER_FILE", TMP / "hover_ok2.json")
+    tri = [[0.0, 260.0, TABLE], [300.0, 260.0, TABLE], [150.0, 440.0, TABLE]]
+    flower.TABLE_FILE.write_text(json.dumps({"point": PLANE[0].tolist(), "normal": PLANE[1].tolist(), "touches": tri}))
+    flower.HOVER_FILE.write_text(json.dumps(flower.hover_key()))
+    w = World(NEAR, people=[None, None, -35.0])
+    out, robot = run_skill(w, heard=[None, None, "thank you"])
+    assert out["given"] == 1 and not any(c[0] == "turn" for c in robot.calls)

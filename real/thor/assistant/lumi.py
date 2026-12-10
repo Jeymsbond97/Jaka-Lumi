@@ -248,6 +248,61 @@ def wave_only():
     return _switch("wave_greet") and not _switch("greeter", "patrol")
 
 
+def _api(path, body=None, timeout=3.0):
+    """GET (no body) or POST JSON to the robot API (api/server.py); its JSON answer, None when it refused or did not
+    answer. Never from a test (tests/no_robot.py loaded): a test must not start anything on the running robot."""
+    if "no_robot" in sys.modules or "tests.no_robot" in sys.modules:
+        return None
+    req = urllib.request.Request(API_URL + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"null")
+    except (OSError, ValueError) as e:
+        log(f"api {path}: {e!r}")
+        return None
+
+
+FLOWER_BUSY_SAY = ("I'm handing over the rose right now, so I can't do that.", "지금 장미를 건네는 중이라 그건 할 수 없어요.")
+FLOWER_ASK_S = 1.0                   # s: /skills/state is asked at most this often for flower_running()
+FLOWER_BLOCKS = MOVING_ACTIONS | ARM_TASKS   # the arm, the base, the waist, the lift and waving
+_flower_seen = {"at": -1e9, "running": False}
+
+
+def _api_offline():
+    """A test (tests/no_robot.py loaded): there is no API to ask, nothing runs there."""
+    return "no_robot" in sys.modules or "tests.no_robot" in sys.modules
+
+
+def flower_running():
+    """True while the API runs the flower hand-over (manipulation/flower.py): it owns the arm, the waist and the head
+    then, so nothing here moves them. No answer from the API (down, busy, a timeout) counts as running: better a
+    refused order than an arm moving into the rose hand-over."""
+    if _api_offline():
+        return False
+    now = time.time()
+    if now - _flower_seen["at"] >= FLOWER_ASK_S:
+        st = _api("/skills/state", timeout=1.0)
+        running = st is None or not isinstance(st, dict) or (st.get("skill") == "flower" and st.get("status") == "running")
+        _flower_seen.update(at=now, running=running)
+    return _flower_seen["running"]
+
+
+def flower_busy(say):
+    """flower_running(); then `say(en, ko)` the reason (logged), True."""
+    if not flower_running():
+        return False
+    log("  refused: the flower hand-over runs (or the API does not answer)")
+    say(*FLOWER_BUSY_SAY)
+    return True
+
+
+def flower_stop():
+    """Voice STOP: the API's running skill (the flower hand-over) stops too: its STOP flag lives in the API process."""
+    _flower_seen["at"] = -1e9
+    return _api("/skills/stop", {})
+
+
 def wave_greet_off():
     """Switch the waving off after a stop of the arm, Wave and Welcome both (else Welcome raises the arm again by
     itself), through the API like the dashboard does."""
@@ -272,6 +327,9 @@ def waist_home_rest(why):
     turns with the hand kept up (owner, 2026-11-07). Checked like every move. Not while a task runs, with something in
     the hand or the arm out (a hand held out). True when both are there."""
     from tasks import fetch
+    if flower_running():
+        log(f"  waist / arm rest skipped ({why}): the flower hand-over runs")
+        return False
     if not on_charger():
         return False
     with _waist_lock:
@@ -310,6 +368,9 @@ def waist_home(why, fold=False):
     2026-11-04; look for a drive, fetch.drive_arm, owner 2026-11-07) along the checked pose graph; with the wave
     greeting on, the empty arm drives with the hand up (wave_greet.raise_for_drive, owner 2026-11-07). True when the
     waist is at the front (and the arm at its rest or up for the drive)."""
+    if flower_running():
+        log(f"  waist home skipped ({why}): the flower hand-over runs")
+        return False
     from tasks import fetch
     with _waist_lock:
         try:
@@ -1272,6 +1333,11 @@ class Lumi:
         if not self.modes.wave:
             log("  waving is switched off (dashboard)")
             return False
+        if flower_running():
+            log("  wave refused: the flower hand-over runs")
+            if not quiet:
+                self.fetch_say(*FLOWER_BUSY_SAY)
+            return False
         st = self.fetch_status()
         why = (wave_mod.HOLDING if st == "holding" and self.held_now() else   # a stale "holding": checked again
                wave_mod.BUSY if self.skill_busy() or self.mission_running() else
@@ -1335,6 +1401,10 @@ class Lumi:
 
     def act(self, action, target):
         log(f"action: {action} {target}")
+        if action in FLOWER_BLOCKS and flower_running():
+            log(f"  {action} refused: the flower hand-over runs")
+            self.fetch_say(*FLOWER_BUSY_SAY)
+            return "refused"
         if action in ARM_TASKS or action == "stop":
             self.reached_at = 0.0                               # another arm job: the reach's auto fold is off
         if self.base_off(action, target, say=False):            # answer() has said why
@@ -1357,6 +1427,7 @@ class Lumi:
             safe(agv.cancel)
             safe(skills.cancel)
             safe(motion.stop)                                        # also a wave's waiting move
+            safe(flower_stop)                                        # the API's skill (flower) stops too
         elif action == "go_to":
             self.start_trip(target)
         elif action in ("move", "turn"):
@@ -1475,6 +1546,8 @@ class Lumi:
         else the waist turns in place toward it (the base stays; fetch._waist_to checks the arm's sweep). Returns its
         waist-frame angle after the turn (unchanged when nothing could turn)."""
         from tasks import fetch
+        if flower_running():
+            return angle                                   # the flower hand-over turns the waist itself
         if self.modes.patrol:
             self.look_toward(angle)
             return 0.0
@@ -1554,6 +1627,8 @@ class Lumi:
         Left / right are a normal base move to a map point, so obstacles are avoided; forward and back are a straight
         drive of exactly that length (fetch._move). Returns False if not possible (an amount not read or past the
         limit is never driven: driving.read has asked / refused it)."""
+        if flower_busy(self.fetch_say):
+            return False
         parts = (target or "").split()
         direction = parts[0] if parts else "forward"
         try:
@@ -1599,6 +1674,8 @@ class Lumi:
         drive asked about ("move back 20": how far?) or refused (past the limit): driving.read. Plain moves are left
         to quick_command. A speed change is taken before a mission halts for talk: it applies to the move running
         now. True if handled here."""
+        if flower_running():
+            return False                                   # a drive / speed change: quick_command / move_by refuse it
         from tasks import fetch
         hist = self.brain.history
         t = brain_mod._norm(text, self.markers)            # "come back booth 9" is a place, not 9 of something back
@@ -1683,6 +1760,8 @@ class Lumi:
 
     def fetch_start(self, task):
         """Start a task; "here" becomes the robot's map pose now, so it does not move with the robot."""
+        if flower_busy(self.fetch_say):
+            return
         from tasks import fetch
         if any(task.get(k) not in (None, "here") for k in ("source", "dest")) and self.base_off("go_to"):
             return                                     # Greeter only: a fetch from / to a place drives
@@ -2421,6 +2500,32 @@ class Lumi:
         self.skill_thread.start()
         self.keep_listening()
 
+    def flower_voice(self, text):
+        """The flower hand-over runs in the API (manipulation/flower.py): a thank you while it holds the rose out lets
+        it go; "give me the flower" / "꽃 줘" starts it there. A thank you at any other time is small talk as before.
+        True when handled here."""
+        from manipulation import flower
+        thanks, order = flower.is_thanks(text), flower.is_order(text)
+        if not (thanks or order):
+            return False
+        st = _api("/skills/state") or {}
+        running = st.get("skill") == "flower" and st.get("status") == "running"
+        if thanks and running and (st.get("flower") or {}).get("phase") in ("offering", "waiting_thanks", "no_person"):
+            r = _api("/skills/flower/heard", {"text": text}) or {}
+            log(f"  flower: thank you while offering: {r}")
+            return bool(r.get("release"))
+        if not order:
+            return False
+        if running:
+            mouth.say("I'm already on it." if self.lang == "en" else "이미 하고 있어요.")
+        elif (_api("/skills/flower", {"method": "planned", "lang": self.lang}) or {}).get("ok"):
+            log("  flower: started")
+            mouth.say("Sure, I'll get the rose for you." if self.lang == "en" else "네, 장미를 가져다 드릴게요.")
+        else:
+            mouth.say("I can't do that right now." if self.lang == "en" else "지금은 할 수 없어요.")
+        self.keep_listening()
+        return True
+
     @staticmethod
     def release_giving():
         """The hand held out to someone (fetch's hand-over, waiting for them to take it): "open your hand", "release",
@@ -2436,6 +2541,8 @@ class Lumi:
         """'reach': the hand out to the person (reach_out); 'fold' / 'carry' / 'ready': to look / that pose along the
         pose graph (arm_route, checked first, moved in the background); 'open' / 'close': the gripper, never opened on something held. True when
         started, False when not learned, None when refused (the reason is said)."""
+        if flower_busy(self.fetch_say):
+            return None
         from tasks import fetch
         held = target in ("reach", "open") and self.held_now()
         if target == "open" and held:                      # the model's "let go" while holding: it would fall
@@ -2491,6 +2598,9 @@ class Lumi:
         pose along the graph, a short checked move toward a hand seen there). The arm folds back on the next words that
         are no arm order or after REACH_HOLD_S (reach_done).
         True when started, None when refused or handed over (said)."""
+        if flower_running():
+            self.fetch_say(*FLOWER_BUSY_SAY)
+            return False
         from tasks import fetch
         if held:
             self.fetch_finish("give")
@@ -2656,6 +2766,8 @@ class Lumi:
         """Drive to a marker, a map point or a list of markers in order; with patrol mode on, people in the
         way are greeted on the way. `remember`: where Lumi stands now is where "come back" returns to. `loop`: the
         markers there and back again (a, b, c, b, a, ...), `rounds` times (ending where it started), 0: until stopped."""
+        if flower_busy(self.fetch_say):
+            return False
         if remember:
             from tasks import fetch
             fetch._task["trip_from"] = safe(agv.pose) or fetch._task["trip_from"]
@@ -3261,6 +3373,8 @@ class Lumi:
                 mouth.say(problem[0] if self.lang == "en" else problem[1])
                 self.keep_listening()
                 return True
+        if rule and rule[0] in FLOWER_BLOCKS and flower_busy(self.fetch_say):
+            return True
         if rule and rule[0] in MOVING_ACTIONS and self.mission_running():
             self.fetch_say("Sorry, I'm on a task right now. I can help you when I've finished.",
                            "죄송해요, 지금 다른 일을 하고 있어요. 끝나면 도와드릴게요.")
@@ -3393,6 +3507,8 @@ class Lumi:
         if FOREIGN_SCRIPT.search(text):                    # Cyrillic, Chinese, Japanese: not acted on
             mouth.say("Sorry, I only understand English and Korean." if self.lang == "en" else "죄송해요, 영어와 한국어만 이해해요.")
             self.keep_listening()
+            return
+        if self.flower_voice(text):                        # the rose: its command, and a thank you while it is held out
             return
         memory.heard(claimed_name(text), self.current)    # who this talk is with (assistant/memory.py)
         mem = None if self.mission_running() else memory.reply(text, self.lang, history=self.brain.history)   # "do you remember ...?"

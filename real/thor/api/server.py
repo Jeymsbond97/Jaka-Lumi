@@ -1690,12 +1690,62 @@ def skill_sort():
     return _run_skill("sort", sort.run)
 
 
+class FlowerBody(BaseModel):
+    method: str = Field("planned", examples=["planned"], description="planned (vision and planned motion) or rl (the "
+                        "learned policy, rl/flower)")
+    lang: str = Field("en", examples=["en"], description="en or ko: the language Lumi speaks in while handing over")
+
+
+class HeardBody(BaseModel):
+    text: str = Field(examples=["thank you"], description="what was said")
+
+
+def _flower_listen(wait_s):
+    """Words said while the rose is held out: the assistant hears them while it runs (it passes a thank you on with
+    POST /skills/flower/heard); otherwise the flower skill listens itself."""
+    from manipulation import flower
+    if assistant_pids():
+        return flower.wait_heard(wait_s)
+    from audio import ears
+    return ears.listen(wait_s, abort=skills._cancel.is_set)
+
+
+@app.post("/skills/stop", tags=["skills"], summary="Stop the running skill only (the arm stops, the skill ends with "
+          "status done); the assistant keeps running (voice STOP, lumi.py)")
+def skills_stop():
+    from tasks import fetch
+    fetch._stop.set()                                # a waist turn of the skill (fetch._waist_to) stops too
+    return {"ok": True, "arm": part(skills.cancel)}
+
+
+@app.post("/skills/flower", tags=["skills"], summary="Hand the rose on the table to the nearest person, head up, and "
+          "let go on thank you; again until STOP (docs/flower). Returns at once, watch /skills/state")
+def skill_flower(body: FlowerBody | None = None):
+    from manipulation import flower
+    body = body or FlowerBody()
+    if body.method not in ("planned", "rl"):
+        raise HTTPException(422, "method: planned or rl")
+    return _run_skill("flower", flower.run, body.method, "ko" if body.lang == "ko" else "en", _flower_listen)
+
+
+@app.post("/skills/flower/heard", tags=["skills"], summary="Words heard while the rose is held out: a thank you (English "
+          "or Korean) lets it go. Ignored at any other time")
+def skill_flower_heard(body: HeardBody):
+    from manipulation import flower
+    return {"release": flower.heard(body.text), "offering": flower.offering()}
+
+
 @app.get("/skills/state", tags=["skills"], summary="The last skill: running / done / refused / stopped, reason, log")
 def skill_state():
     out = {**_skill["state"], "log": list(skills.LOG)[-12:]}
     if out.get("skill") == "sort":                  # how far the sorting is: done, failed, left, current ball
         from manipulation import sort
         out["sort"] = dict(sort.state)
+    if out.get("skill") == "flower":                # the app reads exactly this (docs/private/flower/OVERNIGHT.md)
+        from manipulation import flower
+        out["flower"] = dict(flower.state)
+        out["status"] = out["status"] if out["status"] in ("running", "done") else "failed"
+        out.setdefault("reason", "")
     return out
 
 

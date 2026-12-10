@@ -1,0 +1,1736 @@
+"""Flower hand-over (docs/flower/README.md): Lumi picks the rose off the table by its stalk, turns to the nearest
+person, holds it out head-up and lets go when they say thank you (English or Korean). Then it looks again: a rose
+put back on the table (or dropped) is picked and offered again. It goes on until STOP.
+
+    python manipulation/flower.py table       # teach the table plane: the closed finger tips on the bare table at
+                                              # 3 places spread over the near zone, free drive, Enter each
+    python manipulation/flower.py plan        # dry run: look (cameras only, the arm does not move), the rose seen,
+                                              # the grasp chosen with every waypoint and its joints
+    python manipulation/flower.py hover       # the first live check: over the stalk, down to DRY_MM above it,
+                                              # nothing closes, back home (are the fingers across the stalk?)
+    python manipulation/flower.py calib       # tip length / wrist camera check by one touch (free drive)
+    python manipulation/flower.py run [rl]    # the skill until Ctrl+C (the API's POST /skills/flower runs it)
+
+How a pick is planned (choose_grasp): grasp points every GRIP_STEP_MM along the grippable stalk (GRIP_MM from the
+free end, clear of the leaves and the head), the hand turned both ways along the stalk, the fingers straight down
+across it (then leaned LEANS about the jaw axis when straight down does not reach). Each candidate must reach, with
+the arm's own inverse kinematics (offline, robot/kinematics.py) and the joint limits: the wrist camera's look over
+the point, down to the table, close, lift, up high enough for the stalk hanging below the hand, and from there one
+checked joint move into an offer pose that holds the stalk upright with the head on top. Scored by the smallest
+margin (joint limits, wrist away from J5 = 0, clearance from the head and the table). Nothing reaches: a Regrasp
+(pick it where it can be picked, lay it down nearer and turned the best way, look again). Still nothing: Lumi asks
+the person to put the rose nearer.
+
+The pick itself (FlowerSkill): hover high over the point, the wrist camera finds the stalk line on the taught table
+plane and the grasp is corrected onto it, then straight down (the last part slower) until the closed tips would be
+TIP_CLEAR_MM above the table plane (never into it), close, lift slowly and look between the fingers (in_hand: the
+gripper has no feedback). Missed or dropped: open, up, look again, up to TRIES times. Then the stalk upright,
+the waist and head turned to the nearest person (nobody: straight ahead, and looked for again while waiting), "here
+is a rose", and the hand opens only on a thank you heard while offering.
+
+Every move is checked before it starts (IK, joint limits, J1 / J4 / J6 flips, the head, the table, the rose's
+ends); STOP (skills.cancel) ends it at once; SLOW keeps the first real runs slow.
+"""
+import json
+import math
+import queue
+import re
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from manipulation import skills
+from robot import gripper
+from robot import motion
+from vision import calib
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLE_FILE = ROOT / "data" / "flower_table.json"      # the taught table plane (`table`), local
+WRIST_CALIB = ROOT / "data" / "wrist_cam_calib.json"  # the wrist camera on the flange (vision/wrist_calib.py), local
+HOVER_FILE = ROOT / "data" / "flower_hover_ok.json"   # `hover` passed with the owner's yes (FIRST_TEST needs it), local
+
+# ---------- the hand and the rose (measured by the owner, docs/private/flower/PLAN.md) ----------
+TIP_FLANGE_MM = (1.0, 1.0, 122.0)   # the closed finger tips in the flange frame (two near-vertical touches, 1 mm apart)
+STALK_AXIS_DEG = 45.0        # a stalk held between the fingers runs this way in the flange's x-y plane (the jaws
+                             # close square to it). From the held stalk in logs' wrist_grip.jpg (2026-12-09) through the
+                             # wrist camera calibration: 40-45 deg, +-10. Check at the first hover (README "Morning")
+ROSE_MM = 510.0              # the whole rose
+GRIP_MM = (20.0, 280.0)      # grasp this far from the free end: the leaves begin at 300, the head is the last ~70
+HEAD_MM = 70.0               # the head: the last part of the rose
+STALK_MM = 4.0               # thickness (knots every few cm are thicker)
+GRIP_STEP_MM = 20.0          # grasp points this far apart along the stalk
+LEANS = (0.0, 15.0, 30.0)    # deg the hand leans about the jaw axis, straightest first (reach past y ~400: PLAN)
+FINGER_HALF_MM = 6.0         # half a finger's width along the stalk: a leaned hand brings that corner lower (estimate)
+
+# ---------- heights (mm, over the taught table plane) ----------
+TIP_CLEAR_MM = 1.5           # the closed tips this far above the table at the grasp: the 4 mm stalk is between the
+                             # fingers, nothing presses on the table (owner: no mat, the bare table top)
+ALIGN_MM = 200.0             # the tips this high over the grasp point while the wrist camera finds the stalk (PLAN 4a)
+HOVER_MM = 30.0              # from here the last part down runs at DESCEND_MM_S
+LIFT_MM = 40.0               # first lift after closing, slow, then in_hand()
+TAIL_CLEAR_MM = 40.0         # the stalk's free end (it hangs below the hand once upright) this far above the table
+CARRY_MM = 80.0              # a regrasp carries the rose this high (still lying) to where it lays it down
+PLACE_EXTRA_MM = 3.0         # ... and lets go of it this much higher than it was picked
+UNSURE_DROP_MM = 10.0        # not sure what is between the fingers: let go this much above the grasp height (the
+                             # fingers may be closed on nothing, they must not come down to TIP_CLEAR_MM)
+TABLE_AREA = ((-300.0, 350.0), (270.0, 800.0))   # mm (x, y) where a rose may be laid down; estimate: the tips touched
+                             # the table at y 300-330 and the torso camera sees it to y 889 (PLAN); confirm with owner
+
+# ---------- the looks ----------
+ZONE = ((-50.0, 300.0), (250.0, 450.0))   # the near zone (x, y mm): straight-down picks reach it (PLAN "Reach")
+LOOK_TIPS_MM = (300.0, 250.0, 350.0, 200.0)   # the tips this high over the table at the wrist camera's look
+LOOK_SHIFTS = tuple((dx, dy) for dy in (0.0, -50.0, -100.0, -150.0, 50.0) for dx in (0.0, -50.0, 50.0, -100.0, 100.0))
+                             # mm the look's tips may stand off the middle of the part it looks at (the camera
+                             # sits off the flange axis and looks slanted, vision/wrist_calib.py)
+LOOK_YAWS = tuple(range(0, 360, 30))      # deg the look's straight-down hand may be turned
+LOOK_MARGIN_PX = 10          # the corners of the part looked at at least this far inside the wrist picture
+ALIGN_MAX_MM = 25.0          # the wrist camera's stalk line further than this from the planned point: look again
+ALIGN_MAX_DEG = 25.0         # ... or turned more than this
+ALIGN_GATE_MM = 3.0          # no close unless the stalk line seen from the corrected pose is this near the grasp
+                             # point across the fingers (4.5 mm room each side; calibration up to 3.7 mm off)
+ALIGN_FIXES = 1              # corrections after the first before looking again
+IN_HAND_READS = 3            # in_hand() read this often while it can't tell (None)
+
+# ---------- the offer ----------
+OFFER_TIPS = ((0.0, 560.0, 60.0), (60.0, 560.0, 60.0), (-60.0, 540.0, 60.0), (0.0, 500.0, 120.0),
+              (80.0, 520.0, 20.0), (0.0, 620.0, 20.0))   # mm, the held point; "give" holds the hand out near (-20, 640, 13)
+OFFER_YAWS = (90.0, 60.0, 120.0, 30.0, 150.0, 0.0, 180.0)   # deg the fingers point (90 = ahead, +y), the first preferred
+WAIST_MAX_DEG = 30.0         # deg the waist turns to the person at most, the head covers the rest (as wave_greet)
+FOLLOW_DEG = 20.0            # deg the person may move off before Lumi turns to them again while offering
+PERSON_EVERY_S = 3.0         # s between looks for the person while offering
+
+# ---------- checks ----------
+PATH_POINTS = 21             # points checked on every joint move (offline forward kinematics), as arm_route
+PATH_SAG_MM = 20.0           # an empty hand's joint move dips at most this much below both ends
+ROSE_HEAD_CLEAR_MM = 220.0   # the held rose this far from the head's turning centre (estimate, under the gripper's 245)
+GOOD_SCORE = 8.0             # a candidate this good is taken at once (deg / 10 mm of margin)
+REGRASP_PICKS = 3            # picks tried for a regrasp ...
+REGRASP_S = 30.0             # ... for at most this long
+
+# ---------- speed (first real runs: SLOW) ----------
+SLOW = True                  # the first live tests: every move slow. False only after the owner watched it work
+JOINT_SPEED = "slow" if SLOW else "normal"   # motion.JOINT_SPEED: 20 / 50 deg/s at the app's 100 %
+LINE_MM_S = 25.0 if SLOW else 60.0           # straight moves in the air
+DESCEND_MM_S = 8.0 if SLOW else 20.0         # the last HOVER_MM down to the stalk and the first lift
+HOLD_MM_S = 15.0 if SLOW else 40.0           # straight moves with the rose in the hand
+SPEED_CAP_PERCENT = 100.0    # while SLOW, the app's arm speed slider counts at most this (it may stand at 150 %)
+WAIST_STEP_DEG = 10.0        # the waist turns in steps this big at most, STOP looked at between them
+
+# ---------- first test mode ----------
+FIRST_TEST = True            # the first live runs (owner, 2026-12-10): straight-down grasps only (lean 0), the grasp
+                             # point inside the triangle of the three table touches (`table`), no regrasp, and the skill
+                             # refuses until `hover` was run and the owner said the fingers stood across the stalk
+                             # (HOVER_FILE with this STALK_AXIS_DEG). False only after first runs worked
+
+# ---------- the loop ----------
+TRIES = 3                    # picks of one rose missed or dropped while lifting, then look again
+MAX_FAILS = 3                # misses, drops or "can't tell" in_hand() in a row, then the skill stops (a reason)
+OFFER_TIMEOUT_S = 60.0       # s held out without a thank you: the rose back on the table, then looking again
+HOME_NEAR_DEG = 5.0          # the arm must stand this near its home pose at the start (else a held rose could drop)
+LOOK_EVERY_S = 3.0           # nothing on the table: look again this often
+HEAR_S = 6.0                 # s one listen for "thank you" lasts
+REMIND_S = 45.0              # s offering without a thank you before Lumi says how to take it (again)
+SETTLE_S = 0.5               # s after the fingers opened before looking between them
+GRIP_RETRIES = 3             # a gripper command lost by the controller is sent again
+NEAR_ASK_S = 60.0            # "please put it nearer" said at most this often
+SPEAK_MAX_S = 15.0           # s a line of Lumi's may take before listening starts anyway
+WRIST_LOOK_S = 20.0          # nothing seen: the arm goes round the wrist camera's looks at most this often (the
+                             # torso camera looks every LOOK_EVERY_S without moving anything)
+DRY_MM = 15.0                # `hover`: the tips stop this far above the stalk (the morning check, nothing closes)
+
+# ---------- words (English, Korean) ----------
+OFFER = ("Here is a rose for you.", "장미 받으세요.")
+REMIND = ("Please take it by the stalk.", "줄기를 잡아 주세요.")   # no thank-you words: the mic may hear Lumi
+WELCOME = ("You're welcome.", "천만에요.")
+FELL = ("It fell. I'll pick it up again.", "떨어졌네요. 다시 집을게요.")
+CLOSER = ("Could you put the rose a little closer to me?", "장미를 제 쪽으로 조금 더 가까이 놓아 주시겠어요?")
+PUT_BACK = ("I'll put the rose back on the table.", "장미를 테이블에 다시 놓을게요.")
+NO_RL = "The learned flower policy isn't there yet."
+NO_TABLE = "I haven't learned where the table is yet."
+NO_WRIST = "My wrist camera isn't calibrated."
+NO_HEAD = "I can't check my arm right now, so I won't move it."
+NO_RL_GRASP = "The learned flower policy found no grasp."
+NO_SURE = "I can't tell whether I'm holding the rose, so I stopped."
+BAD_METHOD = "Unknown flower method."
+NO_GRIPPER = "The gripper does not answer."
+NO_FRONT = "I can't turn my waist back to the front safely."
+NO_CONTROLLER = "The arm controller is not answering."   # the same sentence as manipulation/skills.py
+NOT_HOME = "Please bring my arm to its home pose first."
+TOO_MANY_FAILS = "I missed the rose three times in a row, so I stopped."
+NO_TOUCHES = "Please teach me the table again with three touches."
+NO_HOVER = "Please run the hover check first."
+NO_PUT_BACK = "I can't put the rose back safely, so I stopped."
+# every reason the skill itself refuses or ends with (fixed sentences: the app translates them, OVERNIGHT.md
+# "Flower reasons"); STOP ends it with status done, stopped true
+REASONS = (NOT_HOME, TOO_MANY_FAILS, NO_TOUCHES, NO_HOVER, NO_PUT_BACK, NO_SURE, NO_TABLE, NO_WRIST, NO_HEAD, NO_RL, NO_RL_GRASP, BAD_METHOD, NO_GRIPPER, NO_FRONT, NO_CONTROLLER)
+
+# heard while offering: a thank you, English or Korean only (owner, 2026-12-09); "no thanks" is no thank you
+THANKS = re.compile(r"\bthank(?:s| you)\b|\bthanx\b|\bthx\b|고마워|고맙|감사|땡큐", re.I)
+NOT_THANKS = re.compile(r"\bno,? thank|\bthanks? for watching\b|\bthank you,? but\b|괜찮아|괜찮습니다|아니(?:요|에요|오)?(?!\S)",
+                        re.I)
+# the spoken command, English and Korean: "give me the flower", "can I have the rose", "꽃 줘", "장미 주세요"
+FLOWER_ORDER = re.compile(
+    r"\b(?:give|hand|pass|bring|get)\s+(?:me|us)\s+(?:(?:the|a|that|this|your)\s+)?(?:flower|rose)s?\b|"
+    r"\b(?:can|could|may)\s+i\s+(?:have|get)\s+(?:(?:the|a|that|this|your)\s+)?(?:flower|rose)\b|"
+    r"^\W*(?:(?:lumi|please)\W+)*(?:the\s+|a\s+)?(?:flower|rose),?\s+please\W*$|"
+    r"(?:꽃|장미)\s*(?:을|를|좀|한 ?송이)?\s*(?:좀\s*)?(?:줘|주세요|주실래요|줄래|주십시오|건네|가져다\s*줘|줄\s*수\s*있)", re.I)
+NOT_ORDER = re.compile(r"\b(?:don'?t|do not|never|no need)\b|[가-힣]지\s*마|필요\s*없", re.I)
+
+state = {"phase": "looking", "given": 0, "picks": 0, "drops": 0, "method": "planned", "stopped": False}
+# shown by /skills/state while the flower runs (docs/private/flower/OVERNIGHT.md: the app reads exactly this)
+
+_heard = queue.Queue()       # words heard by the assistant (lumi.py) while offering, put here through the API
+
+
+def log(*a):
+    skills.log("flower:", *a)
+
+
+def _file_hash(path):
+    import hashlib
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def hover_key():
+    """What the hover check was done with: the jaw axis, the taught table and the wrist calibration (their hashes).
+    Any of them changed: the check must be done again."""
+    return {"stalk_axis_deg": STALK_AXIS_DEG, "table": _file_hash(TABLE_FILE), "wrist": _file_hash(WRIST_CALIB)}
+
+
+def hover_ok():
+    try:
+        ok = json.loads(HOVER_FILE.read_text())
+    except (OSError, ValueError):
+        return False
+    key = hover_key()
+    return abs(float(ok.get("stalk_axis_deg", 1e9)) - key["stalk_axis_deg"]) < 0.01 and \
+        ok.get("table") == key["table"] and ok.get("wrist") == key["wrist"]
+
+
+def _drain_heard():
+    """Words heard before now do not count (an old thank you must not let the next rose go)."""
+    while not _heard.empty():
+        try:
+            _heard.get_nowait()
+        except queue.Empty:
+            break
+
+
+@contextmanager
+def _speed_cap():
+    """While SLOW: the app's speed slider counts at most SPEED_CAP_PERCENT for the moves inside (motion reads it
+    again from its file afterwards)."""
+    if not SLOW or motion.speed_percent() <= SPEED_CAP_PERCENT:
+        yield
+        return
+    motion._speed = SPEED_CAP_PERCENT
+    try:
+        yield
+    finally:
+        motion._speed = None
+
+
+def is_thanks(text):
+    """A thank you (English or Korean), not a "no thanks"."""
+    return bool(text) and bool(THANKS.search(text)) and not NOT_THANKS.search(text)
+
+
+def is_order(text):
+    """The spoken flower command, English or Korean; not "don't give me the flower"."""
+    return bool(text) and bool(FLOWER_ORDER.search(text)) and not NOT_ORDER.search(text)
+
+
+def offering():
+    """The rose is held out now: a thank you lets it go."""
+    return state.get("phase") in ("offering", "waiting_thanks", "no_person") and _running.is_set()
+
+
+def heard(text):
+    """Words heard elsewhere (the assistant, POST /skills/flower/heard). Taken only while offering (a plain "thanks"
+    anywhere else is small talk, assistant/brain.py). True when it was a thank you that will open the hand."""
+    if not offering() or not is_thanks(text):
+        return False
+    _heard.put(text)
+    return True
+
+
+def wait_heard(wait_s):
+    """The next words put in by heard(), None after `wait_s` or at once on STOP."""
+    end = time.time() + wait_s
+    while True:
+        try:
+            return _heard.get(timeout=max(0.0, min(0.2, end - time.time())))
+        except queue.Empty:
+            if time.time() >= end or skills._cancel.is_set():
+                return None
+
+
+_running = threading.Event()
+
+
+# ---------- small geometry ----------
+TIP = np.array(TIP_FLANGE_MM)
+_a = math.radians(STALK_AXIS_DEG)
+S_F = np.array([math.cos(_a), math.sin(_a), 0.0])   # a held stalk, flange frame
+Z_F = np.array([0.0, 0.0, 1.0])                     # the fingers
+J_F = np.cross(Z_F, S_F)                            # the jaws close along this
+UP = np.array([0.0, 0.0, 1.0])
+
+
+def _unit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+def _basis(a, b):
+    """Columns a, b', a x b' with b' the part of b square to a (both units)."""
+    a = _unit(a)
+    b = _unit(np.asarray(b, float) - (np.asarray(b, float) @ a) * a)
+    return np.column_stack([a, b, np.cross(a, b)])
+
+
+def _rot(axis, deg):
+    """Rotation about the unit `axis` by `deg` (Rodrigues)."""
+    k = _unit(axis)
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    a = math.radians(deg)
+    return np.eye(3) + math.sin(a) * K + (1 - math.cos(a)) * K @ K
+
+
+def hand_down(u, lean=0.0):
+    """Flange rotation: fingers straight down, a held stalk along the horizontal `u`, the hand leaned `lean` deg
+    about the jaw axis (the tips stay level across the stalk)."""
+    u = _unit([u[0], u[1], 0.0])
+    R = _basis(u, -UP) @ _basis(S_F, Z_F).T
+    return _rot(R @ J_F, lean) @ R if lean else R
+
+
+def hand_upright(hf, yaw):
+    """Flange rotation holding the stalk upright: its head end (direction `hf` in the flange frame) up, the fingers
+    pointing toward `yaw` deg about the vertical (as near level as the grasp allows)."""
+    f = np.array([math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.0])
+    return _basis(UP, f) @ _basis(hf, Z_F).T
+
+
+def pose_for(tips, R):
+    """Flange pose [x, y, z, rx, ry, rz] with the closed tips at `tips` and flange rotation R."""
+    f = np.asarray(tips, float) - R @ TIP
+    return [float(v) for v in f] + skills.rpy_of(R)
+
+
+def _frame_of(pose):
+    return calib.rpy_matrix(*pose[3:]), np.array(pose[:3], float)
+
+
+def tips_of(pose):
+    R, f = _frame_of(pose)
+    return f + R @ TIP
+
+
+def _fk(j):
+    return skills._ask("kine_forward", jointPosition=[float(v) for v in j])["cartPosition"]
+
+
+def _seg_dist(c, a, b):
+    ab = b - a
+    t = min(1.0, max(0.0, float((c - a) @ ab) / float(ab @ ab))) if ab @ ab else 0.0
+    return float(np.linalg.norm(c - (a + t * ab)))
+
+
+# ---------- the table ----------
+def table_plane():
+    """(point, unit normal) of the taught table plane (vision/wrist_cam.as_plane's form); SkillError when not taught."""
+    try:
+        d = json.loads(TABLE_FILE.read_text())
+    except (OSError, ValueError):
+        raise skills.SkillError(NO_TABLE) from None
+    return np.array(d["point"], float), _unit(d["normal"])
+
+
+def table_touches():
+    """The three taught touches (x, y mm) as a 3x2 array, None when the table file has none."""
+    try:
+        t = json.loads(TABLE_FILE.read_text()).get("touches")
+    except (OSError, ValueError):
+        return None
+    if not t or len(t) != 3:
+        return None
+    return np.array([p[:2] for p in t], float)
+
+
+def in_triangle(p, tri):
+    """Whether point p (x, y) lies inside the triangle tri (3x2)."""
+    a, b, c = (np.asarray(v, float) for v in tri)
+    def side(u, v, w):
+        return (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0])
+    d = (side(a, b, p), side(b, c, p), side(c, a, p))
+    return not (min(d) < 0 < max(d))
+
+
+def table_z(x, y, plane=None):
+    p, n = plane if plane is not None else table_plane()
+    return float(p[2] - (n[0] * (x - p[0]) + n[1] * (y - p[1])) / n[2])
+
+
+def plane_from(points):
+    """(point, upward unit normal) through three points (mm)."""
+    p = np.array(points, float)
+    n = np.cross(p[1] - p[0], p[2] - p[0])
+    if np.linalg.norm(n) < 1e-6:
+        raise ValueError("the three touches lie on one line")
+    n = _unit(n)
+    return p.mean(axis=0), (n if n[2] > 0 else -n)
+
+
+# ---------- the rose ----------
+@dataclass
+class Rose:
+    """A rose lying on the table: its stalk from the free end to where the head begins (mm, arm base frame)."""
+    free: np.ndarray
+    head: np.ndarray
+    confidence: float = 1.0
+
+    @property
+    def length(self):
+        return float(np.linalg.norm((self.head - self.free)[:2]))
+
+    @property
+    def direction(self):
+        """Horizontal unit vector from the free end toward the head."""
+        return _unit([*(self.head - self.free)[:2], 0.0])
+
+    def at(self, along):
+        """The stalk point `along` mm from the free end (x, y; z left to the table)."""
+        return self.free[:2] + along * self.direction[:2]
+
+
+def _get(est, *names):
+    for n in names:
+        v = est.get(n) if isinstance(est, dict) else getattr(est, n, None)
+        if v is not None:
+            return v
+    return None
+
+
+def as_rose(est):
+    """A Rose from vision/flower.py's RoseEstimate (or a dict with the same names); None when it has no stalk ends or
+    its head side is only a guess (`oriented` False: the offer could come out head down)."""
+    if est is None:
+        return None
+    if isinstance(est, Rose):
+        return est
+    if _get(est, "oriented") is False:
+        log("a rose seen, but not which end is the head")
+        return None
+    free = _get(est, "free_end", "free_end_mm", "free")
+    head = _get(est, "head_end", "head_end_mm", "head")
+    if free is None or head is None:
+        return None
+    conf = _get(est, "confidence", "conf")
+    return Rose(np.array(free, float)[:3] if len(free) >= 3 else np.array([*free, 0.0], float),
+                np.array(head, float)[:3] if len(head) >= 3 else np.array([*head, 0.0], float),
+                1.0 if conf is None else float(conf))
+
+
+# ---------- checking a move ----------
+def _head_centre():
+    from vision import head_cam
+    c = head_cam.head_centre()
+    if c is None:
+        raise skills.SkillError(NO_HEAD)
+    return np.asarray(c, float)
+
+
+@dataclass
+class Held:
+    """The rose in the hand: where its free end, its head end and its top are in the flange frame."""
+    along: float                 # mm from the free end to the grasp point
+    hf: np.ndarray               # flange frame unit vector from the grasp toward the head
+    length: float = ROSE_MM - HEAD_MM
+
+    def points(self, R, f):
+        g = f + R @ TIP
+        h = R @ self.hf
+        return g - self.along * h, g + (self.length - self.along) * h, g + (self.length - self.along + HEAD_MM) * h
+
+
+def path_margin(j0, j1, plane, held=None, empty_sag=True):
+    """Smallest margin (mm) of the joint move j0 -> j1 at PATH_POINTS points; None when it must not run: the gripper
+    (flange to tips) nearer the head than arm_route.HEAD_CLEAR_MM, an arm link nearer than LINK_HEAD_CLEAR_MM, the
+    held rose nearer the head than ROSE_HEAD_CLEAR_MM or lower than TAIL_CLEAR_MM over the table, the tips dipping
+    PATH_SAG_MM below both ends (`empty_sag`) or below TAIL_CLEAR_MM over the table."""
+    from manipulation import arm_route
+    centre = _head_centre()
+    if arm_route.link_clearance(j0, j1, centre) < arm_route.LINK_HEAD_CLEAR_MM:
+        return None
+    j0, j1 = np.array(j0, float), np.array(motion.nearest(list(j1), list(j0)), float)
+    margins, tips_z, low = [], [], []
+    for k in range(PATH_POINTS):
+        c = _fk(j0 + (j1 - j0) * k / (PATH_POINTS - 1))
+        R, f = _frame_of(c)
+        t = f + R @ TIP
+        margins.append(_seg_dist(centre, f, t) - arm_route.HEAD_CLEAR_MM)
+        tips_z.append(float(t[2]))
+        low.append(float(t[2]) - table_z(t[0], t[1], plane))
+        if held is not None:
+            free, head, top = held.points(R, f)
+            margins.append(_seg_dist(centre, free, top) - ROSE_HEAD_CLEAR_MM)
+            for p in (free, head, top):
+                margins.append(float(p[2]) - table_z(p[0], p[1], plane) - TAIL_CLEAR_MM)
+    if empty_sag and min(tips_z) < min(tips_z[0], tips_z[-1]) - PATH_SAG_MM:
+        return None
+    if min(low) < min(low[0], low[-1], TAIL_CLEAR_MM):
+        return None
+    m = min(margins)
+    return m if m >= 0 else None
+
+
+def joint_margin(joints):
+    """deg the joints stay inside motion's limits (with its margin) and |J5| above skills.WRIST_MIN_DEG."""
+    lim = min(lim - motion.LIMIT_MARGIN - abs(v) for j in joints for v, lim in zip(j, motion.LIMITS))
+    return min(lim, min(abs(j[4]) for j in joints) - skills.WRIST_MIN_DEG)
+
+
+def _seeds(start):
+    taught = motion.poses()
+    out = []
+    for name in skills.IK_SEEDS:
+        if name in taught:
+            s = motion.nearest(taught[name], start)
+            out += [s, skills.wrist_flip(s)]
+    return out or [list(start), skills.wrist_flip(list(start))]
+
+
+def solutions(pose, start):
+    """Joint answers for `pose` from every seed (taught poses and their wrist flips), each within the limits and a
+    joint move from `start`; no two alike."""
+    out = []
+    for s in _seeds(start):
+        j = skills._solve(pose, s, start)
+        if j is not None and all(max(abs(a - b) for a, b in zip(o, j)) > 1.0 for o in out):
+            out.append(j)
+    return out
+
+
+def line_ok(rows):
+    return not rows[-1][3] and skills.wrist_ok([r[2] for r in rows])
+
+
+# ---------- choosing the grasp ----------
+@dataclass
+class GraspPlan:
+    """One way to pick the rose and hold it out: waypoints [(name, flange pose)] align, hover, grasp, lift, raise
+    (straight lines after a joint move to align), their joints, and the offer (a joint move from raise)."""
+    along: float
+    point: np.ndarray
+    u: np.ndarray                 # the hand's stalk axis on the table (horizontal unit)
+    lean: float
+    head_sign: int                # +1: the head lies along +u
+    way: list
+    joints: dict
+    held: Held
+    offer: tuple = None           # (flange pose, joints, finger yaw deg)
+    score: float = 0.0
+
+    def pose(self, name):
+        return dict(self.way)[name]
+
+
+@dataclass
+class Regrasp:
+    """No pick reaches an upright offer: pick it with `pick` (no offer), lay it down with the grasp point at `place`
+    with the hand along `u` (waypoints `way`: above, down, up), let go, look again."""
+    pick: GraspPlan
+    place: np.ndarray
+    u: np.ndarray
+    way: list
+    joints: dict
+    score: float = 0.0
+
+
+def _offer(held, j_from, plane):
+    """(score, (flange pose, joints, finger yaw)) of the best offer pose reached from `j_from` by one checked joint
+    move (the first scoring GOOD_SCORE is taken); None when there is none."""
+    best = None
+    for k, tip in enumerate(OFFER_TIPS):
+        for n, yaw in enumerate(OFFER_YAWS):
+            R = hand_upright(held.hf, yaw)
+            t = np.array(tip, float)          # the stalk hangs `along` below the held point: high enough over the table
+            t[2] = max(t[2], table_z(t[0], t[1], plane) + held.along + TAIL_CLEAR_MM + 10.0)
+            pose = pose_for(t, R)
+            for jo in solutions(pose, j_from):
+                m = path_margin(j_from, jo, plane, held, empty_sag=False)
+                if m is None:
+                    continue
+                s = min(joint_margin([jo]), m / 10.0) - 2.0 * n - 1.0 * k
+                if best is None or s > best[0]:
+                    best = (s, (pose, jo, yaw))
+                if best[0] >= GOOD_SCORE:
+                    return best
+    return best
+
+
+def _grasp_way(point, u, lean, plane):
+    """Waypoints for a grasp at `point` (x, y) with the hand along `u`, leaned `lean`."""
+    R = hand_down(u, lean)
+    z = table_z(point[0], point[1], plane)
+    low = TIP_CLEAR_MM + FINGER_HALF_MM * math.sin(math.radians(abs(lean)))   # a leaned finger's lower corner
+    p = np.array([point[0], point[1], z])
+    return R, [("align", pose_for(p + [0, 0, ALIGN_MM], R)), ("hover", pose_for(p + [0, 0, low + HOVER_MM], R)),
+               ("grasp", pose_for(p + [0, 0, low], R)), ("lift", pose_for(p + [0, 0, low + LIFT_MM], R))]
+
+
+def _candidate(rose, along, u, lean, plane, start, offer=True):
+    """A GraspPlan for one grasp, or None when some part does not reach or is not safe."""
+    point = rose.at(along)
+    R, way = _grasp_way(point, u, lean, plane)
+    d = rose.direction
+    head_sign = 1 if float(d @ u) > 0 else -1
+    held = Held(along, R.T @ d, rose.length)
+    lift_z = tips_of(way[-1][1])[2]
+    z = table_z(point[0], point[1], plane)
+    if offer:
+        raise_z = max(lift_z, z + along + TAIL_CLEAR_MM + 15.0)
+        way.append(("raise", pose_for([point[0], point[1], raise_z], R)))
+    else:
+        way.append(("carry", pose_for([point[0], point[1], max(lift_z, z + CARRY_MM)], R)))
+    for ja in solutions(way[0][1], start):
+        m = path_margin(start, ja, plane)
+        if m is None:
+            continue
+        rows = skills.ik_chain(way[1:], ja)
+        if not line_ok(rows):
+            continue
+        joints = {"align": ja, **{r[0]: r[2] for r in rows}}
+        score = min(joint_margin(list(joints.values())), m / 10.0) - abs(lean) / 5.0
+        plan = GraspPlan(along, np.array([point[0], point[1], z]), u, lean, head_sign, way, joints, held, None, score)
+        if not offer:
+            return plan
+        best = _offer(held, joints["raise"], plane)
+        if best:
+            plan.offer = best[1]
+            plan.score = min(score, best[0])
+            return plan
+    return None
+
+
+def _alongs(rose):
+    hi = min(GRIP_MM[1], rose.length - 20.0)
+    n = int((hi - GRIP_MM[0]) // GRIP_STEP_MM)
+    pts = [GRIP_MM[0] + k * GRIP_STEP_MM for k in range(n + 1)]
+    mid = (GRIP_MM[0] + hi) / 2
+    return sorted(pts, key=lambda a: abs(a - mid))        # middle of the grippable part first: least swing
+
+
+def candidates(rose, plane, start, offer=True, leans=LEANS, area=None):
+    """Every GraspPlan for `rose`, straightest first; with `area` (a 3x2 triangle) only grasp points inside it."""
+    d = rose.direction
+    for lean in leans:
+        for along in _alongs(rose):
+            if area is not None and not in_triangle(rose.at(along), area):
+                continue
+            for u in (d, -d):
+                skills._go_on()                              # STOP ends a long search too
+                for lean_s in ((lean,) if not lean else (lean, -lean)):
+                    p = _candidate(rose, along, u, lean_s, plane, start, offer)
+                    if p is not None:
+                        yield p
+
+
+def _best(gen):
+    best = None
+    for p in gen:
+        if best is None or p.score > best.score:
+            best = p
+        if best.score >= GOOD_SCORE:
+            break
+    return best
+
+
+def _on_table(rose):
+    (x0, x1), (y0, y1) = TABLE_AREA
+    tip = rose.head + HEAD_MM * rose.direction
+    return all(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 for p in (rose.free, rose.head, tip))
+
+
+def _laid(pick, place, u2):
+    """The rose as it lies after `pick` laid it down at `place` (x, y) with the hand along `u2`."""
+    d2 = pick.head_sign * _unit([u2[0], u2[1], 0.0])
+    p = np.array([place[0], place[1], 0.0])
+    return Rose(p - pick.along * d2, p + (pick.held.length - pick.along) * d2)
+
+
+def _regrasp(rose, plane, start):
+    """A Regrasp for a rose no pick can hand over as it lies; None when none works. Places in the near zone and turns
+    are tried for the first REGRASP_PICKS picks that reach, the first that works taken, at most REGRASP_S long."""
+    t0 = time.time()
+    (x0, x1), (y0, y1) = ZONE
+    for n, pick in enumerate(candidates(rose, plane, start, offer=False)):
+        if n >= REGRASP_PICKS:
+            break
+        jc = pick.joints["carry"]
+        for py in np.linspace(y0 + 30, y1 - 50, 3):
+            for px in np.linspace(x0 + 50, x1 - 50, 3):
+                for deg in range(0, 360, 30):
+                    skills._go_on()
+                    if time.time() - t0 > REGRASP_S:
+                        return None
+                    u2 = np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0.0])
+                    laid = _laid(pick, (px, py), u2)
+                    if not _on_table(laid):
+                        continue
+                    R2 = hand_down(u2, pick.lean)      # as it was picked: the held stalk lies level again
+                    z = table_z(px, py, plane)
+                    low = TIP_CLEAR_MM + FINGER_HALF_MM * math.sin(math.radians(abs(pick.lean))) + PLACE_EXTRA_MM
+                    way = [("above", pose_for([px, py, z + CARRY_MM], R2)),
+                           ("down", pose_for([px, py, z + low], R2)),
+                           ("up", pose_for([px, py, z + CARRY_MM], R2))]
+                    if not held_line_ok(pick.held, way[0][1], way[1][1], plane):
+                        continue
+                    for jp in solutions(way[0][1], jc):
+                        m = path_margin(jc, jp, plane, pick.held, empty_sag=False)
+                        if m is None:
+                            continue
+                        rows = skills.ik_chain(way[1:], jp)
+                        if not line_ok(rows):
+                            continue
+                        after = next(candidates(laid, plane, start, leans=(0.0,)), None)   # one will do
+                        if after is None:
+                            break
+                        return Regrasp(pick, np.array([px, py, z]), u2, way,
+                                       {"above": jp, **{r[0]: r[2] for r in rows}},
+                                       min(pick.score, after.score, m / 10.0))
+    return None
+
+
+def held_line_ok(held, p0, p1, plane, n=11):
+    """Whether the held rose (free end, head end, top) stays above the table all along the straight line p0 -> p1."""
+    R, f0 = _frame_of(p0)
+    _, f1 = _frame_of(p1)
+    for k in range(n):
+        f = f0 + (f1 - f0) * k / (n - 1)
+        for p in held.points(R, f):
+            if float(p[2]) - table_z(p[0], p[1], plane) < -0.5:
+                return False
+    return True
+
+
+def choose_grasp(rose, plane=None, start=None, first_test=None):
+    """The best GraspPlan for the rose lying on the table, a Regrasp when it must be laid down again first, None when
+    it can't be picked at all (too far: ask for it nearer). Pure calculation (offline kinematics). `first_test`
+    (default FIRST_TEST): lean 0 only, the grasp point inside the touched triangle, no regrasp."""
+    rose = as_rose(rose)
+    if rose is None:
+        return None
+    plane = table_plane() if plane is None else plane
+    start = motion.poses()[skills.home()] if start is None else start
+    first = FIRST_TEST if first_test is None else first_test
+    area = None
+    if first:
+        area = table_touches()
+        if area is None:
+            return None
+    for lean in ((0.0,) if first else LEANS):           # leaned only when straight down reaches nothing
+        best = _best(candidates(rose, plane, start, leans=(lean,), area=area))
+        if best is not None:
+            return best
+    return None if first else _regrasp(rose, plane, start)
+
+
+# ---------- the wrist camera's look over the near zone ----------
+def _wrist_calib():
+    try:
+        d = json.loads(WRIST_CALIB.read_text())
+    except (OSError, ValueError):
+        raise skills.SkillError(NO_WRIST) from None
+    return np.array(d["K"], float), np.array(d["T_flange_cam"], float), tuple(d.get("size", (1280, 720)))
+
+
+def to_pixel(points, pose, cam=None):
+    """Pixels (Nx2) of base-frame points seen by the wrist camera at flange `pose` (no lens distortion: a check)."""
+    K, X, _ = cam or _wrist_calib()
+    R, f = _frame_of(pose)
+    F = np.eye(4)
+    F[:3, :3], F[:3, 3] = R, f
+    T = np.linalg.inv(F @ X)
+    P = np.asarray(points, float) @ T[:3, :3].T + T[:3, 3]
+    uv = P @ K.T
+    out = uv[:, :2] / uv[:, 2:3]
+    out[P[:, 2] <= 0] = np.nan
+    return out
+
+
+def _parts(n):
+    """The near zone cut into n parts along x."""
+    (x0, x1), ys = ZONE
+    step = (x1 - x0) / n
+    return [((x0 + k * step, x0 + (k + 1) * step), ys) for k in range(n)]
+
+
+def _sees(part, pose, plane, cam):
+    (x0, x1), (y0, y1) = part
+    corners = np.array([[x, y, table_z(x, y, plane)] for x in (x0, x1) for y in (y0, y1)])
+    px = to_pixel(corners, pose, cam)
+    w, h = cam[2]
+    return not (np.isnan(px).any() or px.min() < LOOK_MARGIN_PX or px[:, 0].max() > w - LOOK_MARGIN_PX or
+                px[:, 1].max() > h - LOOK_MARGIN_PX)
+
+
+def look_poses(plane, start):
+    """[(flange pose, joints)] of the wrist camera's looks that together see the whole near zone (ZONE, LOOK_MARGIN_PX
+    inside the picture) on the table, fingers straight down, each reached by a checked joint move from `start`: one
+    look when one does, else the zone in 2 or 3 parts. [] when there is none."""
+    cam = _wrist_calib()
+    for n in (1, 2, 3):
+        out = []
+        for part in _parts(n):
+            (x0, x1), (y0, y1) = part
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            hit = None
+            for up in LOOK_TIPS_MM:
+                for dx, dy in LOOK_SHIFTS:
+                    for yaw in LOOK_YAWS:
+                        skills._go_on()
+                        R = hand_down([math.cos(math.radians(yaw)), math.sin(math.radians(yaw))])
+                        x, y = cx + dx, cy + dy
+                        pose = pose_for([x, y, table_z(x, y, plane) + up], R)
+                        if not _sees(part, pose, plane, cam):
+                            continue
+                        for j in solutions(pose, start):
+                            if path_margin(start, j, plane) is not None:
+                                hit = (pose, j)
+                                break
+                        if hit:
+                            break
+                    if hit:
+                        break
+                if hit:
+                    break
+            if hit is None:
+                break
+            out.append(hit)
+        else:
+            return out
+    return []
+
+
+# ---------- the robot (FlowerSkill talks to it only through this; tests give a stand-in) ----------
+class Robot:
+    """The real arm, gripper, cameras, body and voice. Every read retries the controller's dropped answers."""
+
+    def __init__(self, lang="en", listen=None):
+        self.lang = lang
+        self._listen = listen
+        self._speaking = threading.Lock()
+
+    # the arm
+    def joints(self):
+        return skills._joints()
+
+    def tcp(self):
+        for i in range(skills.RETRIES):
+            try:
+                return motion.tcp()
+            except (motion.MotionError, ConnectionError, OSError):
+                time.sleep(skills.RETRY_S * 2 ** i)
+        raise skills.SkillError(NO_CONTROLLER)
+
+    def confirm(self, way, ja):
+        return skills.confirm(way, ja)
+
+    def move_joints(self, j, speed=JOINT_SPEED):
+        skills._go_on()
+        with _speed_cap():
+            motion.move_joints(list(j), speed)
+
+    def move_line(self, pose, mm_s=LINE_MM_S):
+        skills._go_on()
+        motion.move_linear(target=list(pose), mm_s=mm_s)    # mm_s as given: the slider does not scale it
+
+    def home(self):
+        """Home along arm_route's checked graph at JOINT_SPEED (its own default is the 60 deg/s route speed)."""
+        skills._go_on()
+        from manipulation import arm_route
+        with _speed_cap():
+            arm_route.goto(skills.home(), leaf=True, speed=JOINT_SPEED)
+
+    def begin(self):
+        """At the start of a run only: an old body STOP (tasks/fetch.py's flag, set by POST /stop) must not end this
+        new run, as every fetch task starts. Never cleared anywhere else: a STOP during the run stays a STOP."""
+        from tasks import fetch
+        fetch._stop.clear()
+        fetch._pause.clear()                                # a stale pause would hold every waist turn
+
+    def stop(self):
+        motion.stop()
+
+    # the gripper (no feedback: the wrist camera tells)
+    def _grip(self, fn):
+        for i in range(GRIP_RETRIES):
+            try:
+                return fn()
+            except (ConnectionError, OSError, RuntimeError) as e:
+                log(f"gripper: {e}; again")
+                time.sleep(skills.RETRY_S * 2 ** i)
+        raise skills.SkillError(NO_GRIPPER)
+
+    def close(self):
+        skills._go_on()
+        return self._grip(gripper.close)
+
+    def open(self):
+        return self._grip(gripper.open_)
+
+    # the cameras
+    def wrist_image(self, focus):
+        from vision import wrist_cam
+        with wrist_cam.WristCam(focus) as cam:
+            return cam.read()
+
+    def torso(self):
+        """(colour BGR, depth) of a torso frame taken after the last move."""
+        import cv2
+        from vision import camview
+        camview.want("torso")
+        skills.fresh(camview.raw_path("torso"), "torso")
+        return cv2.imread(str(camview.raw_path("torso"))), camview.depth("torso")
+
+    # the body
+    def _waist_steps(self, want, target=None):
+        """The waist to `want` deg from the front in WAIST_STEP_DEG steps, STOP (both flags) looked at before each;
+        `target`: the person's angle from the front the head keeps facing. False when a step is refused."""
+        from tasks import fetch
+        cur = fetch._waist_turn()
+        while abs(want - cur) >= 1.0:
+            skills._go_on()
+            if fetch._stop.is_set():
+                raise fetch.Stopped()
+            nxt = cur + max(-WAIST_STEP_DEG, min(WAIST_STEP_DEG, want - cur))
+            if not fetch._waist_to(nxt, in_place=True, look=None if target is None else target - cur):
+                return False
+            now = fetch._waist_turn()
+            if abs(now - cur) < 0.5:                            # it did not turn: no endless loop
+                return False
+            cur = now
+        return True
+
+    def turn_to(self, bearing):
+        """Waist (WAIST_MAX_DEG at most, in steps) and head to `bearing` deg from the waist (+ left), as
+        wave_greet._face. Never clears a STOP."""
+        from tasks import fetch
+        from robot import head
+        skills._go_on()
+        start = fetch._waist_turn()
+        want = max(-WAIST_MAX_DEG, min(WAIST_MAX_DEG, start + bearing))
+        if abs(bearing) >= 5.0 and self._waist_steps(want, start + bearing):
+            return True
+        skills._go_on()
+        try:
+            lift, waist, _, pitch = head.status()
+            yaw = max(-head.YAW_LIMIT, min(head.YAW_LIMIT, bearing))      # the head sits on the waist
+            head.moveto([lift, waist, yaw, pitch], timeout=5)
+        except Exception as e:
+            log(f"head: {e!r}")
+        return True
+
+    def front(self):
+        """Waist and head back to the front: the table zone and the cameras' views are measured there."""
+        from tasks import fetch
+        skills._go_on()
+        if not self._waist_steps(0.0):
+            raise skills.SkillError(NO_FRONT)
+        skills._go_on()
+        fetch.head_ahead()
+
+    # the voice
+    def say(self, line):
+        text = line[0] if self.lang == "en" else line[1]
+        log(f"say: {text}")
+
+        def run():
+            if not self._speaking.acquire(blocking=False):
+                return
+            try:
+                from audio import mouth
+                mouth.say(text)
+            except Exception as e:
+                log(f"say failed: {e!r}")
+            finally:
+                self._speaking.release()
+        threading.Thread(target=run, daemon=True).start()
+
+    def hear(self, wait_s):
+        """Words said within `wait_s` (heard() first: the assistant hears while it runs), None when nothing."""
+        got = wait_heard(0.0)
+        if got:
+            return got
+        if self._speaking.acquire(timeout=SPEAK_MAX_S):     # never listen while Lumi itself speaks
+            self._speaking.release()
+        if self._listen is not None:
+            return self._listen(wait_s)
+        from audio import ears
+        return ears.listen(wait_s, abort=skills._cancel.is_set)
+
+
+class Eyes:
+    """vision/flower.py (agent A1), imported when first used."""
+
+    def _v(self):
+        from vision import flower as vflower
+        return vflower
+
+    def rose_torso(self, frame, depth, plane):
+        v = self._v()
+        return v.find_rose_torso(frame, depth, plane=plane) if _takes(v.find_rose_torso, "plane") else \
+            v.find_rose_torso(frame, depth)
+
+    def rose_wrist(self, img, pose, plane):
+        v = self._v()
+        fn = getattr(v, "find_rose_wrist", None)
+        return fn(img, pose, plane) if fn else None
+
+    def stalk_wrist(self, img, pose, plane, hint=None):
+        v = self._v()
+        return v.find_stalk_wrist(img, pose, plane, hint=hint) if _takes(v.find_stalk_wrist, "hint") else \
+            v.find_stalk_wrist(img, pose, plane)
+
+    def in_hand(self, img):
+        return self._v().in_hand(img)
+
+    def look_joints(self):
+        """The joints of vision/flower.py's look over the near zone (LOOK_JOINTS), None when it has none."""
+        j = getattr(self._v(), "LOOK_JOINTS", None)
+        return list(j) if j else None
+
+    def person(self):
+        """(bearing deg from the waist's front, + left; the same from the base's front) of the nearest person, None
+        when nobody is seen."""
+        p = self._v().person_direction()
+        if p is None:
+            return None
+        b = float(_get(p, "bearing_deg", "bearing"))
+        base = _get(p, "base_bearing_deg")
+        return b, float(b if base is None else base)
+
+
+def _takes(fn, name):
+    import inspect
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _line_of(stalk):
+    """(point xy, unit direction xy) of vision/flower.py's StalkLine (or a dict / tuple of the same)."""
+    if stalk is None:
+        return None
+    if isinstance(stalk, (tuple, list)) and len(stalk) == 2:
+        p, d = stalk
+    else:
+        p = _get(stalk, "point", "point_mm", "centre", "center")
+        d = _get(stalk, "direction", "dir")
+        if p is None or d is None:
+            a, b = _get(stalk, "a", "start", "p0"), _get(stalk, "b", "end", "p1")
+            if a is None or b is None:
+                return None
+            p, d = (np.array(a, float) + np.array(b, float)) / 2, np.array(b, float) - np.array(a, float)
+    return np.array(p, float)[:2], _unit([d[0], d[1], 0.0])[:2]
+
+
+class _Relook(Exception):
+    """This pick can't go on: back up and look at the table again."""
+
+
+# ---------- the skill ----------
+class FlowerSkill:
+    """Look, plan, pick, verify, turn to the person, offer, wait for thank you, release, check it is gone; again
+    until STOP. method "rl": the learned policy (rl/flower/runner.py FlowerPolicy) gives the arm targets of the pick;
+    everything else is the same."""
+
+    def __init__(self, method="planned", lang="en", robot=None, eyes=None, listen=None):
+        if method not in ("planned", "rl"):
+            raise skills.SkillError(BAD_METHOD)
+        self.method, self.robot = method, robot or Robot(lang, listen)
+        self.eyes = eyes or Eyes()
+        self.policy = None
+        self.plane = None
+        self.looks = None                                   # look_poses(), worked out at the first wrist look
+        self.wrist_looked = -1e9                            # when the wrist camera last went round its looks
+        self.asked_at = -1e9
+        self.given_at = None
+
+    # ----- set-up -----
+    def _ready(self, hover=False):
+        self.plane = table_plane()
+        _head_centre()
+        _wrist_calib()
+        if FIRST_TEST:
+            if table_touches() is None:
+                raise skills.SkillError(NO_TOUCHES)
+            if not hover and not hover_ok():
+                log("no hover check for this jaw axis, table and wrist calibration")
+                raise skills.SkillError(NO_HOVER)
+        if self.method == "rl":
+            try:
+                from rl.flower.runner import FlowerPolicy
+                self.policy = FlowerPolicy()
+            except (ImportError, OSError) as e:                # not written, or no exported policy file
+                log(f"rl: {e!r}")
+                raise skills.SkillError(NO_RL) from e
+
+    def _phase(self, p):
+        if state["phase"] != p:
+            log(f"phase {p}")
+        state["phase"] = p
+
+    def _wait(self, s):
+        """Wait `s`, or end at once on STOP."""
+        if skills._cancel.wait(s):
+            skills._go_on()
+
+    def run(self):
+        """Hand over roses until STOP. Returns {given, picks, drops, stopped}; SkillError for a refusal or fault."""
+        skills._cancel.clear()
+        state.update(phase="looking", given=0, picks=0, drops=0, method=self.method, stopped=False)
+        _drain_heard()
+        self._ready()
+        self.fails = 0
+        if not self._near_home():                          # before the first open: a held rose must not drop
+            raise skills.SkillError(NOT_HOME)
+        _running.set()
+        try:
+            self.robot.begin()
+            self.robot.open()
+            self.robot.home()
+            self.robot.front()
+            rose = None
+            while True:
+                rose = self.cycle(rose)
+        except Exception as e:
+            stopped = type(e).__name__ == "Stopped" or (
+                skills._cancel.is_set() and isinstance(e, (skills.SkillError, motion.MotionError)))
+            if not stopped:
+                log(f"ended: {e}")
+                raise
+        finally:
+            _running.clear()
+        state["stopped"] = True
+        log(f"stopped: given {state['given']}, picks {state['picks']}, drops {state['drops']}")
+        return {"given": state["given"], "picks": state["picks"], "drops": state["drops"], "stopped": True}
+
+    # ----- one round -----
+    def cycle(self, rose=None):
+        """One round from a look to the rose given (or put down again). Returns a rose already seen for the next round
+        (it fell back on the table), else None."""
+        skills._go_on()
+        if rose is None:
+            self._phase("looking")
+            rose = self.look()
+        if rose is None:
+            self._phase("no_rose")
+            self._wait(LOOK_EVERY_S)
+            return None
+        start = self.robot.joints()
+        plan = self.plan(rose, start)
+        if plan is None:
+            self._phase("no_rose")
+            if time.time() - self.asked_at > NEAR_ASK_S:
+                self.robot.say(CLOSER)
+                self.asked_at = time.time()
+            self._wait(LOOK_EVERY_S)
+            return None
+        if isinstance(plan, Regrasp):
+            log(f"regrasp: lay it down at ({plan.place[0]:.0f}, {plan.place[1]:.0f}) turned "
+                f"{math.degrees(math.atan2(plan.u[1], plan.u[0])):.0f} deg first")
+            if self.pick(plan.pick):
+                self.lay_down(plan)
+            self.robot.home()
+            return None
+        if not self.pick(plan):
+            self.robot.home()
+            self.wrist_looked = -1e9                        # it lies near: let the wrist camera look again at once
+            return None
+        return self.hand_over(plan)
+
+    def plan(self, rose, start):
+        if self.method == "rl":
+            return self._rl_plan(rose, start)
+        return choose_grasp(rose, self.plane, start)
+
+    # ----- looking -----
+    def look(self):
+        """The rose on the table: the torso camera from home first (nothing moves), then the wrist camera over the near
+        zone (the torso camera sees the table only from y ~474), back home when it is not there either."""
+        self._home_if_away()
+        frame, depth = self.robot.torso()
+        if depth is None:                                   # colour alone can take the floor for the table
+            log("no torso depth: the torso camera's look does not count")
+            r = None
+        else:
+            r = as_rose(self.eyes.rose_torso(frame, depth, self.plane))
+        if r is not None:
+            log(f"seen by the torso camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
+                f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
+            return r
+        if time.time() - self.wrist_looked < WRIST_LOOK_S:
+            return None
+        self.wrist_looked = time.time()
+        if self.looks is None:
+            self.looks = self._one_look() or look_poses(self.plane, self.robot.joints())
+            if not self.looks:
+                log("no wrist camera look over the near zone reaches")
+        for pose, j, *via in self.looks:
+            via = via[0] if via else None
+            here = self.robot.joints()
+            if via is not None and max(abs(a - b) for a, b in zip(here, motion.nearest(motion.poses()[skills.home()], here))) <= 1.0:
+                self.robot.move_joints(via)                 # from home: the checked way with its via pose
+            elif path_margin(here, j, self.plane) is None:
+                continue
+            self.robot.move_joints(j)
+            img = self.robot.wrist_image("table")
+            r = as_rose(self.eyes.rose_wrist(img, self.robot.tcp(), self.plane))
+            if r is not None:
+                log(f"seen by the wrist camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
+                    f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
+                return r
+        self._home_if_away()
+        return None
+
+    def _one_look(self):
+        """vision/flower.py's look pose (the whole near zone in one picture, the hand a little tilted) when it passes
+        the checks here (a clear joint move from where the arm is, the zone in view): [(pose, joints)], else []."""
+        j = self.eyes.look_joints()
+        if j is None:
+            return []
+        pose = _fk(j)
+        here = self.robot.joints()
+        j = motion.nearest(list(j), here)
+        via = list(here[:3]) + list(j[3:])                  # the wrist turned first, high up (J4 ~-94, J6 ~+16
+        # from look), then the arm down: arm_route.move_problem's dip check (made for the cup gripper's offset
+        # fingers) refuses the one joint move, this way passes it on the second leg and path_margin on both
+        if path_margin(here, via, self.plane) is None or path_margin(via, j, self.plane) is None or \
+                not _sees(ZONE, pose, self.plane, _wrist_calib()):
+            log("vision/flower.py's look pose does not pass the checks: several straight-down looks instead")
+            return []
+        return [(pose, j, via)]
+
+    def _near_home(self):
+        now = self.robot.joints()
+        home = motion.nearest(motion.poses()[skills.home()], now)
+        return max(abs(a - b) for a, b in zip(now, home)) <= HOME_NEAR_DEG
+
+    def _failed(self, why):
+        """One more miss / drop / "can't tell" in a row; MAX_FAILS of them end the skill."""
+        self.fails += 1
+        log(f"{why} ({self.fails} in a row)")
+        if self.fails >= MAX_FAILS:
+            self._home_if_away()                            # the hand is empty here: the next GO starts at home
+            raise skills.SkillError(TOO_MANY_FAILS)
+
+    def _home_if_away(self):
+        now = self.robot.joints()
+        if max(abs(a - b) for a, b in zip(now, motion.nearest(motion.poses()[skills.home()], now))) > 1.0:
+            self.robot.home()
+
+    # ----- picking -----
+    def _fix(self, plan, line):
+        """The plan moved onto the stalk line the wrist camera sees (the grasp point dropped onto it, the hand turned
+        along it); _Relook when it is too far off or no longer reaches."""
+        p, d = line
+        q = plan.point[:2]
+        foot = p + float((q - p) @ d) * d
+        u = plan.u[:2]
+        d = d if float(d @ u) >= 0 else -d
+        off = float(np.linalg.norm(foot - q))
+        turn = math.degrees(math.acos(min(1.0, abs(float(d @ u)))))
+        log(f"wrist camera: stalk {off:.1f} mm and {turn:.0f} deg from the plan")
+        if off > ALIGN_MAX_MM or turn > ALIGN_MAX_DEG:
+            raise _Relook("the stalk is not where it was seen")
+        u3 = np.array([d[0], d[1], 0.0])
+        R, way = _grasp_way(foot, u3, plan.lean, self.plane)
+        last = plan.way[-1]                                  # "raise" (to the offer) or "carry" (a regrasp)
+        way.append((last[0], pose_for([foot[0], foot[1], tips_of(last[1])[2]], R)))
+        here = self.robot.joints()
+        rows = skills.ik_chain(way[1:], here)
+        if not line_ok(rows):
+            raise _Relook("the corrected grasp does not reach")
+        plan.point[:2], plan.u, plan.way = foot, u3, way
+        plan.joints.update({r[0]: r[2] for r in rows})
+        return plan
+
+    def pick(self, plan):
+        """Pick the rose with `plan` (TRIES tries); True when it is in the hand at "lift" / "raise" / "carry"."""
+        self._phase("picking")
+        start = self.robot.joints()
+        if not self.robot.confirm(plan.way, plan.joints["align"]):
+            log("the controller does not agree with the plan")
+            return False
+        m = path_margin(start, plan.joints["align"], self.plane)
+        if m is None:
+            log("the way to the stalk is not clear")
+            return False
+        log(f"grasp {plan.along:.0f} mm from the free end at ({plan.point[0]:.0f}, {plan.point[1]:.0f}), "
+            f"lean {plan.lean:+.0f} deg, score {plan.score:.1f}")
+        self.robot.move_joints(plan.joints["align"])
+        for k in range(TRIES):
+            if k:
+                self._phase("repicking")
+            try:
+                if self._pick_once(plan):
+                    state["picks"] += 1
+                    return True
+            except _Relook as e:
+                log(f"{e}: looking again")
+                self.robot.move_line(plan.pose("align"))
+                return False
+            state["drops"] += 1
+            self.robot.open()
+            self.robot.move_line(plan.pose("align"))
+            self._failed("missed")
+        log(f"missed {TRIES} times: looking again")
+        return False
+
+    def _in_hand(self):
+        """in_hand() at focus "grip", read again up to IN_HAND_READS times while it can't tell; None when it never could."""
+        for _ in range(IN_HAND_READS):
+            held = self.eyes.in_hand(self.robot.wrist_image("grip"))
+            if held is not None:
+                return held
+        return None
+
+    def _off_across(self, plan):
+        """mm the wrist camera's stalk line passes beside the planned grasp point (across the fingers), seen from the
+        corrected "align" pose; None when it does not see the stalk."""
+        img = self.robot.wrist_image("table")
+        line = _line_of(self.eyes.stalk_wrist(img, self.robot.tcp(), self.plane, hint=plan.point[:2]))
+        if line is None:
+            return None, None
+        p, d = line
+        v = plan.point[:2] - p
+        return abs(float(d[0] * v[1] - d[1] * v[0])), line
+
+    def _pick_once(self, plan):
+        """At "align": find the stalk, correct onto it, check again from the corrected pose (the hard gate: the stalk
+        within ALIGN_GATE_MM across the fingers, one more correction, else look again), down, close, lift, look
+        between the fingers. True when held (then at the last waypoint); False when missed (the hand at "lift")."""
+        self.robot.open()                                   # never down onto the stalk with closed fingers
+        off, line = self._off_across(plan)
+        for k in range(ALIGN_FIXES + 1):
+            if line is None:
+                raise _Relook("the wrist camera does not see the stalk")
+            self._fix(plan, line)
+            self.robot.move_line(plan.pose("align"), LINE_MM_S)
+            off, line = self._off_across(plan)
+            if off is not None:
+                log(f"wrist camera from the corrected pose: stalk {off:.1f} mm across the fingers")
+            if off is not None and off <= ALIGN_GATE_MM:
+                break
+        else:
+            raise _Relook("the stalk stays more than 3 mm off across the fingers")
+        self.robot.move_line(plan.pose("hover"), LINE_MM_S)
+        self.robot.move_line(plan.pose("grasp"), DESCEND_MM_S)
+        skills._go_on()
+        self.robot.close()
+        self.robot.move_line(plan.pose("lift"), DESCEND_MM_S)
+        held = self._in_hand()
+        log(f"in hand after the lift: {held}")
+        if held is False:
+            log("missed or dropped while lifting")
+            return False
+        if held is None:                                    # never carried on a guess: put it down, look again
+            log("the wrist camera can't tell whether it is held: putting it down")
+            self.robot.move_line(self._above_grasp(plan), DESCEND_MM_S)
+            self.robot.open()
+            self.robot.move_line(plan.pose("align"), LINE_MM_S)
+            self._failed("can't tell whether it is held")
+            raise _Relook("not sure it was held")
+        last = plan.way[-1]
+        self.robot.move_line(last[1], HOLD_MM_S)
+        return True
+
+    def lay_down(self, rg):
+        """Carry the held rose to rg.place and let go of it there, then up."""
+        self._phase("repicking")
+        jc = self.robot.joints()
+        if path_margin(jc, rg.joints["above"], self.plane, rg.pick.held, empty_sag=False) is None:
+            log("the way to lay it down is not clear from here: putting it back where it was")
+            self._put_back(rg.pick, sure=True)
+            return
+        self.robot.move_joints(rg.joints["above"])
+        self.robot.move_line(dict(rg.way)["down"], DESCEND_MM_S)
+        self.robot.open()
+        self._wait(SETTLE_S)
+        self.robot.move_line(dict(rg.way)["up"], LINE_MM_S)
+
+    # ----- handing over -----
+    def hand_over(self, plan):
+        """From "raise": held? (only True goes on), turn the waist to the person with the arm still in, then upright
+        into the offer pose, held? again, offer, wait for a thank you (OFFER_TIMEOUT_S: back on the table), let go,
+        check it is gone. Returns a rose seen on the table after (it fell: pick again) or None."""
+        _drain_heard()
+        self._phase("turning")
+        pose, jo, yaw = plan.offer
+        held = self._in_hand()
+        if held is not True:
+            self._not_held(plan, held)
+            return None
+        if path_margin(self.robot.joints(), jo, self.plane, plan.held, empty_sag=False) is None:
+            log("the way up to the offer is not clear from here: putting the rose back")
+            self._put_back(plan, sure=True)
+            self.robot.home()
+            return None
+        person = self.eyes.person()
+        facing = None                                       # the person's bearing from the base's front
+        if person is not None:
+            facing = person[1]
+            self.robot.turn_to(person[0])                   # the waist first, the arm still in; then reach out
+        self.robot.move_joints(jo)
+        held = self._in_hand()
+        if held is not True:                                # never offered on a drop or a guess
+            self._not_held(plan, held, jo)
+            return None
+        self.fails = 0
+        if facing is None:
+            self._phase("no_person")
+        else:
+            self._phase("offering")
+            self.robot.say(OFFER)
+        self._offering = (plan, jo)
+        if not self._wait_thanks(facing):
+            log(f"no thank you within {OFFER_TIMEOUT_S:.0f} s: the rose back on the table")
+            self.robot.say(PUT_BACK)
+            self._take_back(plan, jo)
+            return None
+        return self._release(jo)
+
+    def _not_held(self, plan, held, jo=None):
+        """in_hand() said False (dropped: open, home) or None (can't tell: the rose back down on the table) at "raise"
+        or, with `jo`, at the offer."""
+        if held is False:
+            state["drops"] += 1
+            log("dropped on the way up")
+            self.robot.open()                               # the next pick must come down open
+            if jo is None:
+                self.robot.home()
+            else:
+                self._back_home(jo)
+            self._failed("dropped")
+            return
+        log("the wrist camera can't tell whether it is held: putting it back on the table")
+        if jo is not None:
+            self._phase("putting_back")
+            self._to_raise(plan, jo, NO_SURE)
+        self._put_back(plan)
+        self.robot.home()
+        self._failed("can't tell whether it is held")
+
+    def _to_raise(self, plan, jo, reason):
+        """From the offer back to "raise" over the table (a checked joint move), the waist to the front."""
+        if path_margin(self.robot.joints(), plan.joints["raise"], self.plane, plan.held, empty_sag=False) is None:
+            raise skills.SkillError(reason)
+        self.robot.move_joints(plan.joints["raise"])
+        self.robot.front()
+
+    def _take_back(self, plan, jo):
+        """Nobody took it: the rose back on the table where it was picked, home, looking again."""
+        self._phase("putting_back")
+        self._to_raise(plan, jo, NO_PUT_BACK)
+        self._put_back(plan)
+        self.robot.home()
+
+    def _follow_turn(self, bearing):
+        """Turn to a person who moved while the rose is held out: the arm back to "raise" first, the waist turns, out
+        to the offer again (each joint move checked)."""
+        plan, jo = self._offering
+        held = plan.held
+        if path_margin(self.robot.joints(), plan.joints["raise"], self.plane, held, empty_sag=False) is None:
+            log("the arm can't come in from here: not turning")
+            return
+        self.robot.move_joints(plan.joints["raise"])
+        self.robot.turn_to(bearing)
+        self.robot.move_joints(jo)
+
+    def _wait_thanks(self, facing):
+        """Hold it out until a thank you (True) or OFFER_TIMEOUT_S (False); follow the person; STOP ends it (raises)."""
+        reminded = checked = began = time.time()
+        if facing is not None:
+            self._phase("waiting_thanks")
+        while True:
+            skills._go_on()
+            if time.time() - began >= OFFER_TIMEOUT_S:
+                return False
+            text = self.robot.hear(HEAR_S)
+            skills._go_on()
+            if text:
+                log(f"heard while offering: {text!r}")
+                if is_thanks(text):
+                    return True
+            now = time.time()
+            if now - checked >= PERSON_EVERY_S:
+                checked = now
+                person = self.eyes.person()
+                if person is None:
+                    if facing is None:
+                        self._phase("no_person")
+                elif facing is None or abs(person[1] - facing) > FOLLOW_DEG:
+                    facing = person[1]
+                    if not FIRST_TEST:                      # FIRST_TEST: no turns while the arm is out
+                        self._follow_turn(person[0])
+                    self._phase("offering")
+                    self.robot.say(OFFER)
+                    self._phase("waiting_thanks")
+                    reminded = now
+            if facing is not None and now - reminded > REMIND_S:
+                self.robot.say(REMIND)
+                reminded = now
+
+    def _release(self, jo):
+        self._phase("releasing")
+        _drain_heard()
+        self.robot.open()
+        self._wait(SETTLE_S)
+        if self._in_hand():
+            log("still between the fingers: opening again")
+            self.robot.open()
+            self._wait(SETTLE_S)
+        self.robot.say(WELCOME)
+        self._back_home(jo)
+        self._phase("looking")
+        self.wrist_looked = -1e9                            # did it fall near Lumi? the wrist camera looks too
+        rose = self.look()
+        if rose is not None:
+            log("the rose lies on the table again: picking it again")
+            self._phase("repicking")
+            self.robot.say(FELL)
+            return rose
+        state["given"] += 1
+        log(f"given ({state['given']})")
+        return None
+
+    def _back_home(self, j_from):
+        """From the offer back home: the arm in first (a checked joint move, else arm_route's way), away from the
+        person in front of the hand, then the waist and head to the front."""
+        home = motion.nearest(motion.poses()[skills.home()], self.robot.joints())
+        if path_margin(self.robot.joints(), home, self.plane, empty_sag=False) is None:
+            self.robot.home()
+        else:
+            self.robot.move_joints(home)
+        self.robot.front()
+
+    def _above_grasp(self, plan):
+        """The grasp pose UNSURE_DROP_MM higher."""
+        R = calib.rpy_matrix(*plan.pose("grasp")[3:])
+        return pose_for(tips_of(plan.pose("grasp")) + [0.0, 0.0, UNSURE_DROP_MM], R)
+
+    def _put_back(self, plan, sure=False):
+        """The rose back down where it was picked, open, up. `sure` (in_hand() said True just before): down to the
+        grasp height; else only to UNSURE_DROP_MM above it (it drops the last few mm)."""
+        self.robot.move_line(plan.pose("lift"), HOLD_MM_S)
+        self.robot.move_line(plan.pose("grasp") if sure else self._above_grasp(plan), DESCEND_MM_S)
+        self.robot.open()
+        self.robot.move_line(plan.pose("align"), LINE_MM_S)
+
+    # ----- method "rl" -----
+    def _rl_plan(self, rose, start):
+        """The learned policy (rl/flower/runner.py) chooses the grasp: rolled out in the arm's kinematic model from here
+        until it shuts the gripper, its grasp pose says where along the stalk, which way round and how leaned. That
+        grasp is then planned and checked like any other (the stalk line, the table, the head, the offer), so the
+        policy's free-space steps are not driven. None when its grasp does not pass; SkillError when it found none."""
+        obs = {"rose_free": rose.free.tolist(), "rose_head": rose.head.tolist(), "joints": [float(v) for v in start],
+               "table": [self.plane[0].tolist(), self.plane[1].tolist()]}
+        target = self.policy.act(obs)
+        pose = target if isinstance(target, (list, tuple, np.ndarray)) else _get(target, "pose", "grasp", "flange")
+        if pose is None or len(pose) != 6:
+            log(f"rl: no grasp ({_get(target, 'reason') or 'no pose'})")
+            raise skills.SkillError(NO_RL_GRASP)
+        R = calib.rpy_matrix(*pose[3:])
+        t = tips_of(pose)
+        along = float((t[:2] - rose.free[:2]) @ rose.direction[:2])
+        along = min(max(along, GRIP_MM[0]), min(GRIP_MM[1], rose.length - 20.0))
+        d = rose.direction
+        u = d if float((R @ S_F) @ d) >= 0 else -d                  # its wrist direction, the hand along the stalk
+        tilt = math.degrees(math.acos(min(1.0, max(-1.0, -float((R @ Z_F)[2])))))
+        log(f"learned grasp {along:.0f} mm from the free end, fingers {tilt:.0f} deg from vertical")
+        if FIRST_TEST:
+            area = table_touches()
+            if area is None or not in_triangle(rose.at(along), area):
+                log("the learned grasp lies outside the touched table triangle")
+                return None
+        leans = (0.0,) if FIRST_TEST else LEANS
+        for lean in sorted({l for x in leans for l in (x, -x)}, key=lambda l: abs(abs(l) - tilt)):
+            p = _candidate(rose, along, u, lean, self.plane, start)
+            if p is not None:
+                return p
+        log("the learned grasp does not pass the checks")
+        return None
+
+
+def run(method="planned", lang="en", listen=None):
+    """The API's entry: FlowerSkill(method).run()."""
+    return FlowerSkill(method, lang, listen=listen).run()
+
+
+# ---------- teaching the table (owner at the robot, free drive) ----------
+def teach_table():
+    """The closed tips on the bare table at three places spread over the near zone (fingers near vertical), Enter at
+    each: the table plane through the three tip points."""
+    pts = []
+    for k in range(3):
+        input(f"touch {k + 1} of 3: the closed finger tips on the table (fingers near straight down), then Enter ")
+        pose = motion.tcp()
+        p = tips_of(pose)
+        lean = math.degrees(math.acos(min(1.0, -(calib.rpy_matrix(*pose[3:]) @ Z_F)[2])))
+        print(f"  tips at ({p[0]:.1f}, {p[1]:.1f}, {p[2]:.1f}) mm, fingers {lean:.0f} deg from vertical")
+        pts.append(p)
+    point, normal = plane_from(pts)
+    tilt = math.degrees(math.acos(normal[2]))
+    if tilt > 5.0:
+        sys.exit(f"the three touches give a table leaning {tilt:.1f} deg: touch again")
+    TABLE_FILE.write_text(json.dumps({"point": [round(float(v), 2) for v in point],
+                                      "normal": [round(float(v), 5) for v in normal],
+                                      "touches": [[round(float(v), 2) for v in p] for p in pts],
+                                      "time": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
+    print(f"saved {TABLE_FILE.relative_to(ROOT)}: table {tilt:.1f} deg from level, "
+          f"z {table_z(125, 350, (point, normal)):.1f} mm at the zone centre")
+
+
+def hover_check(wait_s=5.0):
+    """The morning check, nothing closes: look, plan, over the stalk, the wrist camera's line, slowly down until the
+    tips are DRY_MM above the stalk, hold `wait_s` (are the fingers across the stalk, either side of it?), back up and
+    home. Ctrl+C stops the arm."""
+    skills._cancel.clear()
+    skill = FlowerSkill("planned")
+    skill._ready(hover=True)
+    robot = skill.robot
+    try:
+        robot.begin()
+        robot.open()
+        robot.home()
+        robot.front()
+        rose = skill.look()
+        if rose is None:
+            sys.exit("no rose seen")
+        plan = choose_grasp(rose, skill.plane, robot.joints())
+        if not isinstance(plan, GraspPlan):
+            sys.exit("no direct pick for the rose as it lies: put it in the near zone, any direction")
+        print(f"grasp {plan.along:.0f} mm from the free end at ({plan.point[0]:.0f}, {plan.point[1]:.0f}), "
+              f"lean {plan.lean:.0f}, score {plan.score:.1f}")
+        if path_margin(robot.joints(), plan.joints["align"], skill.plane) is None:
+            sys.exit("the way to the stalk is not clear")
+        robot.move_joints(plan.joints["align"])
+        line = _line_of(skill.eyes.stalk_wrist(robot.wrist_image("table"), robot.tcp(), skill.plane,
+                                               hint=plan.point[:2]))
+        if line is None:
+            sys.exit("the wrist camera does not see the stalk")
+        skill._fix(plan, line)
+        robot.move_line(plan.pose("align"), LINE_MM_S)
+        off, _ = skill._off_across(plan)
+        print(f"from the corrected pose the stalk is {off} mm across the fingers (gate {ALIGN_GATE_MM:.0f} mm)")
+        if off is None or off > ALIGN_GATE_MM:
+            robot.home()
+            sys.exit("the wrist camera does not agree with itself: no lower than this")
+        robot.move_line(plan.pose("hover"), LINE_MM_S)
+        R = calib.rpy_matrix(*plan.pose("grasp")[3:])
+        dry = pose_for(tips_of(plan.pose("grasp")) + [0.0, 0.0, DRY_MM], R)
+        robot.move_line(dry, DESCEND_MM_S)
+        print(f"the tips are {DRY_MM:.0f} mm over the stalk: they must stand either side of it, across it")
+        time.sleep(wait_s)
+        yes = input("do the two fingers stand either side of the stalk, across it? [y/N] ").strip().lower() == "y"
+        robot.move_line(plan.pose("align"), LINE_MM_S)
+        robot.home()
+        if yes:
+            HOVER_FILE.write_text(json.dumps({**hover_key(), "off_mm": round(float(off), 2),
+                                              "time": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
+            print(f"saved {HOVER_FILE.relative_to(ROOT)}: the skill may run (FIRST_TEST)")
+        else:
+            HOVER_FILE.unlink(missing_ok=True)
+            print("not recorded: the jaw axis (STALK_AXIS_DEG) or the stalk line needs a look first")
+    except KeyboardInterrupt:
+        motion.stop()
+        print("stopped")
+
+
+def calib_check(out="/tmp/flower_calib_check.jpg"):
+    """Tip length and wrist camera check, nothing moves by itself (free drive): the closed tips on a pen mark (Enter),
+    the arm lifted straight up about 150 mm (Enter): the wrist picture is saved with a green cross where the camera
+    thinks the touched point is; type the mark's pixel (u v) and it prints how far pixel_to_table puts it from the
+    touch. More than 3 mm: no picks."""
+    import cv2
+    from vision import wrist_cam
+    plane = table_plane()
+    if plane is None:
+        sys.exit(NO_TABLE)
+    robot = Robot()
+    input("closed tips on the mark, Enter ")
+    touch = tips_of(robot.tcp())
+    print(f"tips at ({touch[0]:.1f}, {touch[1]:.1f}, {touch[2]:.1f}); table there {table_z(touch[0], touch[1], plane):.1f}")
+    input("lift straight up about 150 mm, Enter ")
+    pose = robot.tcp()
+    img = robot.wrist_image("table")
+    guess = wrist_cam.table_to_pixel([touch], pose)[0]
+    if np.all(np.isfinite(guess)):
+        u, v = (int(round(c)) for c in guess)
+        cv2.drawMarker(img, (u, v), (0, 255, 0), cv2.MARKER_CROSS, 30, 2)
+    cv2.imwrite(out, img)
+    print(f"saved {out}; the green cross is where the camera thinks the touch is ({guess.round(1)})")
+    uv = input("the mark's pixel u v (Enter to skip): ").split()
+    if len(uv) == 2:
+        p = wrist_cam.pixel_to_table(np.array([[float(uv[0]), float(uv[1])]]), pose, plane)[0]
+        err = float(np.linalg.norm(p[:2] - touch[:2]))
+        print(f"the camera puts the mark at ({p[0]:.1f}, {p[1]:.1f}): {err:.1f} mm from the touch"
+              + ("  OK" if err <= ALIGN_GATE_MM else "  TOO FAR: no picks until the wrist calibration is redone"))
+
+
+def dry_run():
+    """Look with the torso camera (nothing moves), plan, print."""
+    plane = table_plane()
+    start = skills._joints()
+    looks = look_poses(plane, motion.poses()[skills.home()])
+    print("wrist looks:", [[round(v) for v in p[:3]] for p, _ in looks] or "none")
+    eyes, robot = Eyes(), Robot()
+    rose = as_rose(eyes.rose_torso(*robot.torso(), plane))
+    if rose is None:
+        print("no rose seen by the torso camera")
+        return
+    print(f"rose: free end {np.round(rose.free, 0)}, head end {np.round(rose.head, 0)}, stalk {rose.length:.0f} mm")
+    plan = choose_grasp(rose, plane, start)
+    if plan is None:
+        print("no pick reaches it: ask for it nearer")
+    elif isinstance(plan, Regrasp):
+        print(f"regrasp: lay it down at {np.round(plan.place, 0)} along {np.round(plan.u, 2)}, score {plan.score:.1f}")
+        for name, pose in plan.pick.way + plan.way:
+            print(f"  {name:7s} flange ({pose[0]:.0f}, {pose[1]:.0f}, {pose[2]:.0f})")
+    else:
+        print(f"grasp {plan.along:.0f} mm from the free end, lean {plan.lean:.0f}, score {plan.score:.1f}")
+        for name, pose in plan.way:
+            print(f"  {name:7s} flange ({pose[0]:.0f}, {pose[1]:.0f}, {pose[2]:.0f}) joints "
+                  f"{[round(v) for v in plan.joints[name]]}")
+        print(f"  offer   flange {[round(v) for v in plan.offer[0][:3]]}, fingers to {plan.offer[2]:.0f} deg")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "plan"
+    if cmd == "table":
+        teach_table()
+    elif cmd == "plan":
+        dry_run()
+    elif cmd == "hover":
+        hover_check()
+    elif cmd == "calib":
+        calib_check()
+    elif cmd == "run":
+        try:
+            print(run("rl" if "rl" in sys.argv[2:] else "planned"))
+        except KeyboardInterrupt:
+            skills.cancel()
+    else:
+        sys.exit(__doc__)
