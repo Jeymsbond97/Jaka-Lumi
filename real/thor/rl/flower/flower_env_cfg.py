@@ -231,6 +231,14 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     rew_joint_speed = -0.0005
     rew_joint_limit = -1.0
     rew_table = -300.0                # per m of finger tip below the table top (a contact force proxy)
+    # the robot's own body (column, chest, head). Isaac builds the robot with self-collision off, so the arm would
+    # pass through it: points along the forearm and the hand keep this clearance, a penalty inside it and the
+    # episode ends at contact (link radius body_link_r)
+    rew_body = -100.0                 # per m inside the clearance
+    rew_body_hit = -20.0              # once, at contact
+    body_clear = 0.03
+    body_link_r = 0.05
+    body_hit_ends = True
 
     def __post_init__(self):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(4.2, 6.0, 1.6), lookat=(0.0, 1.0, -0.3),

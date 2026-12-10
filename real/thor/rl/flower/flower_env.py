@@ -60,6 +60,11 @@ class FlowerEnv(DirectRLEnv):
         self.arm_ids = self.robot.find_joints(ARM_JOINTS, preserve_order=True)[0]
         self.jaw_ids = self.robot.find_joints(JAW_JOINTS, preserve_order=True)[0]
         self.grip_body = self.robot.find_bodies("gripper")[0][0]
+        self.link_bodies = self.robot.find_bodies(["a2", "a3", "a4", "a5", "a6", "gripper"], preserve_order=True)[0]
+        # keep-out boxes of the robot body in the env frame (from the meshes): the column below the shoulder, then
+        # the chest, the shoulder housing and the head
+        self.body_lo = torch.tensor([[-0.14, -0.065, -1.0], [-0.27, -0.095, -0.07]], device=self.device)
+        self.body_hi = torch.tensor([[-0.005, 0.065, -0.07], [0.035, 0.07, 0.42]], device=self.device)
         self.jac_idx = self.grip_body - 1 if self.robot.is_fixed_base else self.grip_body
         self.jac_cols = [j + self.robot.num_base_dofs for j in self.arm_ids]
         n, d = self.num_envs, self.device
@@ -116,7 +121,17 @@ class FlowerEnv(DirectRLEnv):
         self.off_held_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.spawn_fh = torch.zeros(n, 4, device=d)
         self.up_s = torch.zeros(n, device=d)
+        self.pick_tilt = torch.full((n,), -1.0, device=d)      # at the first pick: lean (rad) and grasp radius (m)
+        self.pick_r = torch.full((n,), -1.0, device=d)
+        self.drop_eps = torch.zeros(n, dtype=torch.bool, device=d)
+        self.given_after_drop = torch.zeros(n, dtype=torch.bool, device=d)
         self.bad_now = torch.zeros(n, dtype=torch.bool, device=d)
+        self.body_hit_now = torch.zeros(n, dtype=torch.bool, device=d)
+        self.body_min = torch.full((n,), 9.0, device=d)       # closest any arm point came to the body, per episode
+        self.body_min_done = torch.full((n,), 9.0, device=d)  # the same for the episode that ended last
+        self.body_pt = torch.zeros(n, dtype=torch.long, device=d)
+        self.body_pt_min = torch.zeros(n, dtype=torch.long, device=d)
+        self.body_pt_done = torch.zeros(n, dtype=torch.long, device=d)
         self.close_empty_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.first_given_step = torch.full((n,), -1, dtype=torch.long, device=d)
         self.grip_votes = torch.zeros(n, dtype=torch.long, device=d)
@@ -144,7 +159,7 @@ class FlowerEnv(DirectRLEnv):
         self.success_rate = 0.0
         self.sums = {k: torch.zeros(n, device=d) for k in
                      ("progress", "stage", "given", "drop", "off_table", "close_empty", "action_rate", "joint_speed",
-                      "joint_limit", "table", "still", "hand_speed", "hand_turn")}
+                      "joint_limit", "table", "body", "still", "hand_speed", "hand_turn")}
         self.steps_in = {k: torch.zeros(n, device=d) for k in ("held", "lifted", "upright", "at_offer")}
 
         # the camera model (student)
@@ -168,6 +183,20 @@ class FlowerEnv(DirectRLEnv):
         Rg = matrix_from_quat(pose[:, 3:7])
         g = pose[:, :3] - self.scene.env_origins
         return g + (Rg @ self.tcp_off), Rg, g
+
+    def body_clearance(self, tcp):
+        """Smallest distance (N,) from points along the arm (the upper arm from its middle, the forearm, the wrist, the
+        hand and the finger tips) to the robot body boxes, minus the link radius; below 0 the arm touches the body."""
+        p = self.robot.data.body_pos_w.torch[:, self.link_bodies] - self.scene.env_origins[:, None]
+        p = torch.cat([p, tcp[:, None]], 1)                               # a2 a3 a4 a5 a6 gripper tcp
+        f = torch.tensor([0.5, 0.75], device=self.device)
+        upper = p[:, :1] + f[None, :, None] * (p[:, 1:2] - p[:, :1])     # the half of the upper arm away from the shoulder
+        seg = [p[:, i:i + 1] + f[None, :, None] * (p[:, i + 1:i + 2] - p[:, i:i + 1]) for i in range(1, 6)]
+        pts = torch.cat([upper, p[:, 1:]] + seg, 1)                       # (N, P, 3)
+        q = pts[:, :, None] - torch.maximum(torch.minimum(pts[:, :, None], self.body_hi), self.body_lo)
+        dist = torch.linalg.norm(q, dim=-1).amin(2)                      # (N, P)
+        self.body_pt = dist.argmin(1)                                     # which point is closest (diagnostics)
+        return dist.amin(1) - self.cfg.body_link_r
 
     def _rose(self):
         """Free end (N, 3), stalk axis towards the head (N, 3), head centre, linear speed, angular speed."""
@@ -445,6 +474,13 @@ class FlowerEnv(DirectRLEnv):
             (free[:, 1] - TABLE_C[1]).abs().gt(TABLE_HALF[1] + 0.3)
         if c.off_needs_free:
             off = off & ~held
+        newpick = held & ~self.held
+        first = newpick & (self.pick_tilt < 0)
+        lean = torch.acos((-Rg[:, 2, 2]).clamp(-1.0, 1.0))                  # gripper z from straight down
+        self.pick_tilt = torch.where(first, lean, self.pick_tilt)
+        self.pick_r = torch.where(first, torch.linalg.norm(c_s[:, :2], dim=-1), self.pick_r)
+        self.drop_eps |= dropped
+        self.given_after_drop |= self.drop_eps & given
         self.picks += (held & ~self.held).float()
         self.held = held
         self.was_lifted = torch.where(held, self.was_lifted | lifted, torch.zeros_like(self.was_lifted))
@@ -468,6 +504,11 @@ class FlowerEnv(DirectRLEnv):
         tip_low = torch.minimum((tips + R.FINGER_HALF_X * xg)[:, 2], (tips - R.FINGER_HALF_X * xg)[:, 2])
         q = self.robot.data.joint_pos.torch[:, self.arm_ids]
         near_lim = ((q.abs() - (self.qlim - math.radians(10))).clamp_min(0.0)).sum(-1)
+        clear = self.body_clearance(tcp)
+        hit = clear < 0.0
+        self.body_pt_min = torch.where(clear < self.body_min, self.body_pt, self.body_pt_min)
+        self.body_min = torch.minimum(self.body_min, clear)
+        self.body_hit_now = hit
         terms = {
             "progress": c.rew_progress * shaping,
             "stage": c.rew_stage * (held.float() + lifted.float() + upright.float() + at.float()),
@@ -479,6 +520,7 @@ class FlowerEnv(DirectRLEnv):
             "joint_speed": c.rew_joint_speed * self.robot.data.joint_vel.torch[:, self.arm_ids].square().sum(-1),
             "joint_limit": c.rew_joint_limit * near_lim,
             "table": c.rew_table * (table - tip_low).clamp_min(0.0),
+            "body": c.rew_body * (c.body_clear - clear).clamp_min(0.0) + c.rew_body_hit * hit.float(),
             # keep the rose calm at the hand-over point: T14b/T15 reached it but the hand dithered at 0.16 m/s and
             # the head swung at 0.37 m/s, never 1 s still
             "still": c.rew_still * at_point.float() * (1.0 - torch.tanh(speed / c.still_scale)),
@@ -512,6 +554,8 @@ class FlowerEnv(DirectRLEnv):
         # stage 1 ends at the first hand-over (learn that first); later stages go on (rethrow and pick again)
         first_only = self.given_now if self.stage == 1 else torch.zeros_like(self.given_now)
         done = self.off_now | self.bad_now | first_only
+        if self.cfg.body_hit_ends:
+            done = done | (self.body_hit_now & ~self.bad_now)
         # a hand-over or a slip within an episode that goes on: handled here, before the next step
         self._mid_episode_events(~done)
         return done, time_out
@@ -635,6 +679,8 @@ class FlowerEnv(DirectRLEnv):
             log["Metrics/drops_per_episode"] = float(self.drops[env_ids].mean())
             log["Metrics/off_table"] = float(self.off_now[env_ids].float().mean())
             log["Metrics/physics_restarts"] = float(self.bad_now[env_ids].float().sum())
+            log["Metrics/body_hit"] = float(self.body_hit_now[env_ids].float().mean())
+            log["Metrics/body_clear_min"] = float(self.body_min[env_ids].mean())
             log["Curriculum/stage"] = float(self.stage)
             log["Metrics/closest_upright_to_offer_m"] = float(self.best_offer[env_ids].clamp(max=1.0).mean())
             for k, s in self.sums.items():
@@ -653,6 +699,13 @@ class FlowerEnv(DirectRLEnv):
         self.min_dist[env_ids] = 9.0
         self.ever_held[env_ids] = False
         self.up_s[env_ids] = 0.0
+        self.body_min_done[env_ids] = self.body_min[env_ids]
+        self.body_pt_done[env_ids] = self.body_pt_min[env_ids]
+        self.body_min[env_ids] = 9.0
+        self.pick_tilt[env_ids] = -1.0
+        self.pick_r[env_ids] = -1.0
+        self.drop_eps[env_ids] = False
+        self.given_after_drop[env_ids] = False
         for t in (self.near_n, self.near_still_n, self.near_v, self.near_w, self.near_tv, self.near_hw, self.near_rw,
                   self.held_pos, self.held_neg, self.up_pos, self.up_neg):
             t[env_ids] = 0.0
