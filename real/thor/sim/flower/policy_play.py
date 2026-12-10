@@ -59,9 +59,15 @@ class MjKin:
 
 
 class Play:
-    def __init__(self, onnx, seed, cam_scale=1.0, slips=0.0):
+    def __init__(self, onnx, seed, cam_scale=1.0, slips=0.0, dt=0.002, pad_solref=None):
         self.m = mujoco.MjModel.from_xml_path(str(build.OUT))
-        self.m.opt.timestep = 0.002
+        self.m.opt.timestep = dt
+        if pad_solref:
+            # stiffer finger pads (MuJoCo raises a contact time constant below 2 x timestep to 2 x timestep, so a
+            # smaller dt is needed for it): at dt 0.002 the 10 N pinch sank 1.5 mm per side into the 4.4 mm stalk
+            for g in range(self.m.ngeom):
+                if self.m.geom(g).name in ("pad_l", "pad_r") or self.m.geom_bodyid[g] == self.m.body("rose").id:
+                    self.m.geom_solref[g] = (pad_solref, 1.0)
         self.d = mujoco.MjData(self.m)
         m = self.m
         a = m.actuator("gripper").id
@@ -198,7 +204,8 @@ class Play:
         J = np.vstack([jp[:, self.arm_dof], w * jr[:, self.arm_dof]])
         e = np.concatenate([e_p, w * e_r])
         dq = J.T @ np.linalg.solve(J @ J.T + 0.05 ** 2 * np.eye(6), e)
-        dq = np.clip(dq, -0.02, 0.02)                     # x 0.1 x 500 Hz: 1 rad/s, as in Isaac
+        lim = 0.02 * m.opt.timestep / 0.002
+        dq = np.clip(dq, -lim, lim)                       # x 0.1 per step: 1 rad/s, as in Isaac
         q = d.qpos[self.arm_adr]
         self.arm_goal = np.clip(np.clip(self.arm_goal + 0.1 * dq, q - 0.1, q + 0.1), self.lim[:, 0], self.lim[:, 1])
         d.ctrl[self.arm_act] = self.arm_goal
@@ -288,8 +295,10 @@ def main():
     ap.add_argument("--video", default=None)
     ap.add_argument("--cam-scale", type=float, default=1.0)
     ap.add_argument("--slips", type=float, default=0.35)
+    ap.add_argument("--dt", type=float, default=0.002, help="physics step (s)")
+    ap.add_argument("--pad-solref", type=float, default=None, help="contact time constant of the pads and the rose")
     a = ap.parse_args()
-    play = Play(a.onnx, a.seed, a.cam_scale, a.slips)
+    play = Play(a.onnx, a.seed, a.cam_scale, a.slips, a.dt, a.pad_solref)
     renderer, frames = None, None
     if a.video:
         renderer = mujoco.Renderer(play.m, 720, 1280)
