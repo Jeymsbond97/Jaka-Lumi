@@ -185,6 +185,9 @@ LINE_MM_S = 60.0 if FAST else 25.0           # straight moves in the air, empty 
 APPROACH_MM_S = 25.0         # "align" down to "hover", the last approach to the stalk: slow in both modes
 DESCEND_MM_S = 8.0           # the last HOVER_MM down to the stalk and the first lift: slow in both modes
 HOLD_MM_S = 30.0 if FAST else 10.0           # straight moves with the rose in the hand (above the first lift)
+ALIGN_ONE_VIEW = FAST        # the first align view already within ALIGN_GATE_MM and ALIGN_ONE_VIEW_DEG: corrected on
+ALIGN_ONE_VIEW_DEG = 2.0     # the way down to "hover", no second view (it found 0.0-0.3 mm every time). The stalk line
+                             # of the gap view at "hover" is then the second view: within ALIGN_GATE_MM of the grasp point
 KEEP_WRIST_CAM = FAST         # the wrist camera open for the whole run (opened and closed for every picture: 3.3 s
                              # each, 8+ pictures a round), its focus changed in place (0.8 s)
 HOLD_PERCENT = 70.0 if FAST else 50.0        # joint moves with the rose in the hand (up to head-up, to the offer, back):
@@ -1044,6 +1047,13 @@ def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None
                     p = _candidate(rose, along, u, lean_s, plane, start, offer, notes, clear)
                     if p is not None:
                         yield p
+
+
+def _turn_deg(plan, line):
+    """deg between the hand's stalk axis in `plan` and a stalk line (p, d) on the table."""
+    u = np.asarray(plan.u, float)[:2]
+    u = u / np.linalg.norm(u)
+    return math.degrees(math.acos(min(1.0, abs(float(np.asarray(line[1], float)[:2] @ u)))))
 
 
 def _best(gen, every=False):
@@ -2018,10 +2028,11 @@ class FlowerSkill:
         plan.joints.update({r[0]: r[2] for r in rows})
         return plan
 
-    def _centre_on_gap(self, plan):
+    def _centre_on_gap(self, plan, agree_mm=None):
         """At "hover" (HOVER_MM over the stalk, both finger tips and the stalk in one wrist picture, near the same
         depth): the stalk against the finger gap's centre the camera sees, the hand moved across onto it. mm it was
-        off, None when the camera sees no gap or no stalk (the grasp as planned); _Relook when it is too far off."""
+        off, None when the camera sees no gap or no stalk (the grasp as planned); _Relook when it is too far off, or
+        (`agree_mm`: this view checks the align view) when the stalk line lies further than that from the grasp point."""
         img = self.robot.wrist_image("table")
         self.robot.save_look(img, "gap")
         pose = self.robot.tcp()
@@ -2032,6 +2043,12 @@ class FlowerSkill:
                 "the grasp as planned")
             return None
         p, d = line
+        if agree_mm is not None:
+            v = plan.point[:2] - p
+            across = abs(float(d[0] * v[1] - d[1] * v[0]))
+            log(f"over the stalk: it lies {across:.1f} mm from the grasp point the align view gave")
+            if across > agree_mm:
+                raise _Relook("the wrist camera over the stalk does not agree with the align view")
         g = np.asarray(_get(gap, "centre"), float)[:2]
         shift = p + float((g - p) @ d) * d - g
         off = float(np.linalg.norm(shift))
@@ -2178,12 +2195,9 @@ class FlowerSkill:
         v = plan.point[:2] - p
         return abs(float(d[0] * v[1] - d[1] * v[0])), line
 
-    def _pick_once(self, plan):
-        """At "align": find the stalk, correct onto it, check again from the corrected pose (the hard gate: the stalk
-        within ALIGN_GATE_MM across the fingers, one more correction, else look again), down, close, lift, look
-        between the fingers. True when held (then at the last waypoint); False when missed (the hand at "lift")."""
-        self.robot.open()                                   # never down onto the stalk with closed fingers
-        off, line = self._off_across(plan)
+    def _align_views(self, plan, line):
+        """Corrected onto the stalk `line` seen at "align" and looked at again from there, up to ALIGN_FIXES more
+        times; _Relook unless the stalk is then within ALIGN_GATE_MM across the fingers."""
         for k in range(ALIGN_FIXES + 1):
             if line is None:
                 raise _Relook("the wrist camera does not see the stalk")
@@ -2196,6 +2210,19 @@ class FlowerSkill:
                 break
         else:
             raise _Relook("the stalk stays more than 3 mm off across the fingers")
+
+    def _pick_once(self, plan):
+        """At "align": find the stalk, correct onto it, check again from the corrected pose (the hard gate: the stalk
+        within ALIGN_GATE_MM across the fingers, one more correction, else look again), down, close, lift, look
+        between the fingers. True when held (then at the last waypoint); False when missed (the hand at "lift")."""
+        self.robot.open()                                   # never down onto the stalk with closed fingers
+        off, line = self._off_across(plan)
+        one = ALIGN_ONE_VIEW and line is not None and off <= ALIGN_GATE_MM and _turn_deg(plan, line) <= ALIGN_ONE_VIEW_DEG
+        if one:
+            self._fix(plan, line)
+            log("wrist camera: within the gate from the first view, corrected on the way down to hover")
+        else:
+            self._align_views(plan, line)
         img, pose = self._stalk_view
         s = self.eyes.leaf_near(img, pose, self.plane, plan.point[:2], plan.head_sign * plan.u[:2])
         if s is not None:                                   # leaves this near: grasp nearer the free end
@@ -2203,7 +2230,11 @@ class FlowerSkill:
             raise _Relook(f"a leaf {s:+.0f} mm along the stalk from the grasp spot: grasps up to "
                           f"{self.max_along:.0f} mm from the free end")
         self.robot.move_line(plan.pose("hover"), APPROACH_MM_S)
-        self._centre_on_gap(plan)
+        if self._centre_on_gap(plan, agree_mm=ALIGN_GATE_MM if one else None) is None and one:
+            off, _ = self._off_across(plan)                 # no gap view: the second view is the stalk from here
+            log("wrist camera over the stalk: " + ("no stalk" if off is None else f"{off:.1f} mm across the fingers"))
+            if off is None or off > ALIGN_GATE_MM:
+                raise _Relook("the second view does not find the stalk between the fingers")
         g = self._grasp_pose(plan)
         t = tips_of(g)
         log(f"grasp depth: tips {t[2] - table_z(t[0], t[1], self.plane):.1f} mm over the table "

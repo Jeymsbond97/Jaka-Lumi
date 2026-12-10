@@ -1386,7 +1386,7 @@ def test_the_hand_centres_the_finger_gap_on_the_stalk(fast):
 def test_a_stalk_far_outside_the_gap_is_looked_at_again(fast):
     w = World(NEAR, people=[0.0])
     w.gap_err = 9.0                                      # the stalk would not be between the fingers at all
-    out, robot = run_skill(w, stop_after=("move", 60))
+    out, robot = run_skill(w, stop_after=("move", 24))
     assert not any(c[0] == "close" for c in robot.calls)
 
 
@@ -1486,6 +1486,7 @@ def test_fast_false_is_the_slow_mode():
     assert (slow.JOINT_SPEED, slow.LINE_MM_S, slow.HOLD_MM_S, slow.HOLD_PERCENT) == ("slow", 25.0, 10.0, 50.0)
     assert (slow.APPROACH_MM_S, slow.DESCEND_MM_S, slow.SPEED_CAP_PERCENT) == (25.0, 8.0, 100.0)
     assert slow.KEEP_WRIST_CAM is False
+    assert slow.ALIGN_ONE_VIEW is False
 
 
 def test_fast_is_slow_near_the_table():
@@ -1565,3 +1566,24 @@ def test_the_wrist_camera_is_let_go_at_the_end(fast):
     robot.close_cameras = lambda: closed.append(True)
     flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
     assert closed == [True]
+
+
+def test_one_align_view_when_the_first_is_within_the_gate(fast, monkeypatch):
+    w = World(NEAR, people=[0.0])
+    w.gap_err = 0.0                                     # the gap view at "hover" sees the stalk in the gap
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and robot.saved.count("stalk") == 1 and "gap" in robot.saved
+    monkeypatch.setattr(flower, "ALIGN_ONE_VIEW", False)                   # FAST=False: the second view as before
+    flower.state.update(given=0)
+    w = World(NEAR, people=[0.0])
+    w.gap_err = 0.0
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and robot.saved.count("stalk") == 2
+
+
+def test_one_align_view_needs_the_gap_view_to_agree(fast):
+    w = World(NEAR, people=[0.0])
+    w.gap_err = 0.0
+    w.stalk_shift = flower.ALIGN_GATE_MM + 1.0          # the view over the stalk 4 mm across from the align view
+    out, robot = run_skill(w, stop_after=("move", 24))
+    assert flower.ALIGN_ONE_VIEW and not any(c[0] == "close" for c in robot.calls)
