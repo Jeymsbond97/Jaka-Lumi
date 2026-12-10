@@ -1234,10 +1234,12 @@ def test_no_grasp_near_the_leaves(fast):
     assert flower.GRIP_BAND_MM[1] <= 240.0 and flower.GRIP_MM[1] <= 240.0
 
 
-def test_leaf_seen_in_the_real_frame():
+def test_leaf_seen_in_the_real_frame(monkeypatch):
     path = Path(__file__).resolve().parent / "data" / "flower_leaf_134820.jpg"   # git-ignored: logs/flower_looks/
-    if not path.exists():
-        pytest.skip("no tests/data/flower_leaf_134820.jpg on this copy")
+    cal = flower.ROOT / "data" / "wrist_cam_calib_1209.json"     # the calibration the skill used at 13:48 (local)
+    if not path.exists() or not cal.exists():
+        pytest.skip("no tests/data/flower_leaf_134820.jpg or data/wrist_cam_calib_1209.json on this copy")
+    monkeypatch.setattr(flower, "WRIST_CALIB", cal)
     import cv2
     plane = (np.array(REAL_TABLE["point"]), np.array(REAL_TABLE["normal"]))
     r = flower.Rose(np.array([382.0, 279.0, -322.0]), np.array([-57.0, 249.0, -322.0]))
@@ -1412,7 +1414,7 @@ def test_given_counts_when_stop_comes_during_the_look_after(fast, monkeypatch):
 
     def torso(self):                                     # STOP pressed during the look after the release (15:27)
         out = seen(self)
-        if self.counts["torso"] == 2:
+        if flower.WELCOME in self.said:
             skills._cancel.set()
             skills._go_on()
         return out
