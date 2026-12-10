@@ -99,7 +99,7 @@ class Play:
     # ---------- the scene ----------
     def spawn_rose(self, drop=(0.01, 0.10)):
         rng = self.rng
-        tc, th = np.array(build.TABLE_C), np.array(build.TABLE_HALF[:2]) - 0.02
+        tc, th = np.array(build.TABLE_C), np.array(build.TABLE_HALF[:2]) - 0.06   # as the Isaac spawn_margin
         # draw until the whole rose lies on the table: near the table's front edge neither direction may fit, and a
         # clipped free end then left the head hanging over the edge (the rose fell off before the first move)
         for _ in range(100):
@@ -239,6 +239,7 @@ class Play:
         h_prev = None
         picks = slips = 0
         was_held = False
+        min_dist, ever_held, best, off = 9.0, False, 9.0, False      # for the failure breakdown
         n_sub = int(round(DT_POLICY / self.m.opt.timestep))
         offer = self.pol.offer_point(self.bearing, self.pdist, build.TABLE_Z)
         for k in range(int(seconds / DT_POLICY)):
@@ -258,10 +259,17 @@ class Play:
                 renderer.update_scene(self.d, camera="overview")
                 frames.append(renderer.render())
             f, h = self.rose_ends()
-            if min(f[2], h[2] - R.HEAD_R) < build.TABLE_Z - 0.04:
-                break                                    # off the table
             held, ax, c = self.held()
+            if min(f[2], h[2] - R.HEAD_R) < build.TABLE_Z - 0.04 and not held:
+                off = True
+                break                                    # off the table (held past the edge is fine, as in Isaac)
             tcp = self.d.site_xpos[self.tcp]
+            Rg_ = self.d.site_xmat[self.tcp].reshape(3, 3)
+            fc, _ = seg_closest(c, tcp - 0.042 * Rg_[:, 2], tcp + 0.003 * Rg_[:, 2])
+            min_dist = min(min_dist, float(np.linalg.norm(c - fc)))
+            ever_held |= bool(held)
+            if held and ax[2] > math.cos(math.radians(25)):
+                best = min(best, float(np.linalg.norm(tcp - offer)))
             # the head speed over the last policy step (as the Isaac task: still = head slower than 0.10 m/s)
             v = np.linalg.norm(h - h_prev) / DT_POLICY if h_prev is not None else 1.0
             h_prev = h.copy()
@@ -282,7 +290,21 @@ class Play:
                 self.spawn_rose(drop=(0.04, 0.15))
                 self.slip_armed = self.rng.random() < self.slips
                 mujoco.mj_forward(self.m, self.d)
-        return {"given": given, "first": first, "picks": picks, "slips": slips}
+        return {"given": given, "first": first, "picks": picks, "slips": slips, "min_dist": min_dist,
+                "ever_held": ever_held, "best": best, "off": off}
+
+
+def failure(r):
+    """Why an episode without a hand-over failed (the same classes as the Isaac evaluation)."""
+    if r["given"] > 0:
+        return None
+    if r["off"]:
+        return "off the table"
+    if not r["ever_held"]:
+        return "never near the stalk (>30 mm)" if r["min_dist"] > 0.03 else "near the stalk, never held"
+    if r["best"] >= 9:
+        return "held, never head-up"
+    return "head-up, never within 50 mm of the point" if r["best"] > 0.05 else "at the point, not still long enough"
 
 
 def wilson(k, n, z=1.96):
@@ -328,6 +350,12 @@ def main():
           f"hand-overs per {a.seconds:.0f} s episode {sum(x['given'] for x in res) / n:.2f}, picks {sum(x['picks'] for x in res) / n:.2f}, "
           f"slips {sum(x['slips'] for x in res) / n:.2f}; mean time to the first {np.mean(firsts) if firsts else float('nan'):.1f} s",
           flush=True)
+    fails = {}
+    for x in res:
+        k = failure(x)
+        if k:
+            fails[k] = fails.get(k, 0) + 1
+    print("failed episodes: " + ", ".join(f"{k} {v}" for k, v in fails.items()), flush=True)
     if a.video and frames:
         import imageio.v2 as imageio
         imageio.mimsave(a.video, frames, fps=10, quality=7)

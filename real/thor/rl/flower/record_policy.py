@@ -146,6 +146,8 @@ def main():
             given, picks, slips, drops = env.given.clone(), env.picks.clone(), env.slips.clone(), env.drops.clone()
             first = env.first_given_step.clone()
             best = env.best_offer.clone()
+            mind, ever, bear = env.min_dist.clone(), env.ever_held.clone(), env.bearing.clone()
+            sfh = env.spawn_fh.clone()
             rel = env.best_rel.clone()
             diag = torch.stack([env.near_n, env.near_still_n, env.near_v, env.streak_max.float(), env.near_w, env.near_tv, env.near_hw, env.near_rw,
                                 env.held_pos, env.held_neg, env.up_pos, env.up_neg], -1).clone()
@@ -171,6 +173,28 @@ def main():
                 first = torch.where((first < 0) & given_now, length, first)  # stage 1: this step
                 ok = first[take] >= 0
                 tot["t_first"] += float((first[take][ok].float() * env.step_dt).sum())
+                # why a failed episode failed (first that applies)
+                fail = (g <= 0)
+                off_t = env.off_now[take]
+                cats = {"off the table, held": fail & off_t & env.off_held_now[take],
+                        "off the table, dropped after a pick": fail & off_t & ~env.off_held_now[take] & ever[take],
+                        "off the table, never held": fail & off_t & ~env.off_held_now[take] & ~ever[take],
+                        "never near the stalk (>30 mm)": fail & ~off_t & ~ever[take] & (mind[take] > 0.03),
+                        "near the stalk, never held": fail & ~off_t & ~ever[take] & (mind[take] <= 0.03),
+                        "held, never head-up": fail & ~off_t & ever[take] & (best[take] >= 9),
+                        "head-up, never within 50 mm of the point": fail & ~off_t & (best[take] < 9) & (best[take] > env.cfg.offer_tol),
+                        "at the point, not still long enough": fail & ~off_t & (best[take] <= env.cfg.offer_tol)}
+                far_up = cats["head-up, never within 50 mm of the point"]
+                tot.setdefault("far_up", []).extend(zip(best[take][far_up].tolist(),
+                                                        torch.rad2deg(bear[take][far_up]).tolist()))
+                tot.setdefault("far_rel", []).extend((1000 * rel[take][far_up]).round().int().tolist())
+                offk = fail & off_t
+                early = offk & ~ever[take] & (length[take] * env.step_dt < 3.0)
+                tot.setdefault("off_early", []).extend((1000 * sfh[take][early]).round().int().tolist())
+                tot.setdefault("off_t", []).extend((length[take][offk].float() * env.step_dt).tolist())
+                for k_, v_ in cats.items():
+                    tot.setdefault("fail", {}).setdefault(k_, 0)
+                    tot["fail"][k_] += int(v_.sum())
                 se = slips[take] > 0
                 tot["slip_eps"] += int(se.sum())
                 tot["repick_after_slip"] += int((se & (g > 0)).sum())
@@ -186,6 +210,20 @@ def main():
                f"over after a re-pick {tot['repick_after_slip']}; head up in {sum(b < 9 for b in tot.get('best', []))} "
                f"episodes, closest to the hand-over point then (median) "
                f"{1000 * sorted([b for b in tot.get('best', []) if b < 9] or [float('nan')])[len([b for b in tot.get('best', []) if b < 9]) // 2]:.0f} mm")
+        if tot.get("fail"):
+            msg += "; failed episodes: " + ", ".join(f"{k_} {v_}" for k_, v_ in tot["fail"].items())
+        if tot.get("far_up"):
+            import numpy as np
+            fu = np.array(tot["far_up"])
+            msg += (f"; head-up but far: closest (mm) median {1000 * np.median(fu[:, 0]):.0f}, person bearing (deg) "
+                    f"{np.round(np.sort(fu[:, 1])).astype(int).tolist()}")
+        if tot.get("off_t"):
+            import numpy as np
+            msg += f"; off the table after (s) {np.round(np.sort(np.array(tot['off_t'])), 1).tolist()}"
+        if tot.get("far_rel"):
+            msg += f"; head-up but far: the hand then relative to the point (mm) {tot['far_rel']}"
+        if tot.get("off_early"):
+            msg += f"; off the table within 3 s untouched, dropped at (free x y, head x y mm) {tot['off_early']}"
         if tot.get("rel"):
             import numpy as np
             r = np.array(tot["rel"]) * 1000
