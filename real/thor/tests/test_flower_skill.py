@@ -18,6 +18,7 @@ import no_robot                                     # noqa: F401,E402  any conne
 from manipulation import flower, skills             # noqa: E402
 from robot import kinematics, motion                # noqa: E402
 from vision import calib                            # noqa: E402
+from vision import flower as vision_flower           # noqa: E402  its LOOK_JOINTS suit the wrist calibration
 
 TABLE = -324.0
 PLANE = (np.array([125.0, 350.0, TABLE]), np.array([0.0, 0.0, 1.0]))
@@ -336,6 +337,8 @@ class FakeRobot:
             self.w.rose = self.w.moved_at[1]
         if self.stop_after == ("torso", self.counts["torso"]):
             skills._cancel.set()
+        if self.counts["torso"] > TORSO_LOOKS_MAX:
+            skills._cancel.set()                         # a skill that keeps looking: STOP, the test fails, no hang
         if self.w.given and self.w.put_back is not None:
             self.w.put_back_in -= 1
             if self.w.put_back_in <= 0:
@@ -455,6 +458,9 @@ class FakeEyes:
             return None
         p = self.w.people.pop(0) if len(self.w.people) > 1 else self.w.people[0]
         return None if p is None else (p, p)
+
+
+TORSO_LOOKS_MAX = 300                              # no test looks this often
 
 
 def run_skill(world, heard=(), stop_after=None, method="planned"):
@@ -578,7 +584,6 @@ def test_rl_method_uses_the_policy_grasp(fast, monkeypatch):
 def test_wrist_camera_finds_it_near(fast):
     w = World(NEAR, people=[0.0])
     w.torso_sees = False                                  # too near for the torso camera
-    from vision import flower as vision_flower
     w.look_joints = list(vision_flower.LOOK_JOINTS)       # for the robot's wrist calibration (data/wrist_cam_calib.json)
     out, robot = run_skill(w, heard=["thank you"], stop_after=("torso", 30))    # a look that does not pass: no hang
     assert out["given"] == 1
@@ -985,7 +990,7 @@ def test_no_resend_after_stop(monkeypatch):
 def test_wrist_look_pictures_are_kept(fast, monkeypatch, tmp_path):
     w = World(NEAR, people=[0.0])
     w.torso_sees = False
-    w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]
+    w.look_joints = list(vision_flower.LOOK_JOINTS)
     out, robot = run_skill(w, heard=["thank you"])
     assert "look" in robot.saved and "stalk" in robot.saved
     monkeypatch.setattr(flower, "LOOKS_DIR", tmp_path / "flower_looks")
@@ -998,7 +1003,7 @@ def test_wrist_look_pictures_are_kept(fast, monkeypatch, tmp_path):
 def _unoriented_world():
     w = World(NEAR, people=[0.0])
     w.torso_sees, w.unoriented = False, True
-    w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]
+    w.look_joints = list(vision_flower.LOOK_JOINTS)
     return w
 
 
@@ -1206,7 +1211,7 @@ def test_no_plan_again_until_the_rose_is_moved(fast, monkeypatch):
 def test_waits_at_the_look_pose_while_the_rose_lies_out_of_reach(fast):
     w = World(FAR, people=[0.0])
     w.torso_sees = False                                 # seen from the wrist look only (as at 12:53)
-    w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]
+    w.look_joints = list(vision_flower.LOOK_JOINTS)
     w.moved_after_waits = (3, NEAR)
     robot = FakeRobot(w, ["thank you"], stop_after=("move", 60))     # a trip at every look would go on: STOP
     flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
@@ -1394,7 +1399,6 @@ def test_the_head_side_rule_is_logged(fast, monkeypatch):
     assert flower.head_rule({**est, "head_seen": True, "notes": []}) == "the head seen"
     w = World(NEAR, people=[0.0])
     w.torso_sees = False                                 # the wrist camera's look
-    from vision import flower as vision_flower
     w.look_joints = list(vision_flower.LOOK_JOINTS)
     monkeypatch.setattr(FakeEyes, "rose_wrist", lambda self, img, pose, plane: est if self.w.rose is not None else None)
     run_skill(w, heard=["thank you"], stop_after=("torso", 30))
