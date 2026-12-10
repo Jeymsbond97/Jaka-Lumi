@@ -1155,7 +1155,7 @@ def test_waits_at_the_look_pose_while_the_rose_lies_out_of_reach(fast):
     w.torso_sees = False                                 # seen from the wrist look only (as at 12:53)
     w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]
     w.moved_after_waits = (3, NEAR)
-    robot = FakeRobot(w, ["thank you"], stop_after=("move", 300))    # a trip at every look would go on: STOP
+    robot = FakeRobot(w, ["thank you"], stop_after=("move", 60))     # a trip at every look would go on: STOP
     flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
     asked = [k for line, k in robot.said_calls if line == flower.CLOSER]
     assert len(asked) == 1 and w.given == 1
