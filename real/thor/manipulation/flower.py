@@ -120,6 +120,8 @@ END_LOOK_HALF_MM = 90.0      # ... with this much table around that point in the
 NEAR_LOOK_HALF_MM = 110.0    # after a miss or a put-back the wrist looks from where the arm is (over the last grasp
                              # spot), then a little higher with this much table around that spot (tips ~250 mm over
                              # it), and only then the full look from home
+LYING_Z_MM = 30.0            # a rose the torso camera sees counts as lying on the table with both ends this near it ...
+LYING_LENGTH = 0.6           # ... and at least this much of ROSE_MM long seen from above (a held one hangs upright)
 TAIL_CLEAR_MM = 40.0         # the stalk's free end (it hangs below the hand once upright) this far above the table
 RAISE_HIGHER_MM = (60.0, 120.0)   # "raise" this much higher next when no upright offer is clear from the full height
 RAISE_MM = (220.0, 180.0, 140.0)   # tips over the table at "raise" when the full height (along + TAIL_CLEAR_MM + 15 mm,
@@ -2702,8 +2704,7 @@ class FlowerSkill:
         self.robot.move_joints(jo, **_hold(plan))           # head up: slow, the wrist turns gradually
         held = self._held(plan, "offer", offer=True)
         if held is not True:                                # never offered on a drop or a guess
-            self._not_held(plan, held, jo)
-            return None
+            return self._not_held(plan, held, jo)
         if self._head_check(plan, "offer") == "other":     # never offered head-down
             log("the head hangs below the hand: not offered, the rose back on the table")
             self._phase("putting_back")
@@ -2761,8 +2762,11 @@ class FlowerSkill:
 
     def _not_held(self, plan, held, jo=None):
         """_held() said False (the stalk seen lying on the table, or the hand clearly empty: open right here, look
-        again) or None (can't tell, it might be holding it: the rose back down on the table) at "raise" or, with `jo`,
-        at the offer."""
+        again) or None (can't tell) at "raise" or, with `jo`, at the offer. At the offer: the arm in to "raise" (still
+        closed), the waist to the front and the torso camera's look at the table: a whole rose lying there means the
+        hand is empty, so it opens there, high over the table, and that rose is returned to be planned straight away
+        (no trip down to the old grasp spot). Only when the rose is not seen lying (it might still be holding it) is it
+        put back down at the grasp spot. Returns the rose seen lying, or None."""
         if held is False:
             state["drops"] += 1
             log("dropped on the way up: open right here and look again")
@@ -2770,17 +2774,48 @@ class FlowerSkill:
             self._go_deeper()
             if jo is None:                                  # over the grasp spot: look again from here
                 self.near = plan.point[:2].copy()
-            else:
-                self._back_home(jo)
+                self._failed("dropped")
+                return None
+            self._back_home(jo)
             self._failed("dropped")
-            return
-        log("the wrist camera can't tell whether it is held: putting it back on the table")
+            return self._lying_rose("the hand is empty")
         if jo is not None:
-            self._phase("putting_back")
-            self._to_raise(plan, jo, NO_SURE)
+            self._to_raise(plan, jo, NO_SURE)               # closed, slowly: it might still be holding it
+            r = self._lying_rose("can't tell whether it is held")
+            if r is not None:
+                state["drops"] += 1
+                log("the rose lies on the table, so the hand is empty: open here, high over the table, and plan "
+                    "the rose where it lies now")
+                self.robot.open()
+                self._go_deeper()
+                self._failed("dropped")
+                return r
+        log("the wrist camera can't tell whether it is held: putting it back on the table")
+        self._phase("putting_back")
         self._put_back(plan)
         self.near = plan.point[:2].copy()
         self._failed("can't tell whether it is held")
+        return None
+
+    def _lying_rose(self, why):
+        """The torso camera's rose when it lies whole on the table (both ends within LYING_Z_MM of the table, at
+        least LYING_LENGTH of ROSE_MM long, in the table area), else None; logged with `why`."""
+        frame, depth = self.robot.torso()
+        if depth is None:
+            log(f"{why}: no torso depth, the table not checked")
+            return None
+        r = self._on_table(as_rose(self.eyes.rose_torso(frame, depth, self.plane)), "torso")
+        if r is not None:
+            off = max(abs(float(p[2]) - table_z(p[0], p[1], self.plane)) for p in (r.free, r.head))
+            if off > LYING_Z_MM or float(np.linalg.norm((r.head - r.free)[:2])) < LYING_LENGTH * ROSE_MM:
+                r = None
+        if r is None:
+            log(f"{why}: the torso camera sees no rose lying on the table")
+            return None
+        log(f"{why}: the torso camera sees the rose lying on the table, free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
+            f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
+        self.seen_from = "the torso camera"
+        return r
 
     def _waist_why(self, bearing, held=None, plane=True):
         """None when the waist may turn as Robot.turn_to(bearing) would (WAIST_MAX_DEG at most) with the arm where it

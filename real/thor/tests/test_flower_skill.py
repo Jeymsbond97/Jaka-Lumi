@@ -1707,3 +1707,43 @@ def test_the_waist_does_not_turn_with_the_hand_low_over_the_table():
     p = cached_choose(NEAR, PLANE, HOME)
     assert flower.waist_turn_check(p.joints["raise"], 0.0, 30.0, PLANE) is None
     assert "table" in flower.waist_turn_check(p.joints["grasp"], 0.0, 30.0, PLANE)
+
+
+# ---------- owner, 2026-12-10 17:13: after a drop the arm went down to the old grasp spot closed ----------
+ELSEWHERE = rose((60.0, 300.0), (500.0, 330.0))           # where the dropped rose lands
+
+
+def _drop_lands_elsewhere(w, monkeypatch, hide=False):
+    w.tilted_below_mm = 1e4                              # in_hand() never says yes
+    w.drop_at_offer = 1
+    seen = FakeEyes.stalk_wrist
+    monkeypatch.setattr(FakeEyes, "stalk_wrist", lambda self, *a, **k: None if flower.state["phase"] == "turning"
+                        else seen(self, *a, **k))        # from the offer the table is out of view
+    monkeypatch.setattr(FakeEyes, "head_up", lambda self, frame, depth, centre: True if self.w.held else None)
+                                                         # after the drop the torso camera can't tell up there
+    move = FakeRobot.move_joints
+
+    def moved(self, *a, **k):
+        before = self.w.drop_at_offer
+        move(self, *a, **k)
+        if before and not self.w.drop_at_offer:
+            self.w.rose = self.w.picked = ELSEWHERE
+            self.w.torso_sees = not hide
+    monkeypatch.setattr(FakeRobot, "move_joints", moved)
+
+
+def test_a_rose_dropped_elsewhere_is_picked_where_it_lies(fast, monkeypatch):
+    w = World(NEAR, people=[0.0])
+    _drop_lands_elsewhere(w, monkeypatch)
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["drops"] == 1 and out["given"] == 1 and out["picks"] == 2
+    assert not any(ph == "putting_back" for ph, _ in robot.open_at)   # opened high, not carried down closed
+    ups = [z for ph, z in robot.open_at if ph == "turning"]
+    assert ups and min(ups) > TABLE + 100.0              # the open after the drop: up over the table
+
+
+def test_a_rose_not_seen_lying_is_still_put_back(fast, monkeypatch):
+    w = World(NEAR, people=[0.0])
+    _drop_lands_elsewhere(w, monkeypatch, hide=True)     # not seen lying: it might still be in the hand
+    out, robot = run_skill(w, stop_after=("close", 2))
+    assert any(ph == "putting_back" for ph, _ in robot.open_at)
