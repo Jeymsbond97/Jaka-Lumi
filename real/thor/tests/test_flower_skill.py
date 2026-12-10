@@ -213,6 +213,7 @@ class FakeRobot:
         self.open_at = []                                # (phase, tips z) at every open
         self.close_z = []                                # tips over the table at every close
         self.joint_moves = []                            # (rose in the hand, holding) of every joint move
+        self.saved = []                                  # tags of the wrist pictures kept
 
     def _count(self, kind):
         self.counts[kind] = self.counts.get(kind, 0) + 1
@@ -300,6 +301,9 @@ class FakeRobot:
 
     def wrist_image(self, focus):
         return focus
+
+    def save_look(self, img, tag):
+        self.saved.append(tag)
 
     def torso(self):
         self.counts["torso"] = self.counts.get("torso", 0) + 1
@@ -892,3 +896,16 @@ def test_no_resend_after_stop(monkeypatch):
     with pytest.raises(ConnectionError):
         flower.Robot().move_joints([v + 10.0 for v in HOME])
     assert len(arm.sent) == 1
+
+
+
+def test_wrist_look_pictures_are_kept(fast, monkeypatch, tmp_path):
+    w = World(NEAR, people=[0.0])
+    w.torso_sees = False
+    w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]
+    out, robot = run_skill(w, heard=["thank you"])
+    assert "look" in robot.saved and "stalk" in robot.saved
+    monkeypatch.setattr(flower, "LOOKS_DIR", tmp_path / "flower_looks")
+    flower.Robot().save_look(np.zeros((8, 8, 3), np.uint8), "look")
+    files = list((tmp_path / "flower_looks").glob("*_look.jpg"))
+    assert len(files) == 1 and files[0].name[:8].isdigit()

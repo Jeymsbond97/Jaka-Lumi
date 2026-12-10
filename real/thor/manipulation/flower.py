@@ -54,6 +54,7 @@ from vision import calib
 ROOT = Path(__file__).resolve().parents[1]
 TABLE_FILE = ROOT / "data" / "flower_table.json"      # the taught table plane (`table`), local
 WRIST_CALIB = ROOT / "data" / "wrist_cam_calib.json"  # the wrist camera on the flange (vision/wrist_calib.py), local
+LOOKS_DIR = ROOT / "logs" / "flower_looks"             # every wrist look picture, time in the name (local, git-ignored)
 HOVER_FILE = ROOT / "data" / "flower_hover_ok.json"   # `hover` passed with the owner's yes (FIRST_TEST needs it), local
 
 # ---------- the hand and the rose (measured by the owner, docs/private/flower/PLAN.md) ----------
@@ -1096,6 +1097,17 @@ class Robot:
         with wrist_cam.WristCam(focus) as cam:
             return cam.read()
 
+    def save_look(self, img, tag):
+        """Keep a wrist look picture in LOOKS_DIR (for looking into a failure later); never fails the skill."""
+        try:
+            import cv2
+            LOOKS_DIR.mkdir(parents=True, exist_ok=True)
+            t = time.time()
+            name = time.strftime("%Y%m%d_%H%M%S", time.localtime(t)) + f"_{int(t * 1000) % 1000:03d}_{tag}.jpg"
+            cv2.imwrite(str(LOOKS_DIR / name), img)
+        except Exception as e:
+            log(f"look picture not saved: {e!r}")
+
     def torso(self):
         """(colour BGR, depth) of a torso frame taken after the last move."""
         import cv2
@@ -1405,6 +1417,7 @@ class FlowerSkill:
                 continue
             self.robot.move_joints(j)
             img = self.robot.wrist_image("table")
+            self.robot.save_look(img, "look")
             r = self._on_table(as_rose(self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)), "wrist")
             if r is not None:
                 log(f"seen by the wrist camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
@@ -1545,6 +1558,7 @@ class FlowerSkill:
         """mm the wrist camera's stalk line passes beside the planned grasp point (across the fingers), seen from the
         corrected "align" pose; None when it does not see the stalk."""
         img = self.robot.wrist_image("table")
+        self.robot.save_look(img, "stalk")
         line = _line_of(self.eyes.stalk_wrist(img, self.robot.tcp(), self.plane, hint=plan.point[:2]))
         if line is None:
             return None, None
