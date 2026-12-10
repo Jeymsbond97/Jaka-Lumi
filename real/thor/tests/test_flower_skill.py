@@ -1294,3 +1294,43 @@ def test_a_leaned_hover_is_kept_by_its_lean(monkeypatch):
     assert flower.lean_hover_ok(30.0) and flower.lean_hover_ok(-15.0) and flower.hover_ok()
     flower._keep_hover(15.0, False, 4.0)                 # the owner said no: that lean only
     assert flower.lean_hover_ok(30.0) and not flower.lean_hover_ok(15.0) and flower.hover_ok()
+
+
+# ---------- owner, 2026-12-10 14:00: a wider table teach, 4-5 touches near the edges ----------
+EDGE_5 = [[-250.0, 200.0, -326.0], [-150.0, 480.0, -324.5], [100.0, 560.0, -323.0], [330.0, 430.0, -323.4],
+          [300.0, 190.0, -324.6]]
+
+
+def _teach(monkeypatch, pts):
+    it = iter(pts)
+    monkeypatch.setattr("builtins.input", lambda *a: "")
+    monkeypatch.setattr(flower.motion, "tcp", lambda: [0.0, 0.0, 0.0, 180.0, 0.0, 0.0])
+    monkeypatch.setattr(flower, "tips_of", lambda pose: np.array(next(it), float))
+    flower.teach_table(len(pts))
+
+
+def test_the_table_from_five_touches(monkeypatch):
+    _teach(monkeypatch, EDGE_5)
+    point, normal = flower.table_plane()
+    assert max(abs(float((np.array(p) - point) @ normal)) for p in EDGE_5) < 1.0     # least squares through all 5
+    area = flower.table_touches()
+    assert len(area) == 5
+    assert flower.in_area((100.0, 520.0), area)          # past the old triangle's top vertex (y 393)
+    assert flower.outside_mm((100.0, 600.0), area) == pytest.approx(
+        flower.outside_mm((100.0, 600.0), area[[1, 2, 3]]), abs=30.0) and flower.outside_mm((100.0, 600.0), area) > 0
+    assert flower.outside_mm((0.0, 300.0), area) == 0.0
+
+
+def test_a_touch_off_the_others_plane_is_refused(monkeypatch):
+    pts = [list(p) for p in EDGE_5]
+    pts[2][2] += 6.0                                     # the tips not on the table there
+    flower.TABLE_FILE.unlink(missing_ok=True)
+    with pytest.raises(SystemExit, match="touch 3"):
+        _teach(monkeypatch, pts)
+    assert not flower.TABLE_FILE.exists()
+
+
+def test_the_hull_of_the_touches():
+    h = flower.hull([(0, 0), (10, 0), (10, 10), (0, 10), (5, 5)])          # the inner touch is no corner
+    assert len(h) == 4 and flower.in_area((5, 9), h) and not flower.in_area((5, 11), h)
+    assert flower.outside_mm((5, 13), h) == pytest.approx(3.0)

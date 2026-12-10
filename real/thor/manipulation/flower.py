@@ -2,8 +2,9 @@
 person, holds it out head-up and lets go when they say thank you (English or Korean). Then it looks again: a rose
 put back on the table (or dropped) is picked and offered again. It goes on until STOP.
 
-    python manipulation/flower.py table       # teach the table plane: the closed finger tips on the bare table at
-                                              # 3 places spread over the near zone, free drive, Enter each
+    python manipulation/flower.py table [n]   # teach the table plane: the closed finger tips on the bare table at
+                                              # n places (default 5, at least 3) near its edges, free drive, Enter
+                                              # each; the least-squares plane, the grasp area their convex hull
     python manipulation/flower.py plan        # dry run: look (cameras only, the arm does not move), the rose seen,
                                               # the grasp chosen with every waypoint and its joints
     python manipulation/flower.py hover       # the first live check: over the stalk, down to DRY_MM above it,
@@ -57,6 +58,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TABLE_FILE = ROOT / "data" / "flower_table.json"      # the taught table plane (`table`), local
 WRIST_CALIB = ROOT / "data" / "wrist_cam_calib.json"  # the wrist camera on the flange (vision/wrist_calib.py), local
 LOOKS_DIR = ROOT / "logs" / "flower_looks"             # every wrist look picture, time in the name (local, git-ignored)
+TABLE_TOUCHES = 5            # `table`: this many touches by default, near the table's edges (owner, 14:00: 3 left the
+                             # far roses outside the triangle)
+TABLE_FIT_MM = 2.0           # ... each at most this far off their least-squares plane, else touch again
 HOVER_FILE = ROOT / "data" / "flower_hover_ok.json"   # `hover` passed with the owner's yes (FIRST_TEST needs it), local
 LEAN_HOVER_FILE = ROOT / "data" / "flower_hover_lean_ok.json"   # `hover 15` / `hover 30` passed, by lean, local
 
@@ -128,7 +132,7 @@ SEEN_AREA = ((-500.0, 550.0), (200.0, 800.0))   # mm (x, y): a rose seen with an
                              # is not on the table (2026-12-10: a pink flower in the room seen at y 829); estimate, the
                              # table's far edge is not measured
 AREA_MARGIN_MM = 20.0
-AREA_REACH_MM = 150.0        # FIRST_TEST: a grasp point at most this far outside the touched table triangle (the plane
+AREA_REACH_MM = 150.0        # FIRST_TEST: a grasp point at most this far outside the touched table area (the plane
                              # is extrapolated there: 2026-12-10 12:53, the triangle's top vertex at y 393 left every
                              # rose further out unpicked) ...
 AREA_CLEAR_PER_MM = 0.5 / 150.0   # ... with the tips this much higher per mm outside it ...
@@ -181,7 +185,7 @@ WAIST_STEP_DEG = 10.0        # the waist turns in steps this big at most, STOP l
 
 # ---------- first test mode ----------
 FIRST_TEST = True            # the first live runs (owner, 2026-12-10): straight-down grasps only (lean 0), the grasp
-                             # point inside the triangle of the three table touches (`table`), no regrasp, and the skill
+                             # point inside the area of the table touches (`table`), no regrasp, and the skill
                              # refuses until `hover` was run and the owner said the fingers stood across the stalk
                              # (HOVER_FILE with this STALK_AXIS_DEG). False only after first runs worked
 LEAN_OK = False              # FIRST_TEST with leaned grasps too (straight down reaches only y <= ~350-400 mm): each lean
@@ -448,40 +452,63 @@ def table_plane():
 
 
 def table_touches():
-    """The three taught touches (x, y mm) as a 3x2 array, None when the table file has none."""
+    """The touched table area: the convex hull (x, y mm, counter-clockwise) of the taught touches (3 or more), None
+    when the table file has fewer."""
     try:
         t = json.loads(TABLE_FILE.read_text()).get("touches")
     except (OSError, ValueError):
         return None
-    if not t or len(t) != 3:
+    if not t or len(t) < 3:
         return None
-    return np.array([p[:2] for p in t], float)
+    return hull([p[:2] for p in t])
 
 
-def in_triangle(p, tri):
-    """Whether point p (x, y) lies inside the triangle tri (3x2)."""
-    a, b, c = (np.asarray(v, float) for v in tri)
-    def side(u, v, w):
-        return (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0])
-    d = (side(a, b, p), side(b, c, p), side(c, a, p))
-    return not (min(d) < 0 < max(d))
+def hull(points):
+    """The convex hull of (x, y) points, counter-clockwise (Andrew's monotone chain)."""
+    pts = sorted({(float(p[0]), float(p[1])) for p in points})
+    if len(pts) < 3:
+        return np.array(pts, float)
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return np.array(lower[:-1] + upper[:-1], float)
 
 
-def outside_mm(p, tri):
-    """mm point p (x, y) lies outside the triangle tri (3x2); 0 inside."""
-    if in_triangle(p, tri):
+def in_area(p, area):
+    """Whether point p (x, y) lies inside the convex area (its corners in order, e.g. table_touches())."""
+    c = np.asarray(area, float)[:, :2]
+    sides = [(c[(k + 1) % len(c)][0] - c[k][0]) * (p[1] - c[k][1]) - (c[(k + 1) % len(c)][1] - c[k][1]) * (p[0] - c[k][0])
+             for k in range(len(c))]
+    return not (min(sides) < 0 < max(sides))
+
+
+in_triangle = in_area
+
+
+def outside_mm(p, area):
+    """mm point p (x, y) lies outside the convex area (corners in order); 0 inside."""
+    if in_area(p, area):
         return 0.0
     p = np.asarray(p, float)[:2]
+    c = np.asarray(area, float)[:, :2]
     out = []
-    for a, b in ((0, 1), (1, 2), (2, 0)):
-        a, b = np.asarray(tri[a], float)[:2], np.asarray(tri[b], float)[:2]
+    for k in range(len(c)):
+        a, b = c[k], c[(k + 1) % len(c)]
         t = min(1.0, max(0.0, float((p - a) @ (b - a)) / max(float((b - a) @ (b - a)), 1e-9)))
         out.append(float(np.linalg.norm(p - (a + t * (b - a)))))
     return min(out)
 
 
 def area_clear(p, tri):
-    """(mm outside the touched triangle, extra tip clearance mm) of a grasp point; (None, None) when it lies further out
+    """(mm outside the touched table area, extra tip clearance mm) of a grasp point; (None, None) when it lies further out
     than AREA_REACH_MM or outside SEEN_AREA."""
     (x0, x1), (y0, y1) = SEEN_AREA
     d = outside_mm(p, tri)
@@ -491,7 +518,7 @@ def area_clear(p, tri):
 
 
 def move_hint(rose, area=None):
-    """What to ask when no grasp reaches the rose: the way its grasp band's middle must go to the touched triangle's
+    """What to ask when no grasp reaches the rose: the way its grasp band's middle must go to the touched table area's
     centre (else the near zone's), along the larger of x and y: CLOSER (y too big), AWAY, YOUR_LEFT (x too small for
     Lumi: to Lumi's right, the person's left), YOUR_RIGHT."""
     along = min(max(sum(GRIP_BAND_MM) / 2, GRIP_MM[0]), grip_hi(rose))
@@ -559,13 +586,14 @@ def table_z(x, y, plane=None):
 
 
 def plane_from(points):
-    """(point, upward unit normal) through three points (mm)."""
+    """(point, upward unit normal) of the least-squares plane through three or more points (mm)."""
     p = np.array(points, float)
-    n = np.cross(p[1] - p[0], p[2] - p[0])
-    if np.linalg.norm(n) < 1e-6:
-        raise ValueError("the three touches lie on one line")
-    n = _unit(n)
-    return p.mean(axis=0), (n if n[2] > 0 else -n)
+    c = p.mean(axis=0)
+    _, sv, vt = np.linalg.svd(p - c)
+    if len(p) < 3 or sv[1] < 1e-3 * max(sv[0], 1e-9):
+        raise ValueError("the touches lie on one line")
+    n = _unit(vt[2])
+    return c, (n if n[2] > 0 else -n)
 
 
 # ---------- the rose ----------
@@ -828,7 +856,7 @@ class GraspPlan:
     held: Held
     offer: tuple = None           # (flange pose, joints, finger yaw deg)
     score: float = 0.0
-    clear: float = 0.0            # mm the tips stay higher than TIP_CLEAR_MM (a grasp outside the touched triangle)
+    clear: float = 0.0            # mm the tips stay higher than TIP_CLEAR_MM (a grasp outside the touched table area)
 
     def pose(self, name):
         return dict(self.way)[name]
@@ -968,7 +996,7 @@ def _alongs(rose):
 
 
 def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None, why=None):
-    """Every GraspPlan for `rose`, straightest first; with `area` (a 3x2 triangle) only grasp points at most
+    """Every GraspPlan for `rose`, straightest first; with `area` (table_touches(): a convex area) only grasp points at most
     AREA_REACH_MM outside it (and in SEEN_AREA), the tips higher the further out (area_clear), with `band` (lo, hi mm
     from the free end) only points in it. `why` (a dict): the failed checks of each point by mm."""
     d = rose.direction
@@ -983,7 +1011,7 @@ def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None
                 if out is None:
                     if notes is not None:
                         o = outside_mm(rose.at(along), area)
-                        notes.append(f"{o:.0f} mm outside the touched table triangle" if o > AREA_REACH_MM else
+                        notes.append(f"{o:.0f} mm outside the touched table area" if o > AREA_REACH_MM else
                                      "outside the table area the cameras see")
                     continue
             for u in (d, -d):
@@ -1076,7 +1104,7 @@ def held_line_ok(held, p0, p1, plane, n=11):
 def choose_grasp(rose, plane=None, start=None, first_test=None, max_along=None, leans=None):
     """The best GraspPlan for the rose lying on the table, a Regrasp when it must be laid down again first, None when
     it can't be picked at all (too far: ask for it nearer). Pure calculation (offline kinematics). `first_test`
-    (default FIRST_TEST): lean 0 only, the grasp point inside the touched triangle, no regrasp. `max_along`: no grasp
+    (default FIRST_TEST): lean 0 only, the grasp point inside the touched table area, no regrasp. `max_along`: no grasp
     further from the free end (a leaf seen past it). `leans`: only these (default: LEANS; FIRST_TEST: first_test_leans())."""
     rose = as_rose(rose)
     if rose is None:
@@ -1107,7 +1135,7 @@ def choose_grasp(rose, plane=None, start=None, first_test=None, max_along=None, 
                 return best
         if band is first_band:
             log(f"no grasp {band[0]:.0f}-{band[1]:.0f} mm from the free end reaches an upright offer here"
-                + (f" within {AREA_REACH_MM:.0f} mm of the touched table triangle" if area is not None else ""))
+                + (f" within {AREA_REACH_MM:.0f} mm of the touched table area" if area is not None else ""))
             for along in sorted(why):                   # J5 +-118.2 / -118.1 ...: one line each
                 notes = (re.sub(r"(J\d) -?(\d+)\.\d+ deg", r"\1 ±\2 deg", n) for n in why[along])
                 log(f"  {along:.0f} mm: " + "; ".join(dict.fromkeys(notes)))
@@ -1922,7 +1950,7 @@ class FlowerSkill:
             f"lean {plan.lean:+.0f} deg, score {plan.score:.1f}")
         area = table_touches() if FIRST_TEST else None
         if area is not None and outside_mm(plan.point, area) > 0:
-            log(f"the grasp point lies {outside_mm(plan.point, area):.0f} mm outside the touched table triangle: "
+            log(f"the grasp point lies {outside_mm(plan.point, area):.0f} mm outside the touched table area: "
                 f"tips {plan.clear:.1f} mm higher")
         self.robot.move_joints(plan.joints["align"])
         if self.deeper:
@@ -2308,7 +2336,7 @@ class FlowerSkill:
             area = table_touches()
             out, clear = area_clear(rose.at(along), area) if area is not None else (None, None)
             if out is None:
-                log(f"the learned grasp lies more than {AREA_REACH_MM:.0f} mm outside the touched table triangle")
+                log(f"the learned grasp lies more than {AREA_REACH_MM:.0f} mm outside the touched table area")
                 return None
         leans = first_test_leans() if FIRST_TEST else LEANS
         for lean in sorted({l for x in leans for l in (x, -x)}, key=lambda l: abs(abs(l) - tilt)):
@@ -2325,26 +2353,38 @@ def run(method="planned", lang="en", listen=None):
 
 
 # ---------- teaching the table (owner at the robot, free drive) ----------
-def teach_table():
-    """The closed tips on the bare table at three places spread over the near zone (fingers near vertical), Enter at
-    each: the table plane through the three tip points."""
+def teach_table(n=TABLE_TOUCHES):
+    """The closed tips on the bare table at `n` places (3 or more) spread out near its edges, as far as the arm reaches
+    (fingers near vertical), Enter at each: the least-squares plane through the tip points, refused when one lies
+    more than TABLE_FIT_MM off it; FIRST_TEST's grasp area is their convex hull."""
+    if n < 3:
+        sys.exit("at least 3 touches")
     pts = []
-    for k in range(3):
-        input(f"touch {k + 1} of 3: the closed finger tips on the table (fingers near straight down), then Enter ")
+    for k in range(n):
+        input(f"touch {k + 1} of {n}: the closed finger tips on the table near its edge, as far out as the arm reaches "
+              "(fingers near straight down), then Enter ")
         pose = motion.tcp()
         p = tips_of(pose)
         lean = math.degrees(math.acos(min(1.0, -(calib.rpy_matrix(*pose[3:]) @ Z_F)[2])))
         print(f"  tips at ({p[0]:.1f}, {p[1]:.1f}, {p[2]:.1f}) mm, fingers {lean:.0f} deg from vertical")
         pts.append(p)
-    point, normal = plane_from(pts)
+    try:
+        point, normal = plane_from(pts)
+    except ValueError as e:
+        sys.exit(f"{e}: touch again, spread out")
     tilt = math.degrees(math.acos(normal[2]))
     if tilt > 5.0:
-        sys.exit(f"the three touches give a table leaning {tilt:.1f} deg: touch again")
+        sys.exit(f"the touches give a table leaning {tilt:.1f} deg: touch again")
+    off = [float((np.asarray(p) - point) @ normal) for p in pts]
+    print("each touch off the fitted plane (mm):", ", ".join(f"{v:+.1f}" for v in off))
+    if max(abs(v) for v in off) > TABLE_FIT_MM:
+        sys.exit(f"touch {int(np.argmax(np.abs(off))) + 1} lies {max(abs(v) for v in off):.1f} mm off the plane of the "
+                 f"others (more than {TABLE_FIT_MM:.0f}): touch again")
     TABLE_FILE.write_text(json.dumps({"point": [round(float(v), 2) for v in point],
                                       "normal": [round(float(v), 5) for v in normal],
                                       "touches": [[round(float(v), 2) for v in p] for p in pts],
                                       "time": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
-    print(f"saved {TABLE_FILE.relative_to(ROOT)}: table {tilt:.1f} deg from level, "
+    print(f"saved {_shown(TABLE_FILE)}: table {tilt:.1f} deg from level, "
           f"z {table_z(125, 350, (point, normal)):.1f} mm at the zone centre")
 
 
@@ -2508,7 +2548,7 @@ def dry_run():
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "plan"
     if cmd == "table":
-        teach_table()
+        teach_table(int(sys.argv[2]) if len(sys.argv) > 2 else TABLE_TOUCHES)
     elif cmd == "plan":
         dry_run()
     elif cmd == "hover":
