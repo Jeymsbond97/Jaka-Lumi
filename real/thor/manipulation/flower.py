@@ -90,6 +90,11 @@ LIFT_MM = 40.0               # first lift after closing, slow, then in_hand()
 LIFT2_MM = 120.0             # in_hand() not sure / no at LIFT_MM: on up slowly to here and look again (a tilted stalk
                              # with its other end still dragging can look empty between the fingers)
 LYING_MM = 10.0              # the wrist camera's stalk line this near the grasp point: the rose still lies there
+HEAD_ASIDE_MM = 60.0         # a red head this near the stalk's line (across it) ...
+HEAD_REACH_MM = 250.0        # ... and at most this far past one end of the stalk seen tells which end is the head
+END_LOOK_PAST_MM = 130.0     # the wrist looks along the stalk: centred this far past each end seen (the head's middle
+                             # lies ~145 mm past the stalk seen: the lifted last part is lost)
+END_LOOK_HALF_MM = 90.0      # ... with this much table around that point in the picture
 TAIL_CLEAR_MM = 40.0         # the stalk's free end (it hangs below the hand once upright) this far above the table
 CARRY_MM = 80.0              # a regrasp carries the rose this high (still lying) to where it lays it down
 PLACE_EXTRA_MM = 3.0         # ... and lets go of it this much higher than it was picked
@@ -178,6 +183,7 @@ REMIND = ("Please take it by the stalk.", "줄기를 잡아 주세요.")   # no 
 WELCOME = ("You're welcome.", "천만에요.")
 FELL = ("It fell. I'll pick it up again.", "떨어졌네요. 다시 집을게요.")
 CLOSER = ("Could you put the rose a little closer to me?", "장미를 제 쪽으로 조금 더 가까이 놓아 주시겠어요?")
+TURN_ROSE = ("Could you turn the rose a little for me?", "장미를 조금 돌려 주시겠어요?")
 PUT_BACK = ("I'll put the rose back on the table.", "장미를 테이블에 다시 놓을게요.")
 NO_RL = "The learned flower policy isn't there yet."
 NO_TABLE = "I haven't learned where the table is yet."
@@ -448,6 +454,49 @@ def _get(est, *names):
         if v is not None:
             return v
     return None
+
+
+def est_free(est):
+    return _get(est, "free_end", "free_end_mm", "free")
+
+
+def est_head(est):
+    return _get(est, "head_end", "head_end_mm", "head")
+
+
+def head_side(p0, p1, heads):
+    """(1 if the head lies past p1, 0 past p0, head middle) from red heads (x, y) near the stalk line p0 -> p1; None
+    when no head or heads past both ends."""
+    p0, p1 = np.asarray(p0, float)[:2], np.asarray(p1, float)[:2]
+    L = float(np.linalg.norm(p1 - p0))
+    d = (p1 - p0) / max(L, 1e-9)
+    found = {}
+    for c in heads or []:
+        c = np.asarray(c, float)[:2]
+        v = c - p0
+        t, aside = float(v @ d), abs(float(d[0] * v[1] - d[1] * v[0]))
+        if aside > HEAD_ASIDE_MM:
+            continue
+        if L - 30.0 <= t <= L + HEAD_REACH_MM:
+            found.setdefault(1, c)
+        elif -HEAD_REACH_MM <= t <= 30.0:
+            found.setdefault(0, c)
+    if len(found) != 1:
+        return None
+    side, c = next(iter(found.items()))
+    return side, c
+
+
+def rose_from(p0, p1, side_c, z):
+    """The Rose of the stalk seen p0 -> p1 with its head as head_side() found it: the head end where the head begins,
+    the free end the stalk's length before it."""
+    side, c = side_c
+    p0, p1 = np.asarray(p0, float)[:2], np.asarray(p1, float)[:2]
+    d = (p1 - p0) / max(float(np.linalg.norm(p1 - p0)), 1e-9)
+    towards, near = (d, p1) if side == 1 else (-d, p0)
+    head_end = near + towards * max(0.0, float((c - near) @ towards) - HEAD_MM / 2)
+    free = head_end - towards * (ROSE_MM - HEAD_MM)
+    return Rose(np.array([*free, z]), np.array([*head_end, z]))
 
 
 def as_rose(est):
@@ -911,6 +960,26 @@ def _sees(part, pose, plane, cam):
                 px[:, 1].max() > h - LOOK_MARGIN_PX)
 
 
+def look_at(c, plane, start, half=END_LOOK_HALF_MM):
+    """(flange pose, joints) of a straight-down wrist look with the table `half` mm around point c (x, y) in the
+    picture, reached by a checked joint move from `start`; None when there is none."""
+    cam = _wrist_calib()
+    part = ((c[0] - half, c[0] + half), (c[1] - half, c[1] + half))
+    for up in LOOK_TIPS_MM:
+        for dx, dy in LOOK_SHIFTS:
+            for yaw in LOOK_YAWS:
+                skills._go_on()
+                R = hand_down([math.cos(math.radians(yaw)), math.sin(math.radians(yaw))])
+                x, y = c[0] + dx, c[1] + dy
+                pose = pose_for([x, y, table_z(x, y, plane) + up], R)
+                if not _sees(part, pose, plane, cam):
+                    continue
+                for j in solutions(pose, start):
+                    if path_margin(start, j, plane) is not None:
+                        return pose, j
+    return None
+
+
 def look_poses(plane, start):
     """[(flange pose, joints)] of the wrist camera's looks that together see the whole near zone (ZONE, LOOK_MARGIN_PX
     inside the picture) on the table, fingers straight down, each reached by a checked joint move from `start`: one
@@ -1210,6 +1279,14 @@ class Eyes:
         fn = getattr(v, "find_rose_wrist", None)
         return fn(img, pose, plane) if fn else None
 
+    def heads_torso(self, frame, depth, plane):
+        fn = getattr(self._v(), "heads_torso", None)
+        return fn(frame, depth, plane=plane) if fn else []
+
+    def heads_wrist(self, img, pose, plane):
+        fn = getattr(self._v(), "heads_wrist", None)
+        return fn(img, pose, plane) if fn else []
+
     def stalk_wrist(self, img, pose, plane, hint=None):
         v = self._v()
         return v.find_stalk_wrist(img, pose, plane, hint=hint) if _takes(v.find_stalk_wrist, "hint") else \
@@ -1418,12 +1495,51 @@ class FlowerSkill:
             self.robot.move_joints(j)
             img = self.robot.wrist_image("table")
             self.robot.save_look(img, "look")
-            r = self._on_table(as_rose(self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)), "wrist")
+            est = self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)
+            r = self._on_table(as_rose(est), "wrist")
+            if r is None and est is not None and _get(est, "oriented") is False:
+                r = self._on_table(self._orient(est), "wrist")
             if r is not None:
                 log(f"seen by the wrist camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
                     f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
                 return r
         self._home_if_away()
+        return None
+
+    def _orient(self, est):
+        """Which end is the head of a stalk the wrist sees without its head (never guessed): a red head near one end in
+        the torso picture first (no motion), else the wrist looks along the stalk past one end, then past the other
+        (checked joint moves, slow). Neither: the person is asked to turn the rose. Rose or None."""
+        vis = _get(est, "visible")
+        ends = [np.asarray(p, float) for p in (vis if vis is not None else (est_free(est), est_head(est)))]
+        p0, p1 = ends[0][:2], ends[1][:2]
+        z = float(ends[0][2]) if len(ends[0]) > 2 else table_z(p0[0], p0[1], self.plane)
+        if np.linalg.norm(p1 - p0) < 30.0:
+            return None
+        frame, depth = self.robot.torso()                   # 1: the torso picture, nothing moves
+        side = head_side(p0, p1, self.eyes.heads_torso(frame, depth, self.plane)) if depth is not None else None
+        if side:
+            log("the torso camera sees the head at one end of the stalk")
+            return rose_from(p0, p1, side, z)
+        d = _unit([*(p1 - p0), 0.0])[:2]
+        for end, out in ((p1, d), (p0, -d)):                # 2: along the stalk past one end, then the other
+            c = end + out * END_LOOK_PAST_MM
+            now = self.robot.joints()
+            got = look_at(c, self.plane, now)
+            if got is None:
+                log(f"no checked wrist look past the stalk's end at ({end[0]:.0f}, {end[1]:.0f})")
+                continue
+            self.robot.move_joints(got[1])
+            img = self.robot.wrist_image("table")
+            self.robot.save_look(img, "end")
+            side = head_side(p0, p1, self.eyes.heads_wrist(img, self.robot.tcp(), self.plane))
+            if side:
+                log(f"the wrist camera sees the head past the end at ({end[0]:.0f}, {end[1]:.0f})")
+                return rose_from(p0, p1, side, z)
+        if time.time() - self.asked_at > NEAR_ASK_S:        # 3: ask, never guess
+            self.robot.say(TURN_ROSE)
+            self.asked_at = time.time()
+        log("no head seen at either end of the stalk: asked to turn the rose")
         return None
 
     def _on_table(self, r, cam):

@@ -198,6 +198,9 @@ class World:
         self.drop_at_offer = 0                           # slips out on the way up to the offer
         self.on_close = None                             # called at every close (a test's hook)
         self.grip_max_mm = None                          # the stalk is held only with the tips at most this high
+        self.unoriented = False                          # the wrist sees the stalk only, not which end is the head
+        self.head_torso = False                          # the torso picture shows the head
+        self.head_wrist_mm = None                        # the wrist picture shows it with the flange this near it
         self.tilted_below_mm = None                      # held, but in_hand() says no below this tip height
         self.tips_z = 0.0
 
@@ -349,7 +352,25 @@ class FakeEyes:
         return self.w.rose if self.w.torso_sees else None
 
     def rose_wrist(self, img, pose, plane):
-        return self.w.rose
+        r = self.w.rose
+        if r is None or not self.w.unoriented:
+            return r
+        a, b = r.at(260.0), r.at(60.0)                    # seen without the head; the guess points the wrong way
+        return {"free_end": [*a, TABLE + 2], "head_end": [*(a + (a - b)), TABLE + 2], "oriented": False,
+                "visible": ([*a, TABLE + 2], [*b, TABLE + 2])}
+
+    def _head(self):
+        r = self.w.rose
+        return None if r is None else r.head[:2] + r.direction[:2] * 35.0
+
+    def heads_torso(self, frame, depth, plane):
+        return [self._head()] if self.w.head_torso and self._head() is not None else []
+
+    def heads_wrist(self, img, pose, plane):
+        h = self._head()
+        if h is None or self.w.head_wrist_mm is None:
+            return []
+        return [h] if np.linalg.norm(np.array(pose[:2]) - h) <= self.w.head_wrist_mm else []
 
     def stalk_wrist(self, img, pose, plane, hint=None):
         r = self.w.rose
@@ -909,3 +930,39 @@ def test_wrist_look_pictures_are_kept(fast, monkeypatch, tmp_path):
     flower.Robot().save_look(np.zeros((8, 8, 3), np.uint8), "look")
     files = list((tmp_path / "flower_looks").glob("*_look.jpg"))
     assert len(files) == 1 and files[0].name[:8].isdigit()
+
+
+
+def _unoriented_world():
+    w = World(NEAR, people=[0.0])
+    w.torso_sees, w.unoriented = False, True
+    w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]
+    return w
+
+
+def test_head_side_from_the_torso_picture_without_moving(fast):
+    w = _unoriented_world()
+    w.head_torso = True
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and "end" not in robot.saved
+
+
+def test_head_side_from_wrist_looks_along_the_stalk(fast):
+    w = _unoriented_world()
+    w.head_wrist_mm = 250.0
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and robot.saved.count("end") in (1, 2)
+
+
+def test_no_head_anywhere_asks_to_turn_the_rose(fast):
+    w = _unoriented_world()
+    out, robot = run_skill(w, stop_after=("torso", 4))
+    assert flower.TURN_ROSE in robot.said and not any(c[0] == "close" for c in robot.calls)
+
+
+def test_rose_from_the_head_side():
+    side = flower.head_side((300.0, 340.0), (100.0, 340.0), [np.array([515.0, 340.0])])
+    assert side[0] == 0
+    r = flower.rose_from((300.0, 340.0), (100.0, 340.0), side, TABLE + 2)
+    assert np.allclose(r.head[:2], [480.0, 340.0]) and np.allclose(r.free[:2], [40.0, 340.0])
+    assert flower.head_side((300.0, 340.0), (100.0, 340.0), [np.array([515.0, 340.0]), np.array([-120.0, 340.0])]) is None

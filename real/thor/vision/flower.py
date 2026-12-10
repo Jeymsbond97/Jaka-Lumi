@@ -867,6 +867,57 @@ def find_rose(img, cam, depth=None, plane=None, fit_plane=True):
     return est
 
 
+def _table_points(cam, plane, depth):
+    """on_table(uv, up_mm) as in _see: table points (Nx3) of pixels and which pass the work-area and depth checks."""
+    def on_table(uv, up_mm):
+        P = cam.to_plane(uv, plane, up_mm)
+        ok = np.isfinite(P).all(1)
+        ok &= (P[:, 0] > WORK_X_MM[0]) & (P[:, 0] < WORK_X_MM[1]) & (P[:, 1] > WORK_Y_MM[0]) & (P[:, 1] < WORK_Y_MM[1])
+        if depth is not None and len(uv):
+            ui, vi = np.round(uv[:, 0]).astype(int), np.round(uv[:, 1]).astype(int)
+            z = depth[np.clip(vi, 0, depth.shape[0] - 1), np.clip(ui, 0, depth.shape[1] - 1)].astype(float)
+            D = cam.depth_points(uv, z)
+            has = np.isfinite(D).all(1)
+            up = (D[has] - plane[0]) @ plane[1]
+            bad = np.zeros(len(uv), bool)
+            bad[np.nonzero(has)[0]] = (up < ON_TABLE_MM[0]) | (up > ON_TABLE_MM[1])
+            ok &= ~bad
+        return P, ok
+    return on_table
+
+
+def red_heads(img, cam, plane=None, depth=None, rng=None):
+    """Middles (x, y mm, arm base frame) of head-size red blobs lying on the table in a picture (BGR). A body camera
+    needs its depth (only the table top where depth says it is: no flower elsewhere in the room). [] when none."""
+    rng = rng or np.random.default_rng(RANSAC_SEED)
+    plane = as_plane(plane)
+    ref = table_colour(img, cam, plane)
+    red, _, _ = colour_masks(img, ref)
+    if cam.name != "wrist":
+        if depth is None:
+            return []
+        region = depth_region(cam, depth, plane)
+        if region is None or not region.any():
+            return []
+        red = red & region
+    return [np.asarray(b["c"][:2], float) for b in _red_blobs(red, cam, plane, _table_points(cam, plane, depth), rng)]
+
+
+def heads_torso(frame, depth, cam=None, plane=None):
+    """red_heads() of a torso picture with its depth."""
+    cam = cam or body_camera("torso")
+    if cam is None or frame is None or depth is None:
+        return []
+    return red_heads(frame, cam, plane, depth)
+
+
+def heads_wrist(img, flange_pose, plane=None, calib=None):
+    """red_heads() of a wrist picture (focus "table") taken at `flange_pose`."""
+    if img is None:
+        return []
+    return red_heads(img, wrist_camera(flange_pose, calib, img), plane)
+
+
 def find_rose_torso(frame, depth=None, cam=None, plane=None):
     """The rose from the torso camera's colour picture (BGR, as the camera service writes it) and its aligned depth (mm,
     or None). `cam`: a Camera (default: the torso camera's calibration). RoseEstimate in the arm base frame or None."""
