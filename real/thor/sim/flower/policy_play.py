@@ -59,9 +59,13 @@ class MjKin:
 
 
 class Play:
-    def __init__(self, onnx, seed, cam_scale=1.0, slips=0.0, dt=0.002, pad_solref=None):
+    def __init__(self, onnx, seed, cam_scale=1.0, slips=0.0, dt=0.002, pad_solref=None, eq_solref=None):
         self.m = mujoco.MjModel.from_xml_path(str(build.OUT))
         self.m.opt.timestep = dt
+        if eq_solref:
+            # the right jaw follows the left through an equality; at its default (0.02 s) the stalk pushes it
+            # open by several mm, a parallel gripper that is not parallel
+            self.m.eq_solref[:] = (eq_solref, 1.0)
         if pad_solref:
             # stiffer finger pads (MuJoCo raises a contact time constant below 2 x timestep to 2 x timestep, so a
             # smaller dt is needed for it): at dt 0.002 the 10 N pinch sank 1.5 mm per side into the 4.4 mm stalk
@@ -297,8 +301,9 @@ def main():
     ap.add_argument("--slips", type=float, default=0.35)
     ap.add_argument("--dt", type=float, default=0.002, help="physics step (s)")
     ap.add_argument("--pad-solref", type=float, default=None, help="contact time constant of the pads and the rose")
+    ap.add_argument("--eq-solref", type=float, default=None, help="time constant of the jaw coupling")
     a = ap.parse_args()
-    play = Play(a.onnx, a.seed, a.cam_scale, a.slips, a.dt, a.pad_solref)
+    play = Play(a.onnx, a.seed, a.cam_scale, a.slips, a.dt, a.pad_solref, a.eq_solref)
     renderer, frames = None, None
     if a.video:
         renderer = mujoco.Renderer(play.m, 720, 1280)
