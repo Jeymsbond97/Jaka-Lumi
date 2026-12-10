@@ -127,6 +127,8 @@ class FlowerEnv(DirectRLEnv):
         self.near_tv = torch.zeros(n, device=d)
         self.near_hw = torch.zeros(n, device=d)
         self.near_rw = torch.zeros(n, device=d)
+        self.held_pos, self.held_neg = torch.zeros(n, device=d), torch.zeros(n, device=d)
+        self.up_pos, self.up_neg = torch.zeros(n, device=d), torch.zeros(n, device=d)
         self.smooth = torch.zeros(n, 5, device=d)
         self.streak_max = torch.zeros(n, dtype=torch.long, device=d)
         self.reward_now = torch.zeros(n, device=d)
@@ -214,6 +216,10 @@ class FlowerEnv(DirectRLEnv):
         best = cand
         for o in (alt, alt2):
             best = torch.where((o - self.yaw).abs() < (best - self.yaw).abs(), o, best)
+        if c.head_minus_x:
+            # the gripper's x is (-sin yaw, cos yaw, 0): yaw = stalk yaw + 90 deg puts the head on its -x side
+            side = torch.remainder(stalk_yaw + math.pi / 2 + 1.2, 2 * math.pi) - 1.2     # in -1.2 ... 5.08
+            best = torch.where(side <= 4.3, side, best)
         best = best.clamp(-1.2, 4.3)
         self.yaw = torch.where(self.close_cmd, self.yaw + mv[:, 3] * c.step_yaw, best)
         self.yaw = self.yaw.clamp(-2.5, 5.6)
@@ -415,6 +421,11 @@ class FlowerEnv(DirectRLEnv):
         self.near_tv += at_point.float() * hand_v
         self.near_hw += at_point.float() * hand_w.norm(dim=-1)
         self.near_rw += at_point.float() * (w - hand_w).norm(dim=-1)      # the rose turning in the fingers
+        gxa = (Rg[:, :, 0] * ax).sum(-1)                                     # the head along the gripper's +x or -x
+        self.held_pos += (held & (gxa > 0)).float()
+        self.held_neg += (held & (gxa <= 0)).float()
+        self.up_pos += (upright & (gxa > 0)).float()
+        self.up_neg += (upright & (gxa <= 0)).float()
         self.streak_max = torch.maximum(self.streak_max, self.at_offer)
         # how near the hand came to the hand-over point with the head up (a diagnostic, metres)
         closer = upright & (d_offer < self.best_offer)
@@ -627,7 +638,8 @@ class FlowerEnv(DirectRLEnv):
             t[env_ids] = 0.0
         self.first_given_step[env_ids] = -1
         self.best_offer[env_ids] = 9.0
-        for t in (self.near_n, self.near_still_n, self.near_v, self.near_w, self.near_tv, self.near_hw, self.near_rw):
+        for t in (self.near_n, self.near_still_n, self.near_v, self.near_w, self.near_tv, self.near_hw, self.near_rw,
+                  self.held_pos, self.held_neg, self.up_pos, self.up_neg):
             t[env_ids] = 0.0
         self.streak_max[env_ids] = 0
         self.fresh[env_ids] = True

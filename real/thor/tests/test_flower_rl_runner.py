@@ -78,6 +78,19 @@ def test_open_hand_turns_across_the_stalk():
     assert R[2, 2] < -0.999                       # fingers down
 
 
+@pytest.mark.parametrize("d", [(1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (-1.0, 0.0)])
+def test_open_hand_puts_the_head_on_minus_x(d):
+    p = make([0, 0, 0, 0, 0, -1])
+    p.meta = {**META, "head_minus_x": True}
+    free = np.array(OBS["rose_free"])
+    obs = dict(OBS, rose_head=[free[0] + 300.0 * d[0], free[1] + 300.0 * d[1], -290.0])
+    R = np.array(p.step(obs)["R"])
+    head = np.array([d[0], d[1], 0.0])
+    assert abs(R[:, 1] @ head) < 1e-6             # across the stalk either way
+    if d != (-1.0, 0.0):                          # that side needs a yaw past the open-jaw clamp
+        assert R[:, 0] @ head < -0.999            # the head along the gripper's -x
+
+
 def test_close_and_tilt_limits():
     p = make([0, 0, 0, 0, 1, 1])
     for _ in range(40):

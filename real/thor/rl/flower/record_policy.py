@@ -35,6 +35,7 @@ parser.add_argument("--evaluate", type=int, default=0, help="no clip: this many 
 parser.add_argument("--num_envs", type=int, default=256)
 parser.add_argument("--task", default="Lumi-Flower-v0")
 parser.add_argument("--no-slips", action="store_true")
+parser.add_argument("--head-minus-x", type=int, default=None, help="1/0: force the open-jaw yaw rule (default: as trained)")
 parser.add_argument("--stress", type=float, default=1.0, help="camera noise / bias / dropout times this (student)")
 add_launcher_args(parser)
 args, _ = parser.parse_known_args()
@@ -93,6 +94,8 @@ def main():
         cfg.offer_centre, cfg.offer_dz = (x, y), dz
     cfg.seed = args.seed
     apply_case(cfg)
+    if args.head_minus_x is not None:
+        cfg.head_minus_x = bool(args.head_minus_x)
     if args.stress != 1.0:
         cfg.cam_bias_m *= args.stress
         cfg.cam_noise_m = tuple(v * args.stress for v in cfg.cam_noise_m)
@@ -141,7 +144,8 @@ def main():
             first = env.first_given_step.clone()
             best = env.best_offer.clone()
             rel = env.best_rel.clone()
-            diag = torch.stack([env.near_n, env.near_still_n, env.near_v, env.streak_max.float(), env.near_w, env.near_tv, env.near_hw, env.near_rw], -1).clone()
+            diag = torch.stack([env.near_n, env.near_still_n, env.near_v, env.streak_max.float(), env.near_w, env.near_tv, env.near_hw, env.near_rw,
+                                env.held_pos, env.held_neg, env.up_pos, env.up_neg], -1).clone()
             length = env.episode_length_buf.clone()
             with torch.inference_mode():
                 obs, _, dones, _ = wenv.step(policy(obs))
@@ -192,6 +196,8 @@ def main():
                     f"{100 * dg[:, 1].sum() / max(nn, 1):.0f} %, head speed there {dg[:, 2].sum() / max(nn, 1):.3f} m/s, "
                     f"turn rate {dg[:, 4].sum() / max(nn, 1):.2f} rad/s, hand speed {dg[:, 5].sum() / max(nn, 1):.3f} m/s, "
                     f"hand turn {dg[:, 6].sum() / max(nn, 1):.2f} rad/s, rose turning in the fingers {dg[:, 7].sum() / max(nn, 1):.2f} rad/s, "
+                    f"held steps with the head along gripper +x {dg[:, 8].sum():.0f} / -x {dg[:, 9].sum():.0f}, "
+                    f"upright +x {dg[:, 10].sum():.0f} / -x {dg[:, 11].sum():.0f}, "
                     f"longest still run (median of episodes with one) "
                     f"{np.median(dg[dg[:, 3] > 0, 3]) if (dg[:, 3] > 0).any() else 0:.0f} steps")
         print(msg, flush=True)

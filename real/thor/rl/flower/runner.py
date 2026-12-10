@@ -212,6 +212,10 @@ class FlowerPolicy:
             sy = math.atan2(ax[1], ax[0])
             cand = (sy + math.pi / 2) % math.pi
             best = min((cand, cand - math.pi, cand + math.pi), key=lambda v: abs(v - self.yaw))
+            if m.get("head_minus_x", False):     # the head on the gripper's -x side, as in training
+                side = (sy + math.pi / 2 + 1.2) % (2 * math.pi) - 1.2
+                if side <= m["open_yaw_clamp"][1]:
+                    best = side
             self.yaw = float(np.clip(best, *m["open_yaw_clamp"]))
         self.tilt = float(np.clip(self.tilt + a[4] * m["step_tilt"], -m["tilt_max"], m["tilt_max"]))
         Rd = r_des(self.yaw, self.tilt)
