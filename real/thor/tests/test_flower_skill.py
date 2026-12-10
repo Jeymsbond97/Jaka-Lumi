@@ -785,7 +785,7 @@ def test_grasp_prefers_the_centre_of_mass():
     assert flower.com_penalty(r, flower.grip_hi(r)) < flower.com_penalty(r, 100.0)
     r2 = rose((-60.0, 300.0), (380.0, 300.0))            # every point up to 160 mm reaches, equally well
     p = _real_choose(r2, PLANE, HOME)
-    assert p.along >= 160.0                               # the reachable point nearest the mass, not the middle (140)
+    assert p.along >= flower.GRIP_BAND_MM[0]              # in the band (equal inside it), not a last resort below
 
 
 def test_joint_moves_with_the_rose_are_slow(fast, monkeypatch):
@@ -1046,6 +1046,8 @@ def test_the_live_roses_are_gripped_near_the_head(monkeypatch, free, head):
 def test_why_a_grasp_fails_is_logged(monkeypatch):
     flower.TABLE_FILE.write_text(json.dumps(REAL_TABLE))
     monkeypatch.setattr(flower, "RAISE_MM", ())           # as in the live run: only the full raise height
+    monkeypatch.setattr(flower, "RAISE_HIGHER_MM", (), raising=False)
+    monkeypatch.setattr(flower, "GRIP_BAND_MM", (200.0, 280.0))   # the band of the live run
     lines = []
     monkeypatch.setattr(flower, "log", lambda *a: lines.append(" ".join(map(str, a))))
     free, head = LIVE_4[0]
@@ -1081,3 +1083,34 @@ def test_a_rose_beyond_the_touches_is_picked_a_little_higher(monkeypatch):
     assert 0.0 < out <= flower.AREA_REACH_MM and p.clear == pytest.approx(min(2.0, out / 100.0))
     t = flower.tips_of(p.pose("grasp"))
     assert t[2] - flower.table_z(t[0], t[1], plane) == pytest.approx(flower.TIP_CLEAR_MM + p.clear, abs=0.01)
+
+
+# ---------- owner, 2026-12-10 13:00: one equal band 140-280 mm ----------
+def test_140_to_280_is_one_band(monkeypatch):
+    flower.TABLE_FILE.write_text(json.dumps(REAL_TABLE))
+    monkeypatch.setattr(flower, "RAISE_MM", ())           # the 12:13 planner: 200-280 mm reach no upright offer
+    monkeypatch.setattr(flower, "RAISE_HIGHER_MM", (), raising=False)
+    lines = []
+    monkeypatch.setattr(flower, "log", lambda *a: lines.append(" ".join(map(str, a))))
+    free, head = LIVE_4[1]
+    p = _real_choose(flower.Rose(np.array([*free, -322.0]), np.array([*head, -322.0])), flower.table_plane(), HOME,
+                     first_test=True)
+    assert 140.0 <= p.along < 200.0
+    assert not any("nearer the free end" in x or "last resort" in x for x in lines), lines
+
+
+@pytest.mark.parametrize("along", [140.0, 160.0])
+def test_a_grasp_far_from_the_head_still_turns_it_head_up(fast, monkeypatch, along):
+    r = rose((-60.0, 300.0), (380.0, 300.0))             # the head ~300 mm past the hand
+    p = flower._candidate(r, along, r.direction, 0.0, PLANE, HOME)
+    assert p is not None and p.offer is not None
+    Ro = calib.rpy_matrix(*p.offer[0][3:])
+    assert (Ro @ p.held.hf)[2] > 0.99                     # head up at the offer
+    free, head, top = p.held.points(Ro, np.array(p.offer[0][:3]))
+    assert top[2] > head[2] > free[2] > TABLE + flower.TAIL_CLEAR_MM
+    assert flower.path_margin(p.joints["raise"], p.offer[1], PLANE, p.held, empty_sag=False) is not None
+    import copy
+    monkeypatch.setattr(flower, "choose_grasp", lambda *a, **k: copy.deepcopy(p))
+    w = World(r, people=[0.0])
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and flower.OFFER in robot.said and robot.close_z == [0.5]

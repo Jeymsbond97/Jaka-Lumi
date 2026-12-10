@@ -68,9 +68,9 @@ HEAD_G = 15.0                # g, the head (estimate): the centre of mass lies t
 COM_MM_PER_POINT = 40.0      # grasp choice: one score point less per this many mm from the centre of mass (in the
                              # grippable part): a short lever arm does not twist the stalk out of the fingers
 GRIP_MM = (20.0, 280.0)      # grasp this far from the free end: the leaves begin at 300, the head is the last ~70
-GRIP_BAND_MM = (200.0, 280.0)   # first choice (owner, 2026-12-10 second live run): near the head side, clear of the
-                             # leaves; a grasp at 140 let the long head side drag and tilt the stalk in the fingers.
-                             # Lower points only when none here reaches an upright offer
+GRIP_BAND_MM = (140.0, 280.0)   # one equal band (owner, 2026-12-10 13:00: the grasps at 140-160 lifted level, only
+                             # the upright offer was missing): the best scored grasp in it (reach, J5 and joint margins,
+                             # the held rose's clearance on the way up), no preference inside; lower only as a last resort
 HEAD_MM = 70.0               # the head: the last part of the rose
 STALK_MM = 4.0               # thickness (knots every few cm are thicker)
 GRIP_STEP_MM = 20.0          # grasp points this far apart along the stalk
@@ -101,6 +101,7 @@ NEAR_LOOK_HALF_MM = 110.0    # after a miss or a put-back the wrist looks from w
                              # spot), then a little higher with this much table around that spot (tips ~250 mm over
                              # it), and only then the full look from home
 TAIL_CLEAR_MM = 40.0         # the stalk's free end (it hangs below the hand once upright) this far above the table
+RAISE_HIGHER_MM = (60.0, 120.0)   # "raise" this much higher next when no upright offer is clear from the full height
 RAISE_MM = (220.0, 180.0, 140.0)   # tips over the table at "raise" when the full height (along + TAIL_CLEAR_MM + 15 mm,
                              # the stalk could hang straight down there) does not reach: straight down over the grasp
                              # spot near the base, 255 mm and more needs J5 past its limit (2026-12-10 12:13, every
@@ -787,8 +788,8 @@ def _grasp_way(point, u, lean, plane, clear=0.0):
 
 def _candidate(rose, along, u, lean, plane, start, offer=True, why=None, clear=0.0):
     """A GraspPlan for one grasp (the tips `clear` mm higher), or None when some part does not reach or is not safe
-    (why: appended to `why`). "raise" goes as high as the hanging stalk needs, else to the first of RAISE_MM that
-    reaches."""
+    (why: appended to `why`). "raise" goes as high as the hanging stalk needs, else higher (RAISE_HIGHER_MM), else to
+    the first of RAISE_MM that reaches."""
     note = why.append if why is not None else (lambda m: None)
     point = rose.at(along)
     R, way = _grasp_way(point, u, lean, plane, clear)
@@ -799,7 +800,8 @@ def _candidate(rose, along, u, lean, plane, start, offer=True, why=None, clear=0
     z = table_z(point[0], point[1], plane)
     if offer:
         full = max(lift_z, z + along + TAIL_CLEAR_MM + 15.0)
-        last = ["raise", [full] + [z + h for h in RAISE_MM if lift_z <= z + h < full - 1.0]]
+        last = ["raise", [full] + [full + h for h in RAISE_HIGHER_MM] +
+                [z + h for h in RAISE_MM if lift_z <= z + h < full - 1.0]]
     else:
         last = ["carry", [max(lift_z, z + CARRY_MM)]]
     sols = solutions(way[0][1], start)
@@ -818,7 +820,8 @@ def _candidate(rose, along, u, lean, plane, start, offer=True, why=None, clear=0
                                                        f"J5 within {skills.WRIST_MIN_DEG:.0f} deg of 0"))
                 continue
             joints = {"align": ja, **{r[0]: r[2] for r in rows}}
-            extra = abs(lean) / 5.0 + com_penalty(rose, along)     # straight down, a short lever: better
+            extra = abs(lean) / 5.0 + (com_penalty(rose, along) if along < GRIP_BAND_MM[0] else 0.0)   # straight
+            # down better; below the band a short lever too
             score = min(joint_margin(list(joints.values())), m / 10.0)
             plan = GraspPlan(along, np.array([point[0], point[1], z]), u, lean, head_sign, w, joints, held, None,
                              score - extra, clear)
@@ -888,12 +891,13 @@ def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None
                         yield p
 
 
-def _best(gen):
+def _best(gen, every=False):
+    """The best scored plan of `gen`; the first scoring GOOD_SCORE unless `every`."""
     best = None
     for p in gen:
         if best is None or p.score > best.score:
             best = p
-        if best.score >= GOOD_SCORE:
+        if best.score >= GOOD_SCORE and not every:
             break
     return best
 
@@ -982,16 +986,19 @@ def choose_grasp(rose, plane=None, start=None, first_test=None):
         if area is None:
             return None
     leans = (0.0,) if first else LEANS
-    for band in (GRIP_BAND_MM, None):                   # near the head side first, then anywhere grippable
+    last = (GRIP_MM[0], GRIP_BAND_MM[0] - 1.0)
+    for band in (GRIP_BAND_MM, last):                   # the band (every grasp in it scored), then a last resort
         why = {}
         for lean in leans:                              # leaned only when straight down reaches nothing
-            best = _best(candidates(rose, plane, start, leans=(lean,), area=area, band=band, why=why))
+            best = _best(candidates(rose, plane, start, leans=(lean,), area=area, band=band, why=why),
+                         every=band is GRIP_BAND_MM)
             if best is not None:
+                if band is last:
+                    log(f"last resort: a grasp {best.along:.0f} mm from the free end")
                 return best
-        if band is not None:
+        if band is GRIP_BAND_MM:
             log(f"no grasp {band[0]:.0f}-{band[1]:.0f} mm from the free end reaches an upright offer here"
-                + (f" within {AREA_REACH_MM:.0f} mm of the touched table triangle" if area is not None else "")
-                + ": trying nearer the free end")
+                + (f" within {AREA_REACH_MM:.0f} mm of the touched table triangle" if area is not None else ""))
             for along in sorted(why):                   # J5 +-118.2 / -118.1 ...: one line each
                 notes = (re.sub(r"(J\d) -?(\d+)\.\d+ deg", r"\1 ±\2 deg", n) for n in why[along])
                 log(f"  {along:.0f} mm: " + "; ".join(dict.fromkeys(notes)))
