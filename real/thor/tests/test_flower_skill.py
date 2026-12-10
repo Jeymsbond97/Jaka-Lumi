@@ -38,6 +38,7 @@ def setup(monkeypatch):
         monkeypatch.setattr(flower, "WRIST_CALIB", cal)
     monkeypatch.setattr(flower, "FIRST_TEST", False, raising=False)   # its own tests below
     monkeypatch.setattr(flower, "SETTLE_S", 0.0)
+    monkeypatch.setattr(flower, "GRIP_SETTLE_S", 0.0, raising=False)
     monkeypatch.setattr(flower, "LOOK_EVERY_S", 0.0)
     monkeypatch.setattr(flower, "HEAR_S", 0.0)
     monkeypatch.setattr(flower, "PERSON_EVERY_S", 0.0)
@@ -196,6 +197,7 @@ class World:
         self.stalk_reads = 0
         self.drop_at_offer = 0                           # slips out on the way up to the offer
         self.on_close = None                             # called at every close (a test's hook)
+        self.grip_max_mm = None                          # the stalk is held only with the tips at most this high
 
 
 class FakeRobot:
@@ -207,6 +209,8 @@ class FakeRobot:
         self.counts = {}
         self.gripper = None                              # unknown until the first open
         self.open_at = []                                # (phase, tips z) at every open
+        self.close_z = []                                # tips over the table at every close
+        self.joint_moves = []                            # (rose in the hand, holding) of every joint move
 
     def _count(self, kind):
         self.counts[kind] = self.counts.get(kind, 0) + 1
@@ -223,8 +227,9 @@ class FakeRobot:
     def confirm(self, way, ja):
         return True
 
-    def move_joints(self, j, speed=None):
+    def move_joints(self, j, speed=None, holding=False):
         self._count("move")
+        self.joint_moves.append((bool(self.w.held), holding))
         motion.check(j)
         self.j = motion.nearest(list(j), self.j)
         self.calls.append(("joints", self.tcp()))
@@ -239,7 +244,8 @@ class FakeRobot:
         assert j is not None, f"no IK for a straight move to {pose}"
         self.j = motion.nearest(j, self.j)
         t = flower.tips_of(pose)
-        assert t[2] >= flower.table_z(t[0], t[1], PLANE) + flower.TIP_CLEAR_MM - 0.5, "the fingers into the table"
+        assert t[2] >= flower.table_z(t[0], t[1], PLANE) + getattr(flower, "TIP_FLOOR_MM", 1.0) - 0.01, \
+            "the fingers below the taught table plane"
         self.calls.append(("line", pose, mm_s))
         if self.w.held and self.w.drop_on_lift and t[2] < TABLE + 100:
             self.w.drop_on_lift -= 1                     # slips out while lifting: it lies where it was
@@ -258,6 +264,7 @@ class FakeRobot:
         self._count("close")
         assert self.gripper == "open", "closing without opening first (down onto the stalk with closed fingers)"
         self.gripper = "closed"
+        self.close_z.append(round(float(flower.tips_of(self.tcp())[2]) - TABLE, 2))
         if self.w.on_close:
             self.w.on_close()
         t = flower.tips_of(self.tcp())
@@ -265,7 +272,8 @@ class FakeRobot:
         if r is not None and t[2] < TABLE + 10:
             v = t[:2] - r.free[:2]
             d = abs(float(r.direction[0] * v[1] - r.direction[1] * v[0]))
-            if d < 4.5 - self.w.miss:
+            deep = self.w.grip_max_mm is None or t[2] - TABLE <= self.w.grip_max_mm + 1e-6
+            if d < 4.5 - self.w.miss and deep:
                 self.w.held, self.w.picked, self.w.rose = True, r, None
         self.calls.append(("close",))
 
@@ -699,3 +707,61 @@ def test_first_test_never_turns_while_the_arm_is_out(fast, monkeypatch):
     w = World(NEAR, people=[None, None, -35.0])
     out, robot = run_skill(w, heard=[None, None, "thank you"])
     assert out["given"] == 1 and not any(c[0] == "turn" for c in robot.calls)
+
+
+
+# ---------- the first live test (2026-12-10): the stalk held only partly ----------
+def test_a_grasp_that_does_not_hold_goes_deeper_then_resets_after_the_hand_over(fast):
+    w = World(NEAR, people=[0.0], put_back=NEAR)          # the same rose laid back the same way
+    w.grip_max_mm = 0.2                                   # held only with the tips at the table
+    out, robot = run_skill(w, heard=["thank you", "thank you"])
+    assert robot.close_z[:4] == [0.5, 0.0, 0.5, 0.0]      # deeper after the miss, back to 0.5 after the hand-over
+    assert out["given"] >= 1 and out["drops"] >= 2
+
+
+def test_never_below_the_floor(fast):
+    w = World(NEAR, people=[0.0])
+    w.grip_max_mm = -1.0                                  # never holds
+    robot = FakeRobot(w)
+    with pytest.raises(skills.SkillError, match=flower.TOO_MANY_FAILS):
+        flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert robot.close_z == [0.5, 0.0, 0.0]               # one step deeper, then the floor, three fails stop it
+    assert all(z >= TABLE + flower.TIP_CLEAR_MM + flower.UNSURE_DROP_MM - 0.5
+               for ph, z in robot.open_at if ph != "looking")   # it lets go above the table, not pressing on it
+
+
+def test_a_moved_rose_starts_at_the_normal_depth(fast):
+    w = World(NEAR, people=[0.0])
+    w.grip_max_mm = 0.2
+    moved = rose((40.0, 370.0), (480.0, 370.0))          # pushed 30 mm by the miss
+
+    def push():
+        if w.on_close:
+            w.on_close = None
+            w.rose = moved
+    w.on_close = push
+    out, robot = run_skill(w, heard=["thank you"])
+    assert robot.close_z[:3] == [0.5, 0.5, 0.0]           # a new lie: not deeper at once
+
+
+def test_grasp_prefers_the_centre_of_mass():
+    r = NEAR
+    assert flower.com_along(r) > flower.grip_hi(r)        # the head is heavy: the mass sits past the grippable part
+    assert flower._alongs(r)[0] == pytest.approx(flower.grip_hi(r) // flower.GRIP_STEP_MM * flower.GRIP_STEP_MM, abs=20)
+    assert flower.com_penalty(r, flower.grip_hi(r)) < flower.com_penalty(r, 100.0)
+    r2 = rose((-60.0, 300.0), (380.0, 300.0))            # every point up to 160 mm reaches, equally well
+    p = _real_choose(r2, PLANE, HOME)
+    assert p.along >= 160.0                               # the reachable point nearest the mass, not the middle (140)
+
+
+def test_joint_moves_with_the_rose_are_slow(fast, monkeypatch):
+    w = World(NEAR, people=[20.0])
+    out, robot = run_skill(w, heard=["thank you"])
+    assert any(h for h, _ in robot.joint_moves)
+    assert all(slow for held, slow in robot.joint_moves if held)
+    skills._cancel.clear()                                # the run ended on STOP
+    moved = {}
+    monkeypatch.setattr(motion, "_speed", 114.0)
+    monkeypatch.setattr(motion, "move_joints", lambda j, speed: moved.update(deg_s=motion.joint_deg_s(speed)))
+    flower.Robot().move_joints(HOME, holding=True)
+    assert moved["deg_s"] <= motion.JOINT_SPEED["slow"] * flower.HOLD_PERCENT / 100 + 1e-6

@@ -23,8 +23,9 @@ the person to put the rose nearer.
 
 The pick itself (FlowerSkill): hover high over the point, the wrist camera finds the stalk line on the taught table
 plane and the grasp is corrected onto it, then straight down (the last part slower) until the closed tips would be
-TIP_CLEAR_MM above the table plane (never into it), close, lift slowly and look between the fingers (in_hand: the
-gripper has no feedback). Missed or dropped: open, up, look again, up to TRIES times. Then the stalk upright,
+TIP_CLEAR_MM above the table plane (never into it), close, GRIP_SETTLE_S for the full force, lift slowly and look
+between the fingers (in_hand: the gripper has no feedback). Missed or dropped: down, open, up, look again, and the next
+grasp on the same lie DEEPER_MM lower (not below TIP_FLOOR_MM); MAX_FAILS in a row stop it. Then the stalk upright,
 the waist and head turned to the nearest person (nobody: straight ahead, and looked for again while waiting), "here
 is a rose", and the hand opens only on a thank you heard while offering.
 
@@ -60,6 +61,10 @@ STALK_AXIS_DEG = 45.0        # a stalk held between the fingers runs this way in
                              # close square to it). From the held stalk in logs' wrist_grip.jpg (2026-12-09) through the
                              # wrist camera calibration: 40-45 deg, +-10. Check at the first hover (README "Morning")
 ROSE_MM = 510.0              # the whole rose
+STALK_G = 10.0               # g, the stalk with its leaves (estimate; the leaves begin at 300 mm)
+HEAD_G = 15.0                # g, the head (estimate): the centre of mass lies toward the head, past the grippable part
+COM_MM_PER_POINT = 40.0      # grasp choice: one score point less per this many mm from the centre of mass (in the
+                             # grippable part): a short lever arm does not twist the stalk out of the fingers
 GRIP_MM = (20.0, 280.0)      # grasp this far from the free end: the leaves begin at 300, the head is the last ~70
 HEAD_MM = 70.0               # the head: the last part of the rose
 STALK_MM = 4.0               # thickness (knots every few cm are thicker)
@@ -68,8 +73,12 @@ LEANS = (0.0, 15.0, 30.0)    # deg the hand leans about the jaw axis, straightes
 FINGER_HALF_MM = 6.0         # half a finger's width along the stalk: a leaned hand brings that corner lower (estimate)
 
 # ---------- heights (mm, over the taught table plane) ----------
-TIP_CLEAR_MM = 1.5           # the closed tips this far above the table at the grasp: the 4 mm stalk is between the
-                             # fingers, nothing presses on the table (owner: no mat, the bare table top)
+TIP_CLEAR_MM = 0.5           # the closed tips this far above the table at the grasp: the 4 mm stalk is between the
+                             # fingers, nothing presses on the table (owner: no mat, the bare table top). 1.5 held the
+                             # stalk only partly at the first live test (2026-12-10): it slipped out three times
+TIP_FLOOR_MM = 0.0           # never lower than this over the taught plane, deeper tries included
+DEEPER_MM = 0.5              # a closed grasp that did not hold: the next try on the same lie goes this much lower
+LIE_MOVED_MM = 15.0          # a look that finds a stalk end moved more than this: a new lie (depth starts again)
 ALIGN_MM = 200.0             # the tips this high over the grasp point while the wrist camera finds the stalk (PLAN 4a)
 HOVER_MM = 30.0              # from here the last part down runs at DESCEND_MM_S
 LIFT_MM = 40.0               # first lift after closing, slow, then in_hand()
@@ -117,7 +126,10 @@ SLOW = True                  # the first live tests: every move slow. False only
 JOINT_SPEED = "slow" if SLOW else "normal"   # motion.JOINT_SPEED: 20 / 50 deg/s at the app's 100 %
 LINE_MM_S = 25.0 if SLOW else 60.0           # straight moves in the air
 DESCEND_MM_S = 8.0 if SLOW else 20.0         # the last HOVER_MM down to the stalk and the first lift
-HOLD_MM_S = 15.0 if SLOW else 40.0           # straight moves with the rose in the hand
+HOLD_MM_S = 10.0 if SLOW else 30.0           # straight moves with the rose in the hand
+HOLD_PERCENT = 50.0 if SLOW else 70.0        # joint moves with the rose in the hand (up to head-up, to the offer, back):
+                             # this % of JOINT_SPEED and of its acceleration (motion scales both), the wrist turns slowly
+GRIP_SETTLE_S = 0.5          # s after the close before lifting: the gripper reaches its full force
 SPEED_CAP_PERCENT = 100.0    # while SLOW, the app's arm speed slider counts at most this (it may stand at 150 %)
 WAIST_STEP_DEG = 10.0        # the waist turns in steps this big at most, STOP looked at between them
 
@@ -128,7 +140,6 @@ FIRST_TEST = True            # the first live runs (owner, 2026-12-10): straight
                              # (HOVER_FILE with this STALK_AXIS_DEG). False only after first runs worked
 
 # ---------- the loop ----------
-TRIES = 3                    # picks of one rose missed or dropped while lifting, then look again
 MAX_FAILS = 3                # misses, drops or "can't tell" in_hand() in a row, then the skill stops (a reason)
 OFFER_TIMEOUT_S = 60.0       # s held out without a thank you: the rose back on the table, then looking again
 HOME_NEAR_DEG = 5.0          # the arm must stand this near its home pose at the start (else a held rose could drop)
@@ -225,13 +236,14 @@ def _drain_heard():
 
 
 @contextmanager
-def _speed_cap():
-    """While SLOW: the app's speed slider counts at most SPEED_CAP_PERCENT for the moves inside (motion reads it
-    again from its file afterwards)."""
-    if not SLOW or motion.speed_percent() <= SPEED_CAP_PERCENT:
+def _speed_cap(cap=None):
+    """The app's speed slider counts at most `cap` % (default: SPEED_CAP_PERCENT while SLOW) for the moves inside;
+    motion scales speed and acceleration with it and reads the slider again from its file afterwards."""
+    cap = cap if cap is not None else (SPEED_CAP_PERCENT if SLOW else None)
+    if cap is None or motion.speed_percent() <= cap:
         yield
         return
-    motion._speed = SPEED_CAP_PERCENT
+    motion._speed = float(cap)
     try:
         yield
     finally:
@@ -610,24 +622,45 @@ def _candidate(rose, along, u, lean, plane, start, offer=True):
         if not line_ok(rows):
             continue
         joints = {"align": ja, **{r[0]: r[2] for r in rows}}
-        score = min(joint_margin(list(joints.values())), m / 10.0) - abs(lean) / 5.0
-        plan = GraspPlan(along, np.array([point[0], point[1], z]), u, lean, head_sign, way, joints, held, None, score)
+        extra = abs(lean) / 5.0 + com_penalty(rose, along)     # straight down, a short lever: better
+        score = min(joint_margin(list(joints.values())), m / 10.0)
+        plan = GraspPlan(along, np.array([point[0], point[1], z]), u, lean, head_sign, way, joints, held, None,
+                         score - extra)
         if not offer:
             return plan
         best = _offer(held, joints["raise"], plane)
         if best:
             plan.offer = best[1]
-            plan.score = min(score, best[0])
+            plan.score = min(score, best[0]) - extra
             return plan
     return None
 
 
+def com_along(rose):
+    """mm from the free end to the rose's centre of mass (a uniform stalk of STALK_G, the head HEAD_G past its end)."""
+    L = rose.length
+    return (STALK_G * L / 2 + HEAD_G * (L + HEAD_MM / 2)) / (STALK_G + HEAD_G)
+
+
+def grip_hi(rose):
+    return min(GRIP_MM[1], rose.length - 20.0)
+
+
+def com_target(rose):
+    """The grippable point nearest the centre of mass (usually the leaf end of the grippable part)."""
+    return min(max(com_along(rose), GRIP_MM[0]), grip_hi(rose))
+
+
+def com_penalty(rose, along):
+    return abs(along - com_target(rose)) / COM_MM_PER_POINT
+
+
 def _alongs(rose):
-    hi = min(GRIP_MM[1], rose.length - 20.0)
+    hi = grip_hi(rose)
     n = int((hi - GRIP_MM[0]) // GRIP_STEP_MM)
     pts = [GRIP_MM[0] + k * GRIP_STEP_MM for k in range(n + 1)]
-    mid = (GRIP_MM[0] + hi) / 2
-    return sorted(pts, key=lambda a: abs(a - mid))        # middle of the grippable part first: least swing
+    t = com_target(rose)
+    return sorted(pts, key=lambda a: abs(a - t))          # nearest the centre of mass first: the shortest lever
 
 
 def candidates(rose, plane, start, offer=True, leans=LEANS, area=None):
@@ -846,9 +879,13 @@ class Robot:
     def confirm(self, way, ja):
         return skills.confirm(way, ja)
 
-    def move_joints(self, j, speed=JOINT_SPEED):
+    def move_joints(self, j, speed=JOINT_SPEED, holding=False):
+        """`holding`: the rose in the hand: HOLD_PERCENT of the speed and acceleration (and never over the cap)."""
         skills._go_on()
-        with _speed_cap():
+        cap = None
+        if holding:
+            cap = HOLD_PERCENT * min(motion.speed_percent(), SPEED_CAP_PERCENT if SLOW else 1e9) / 100.0
+        with _speed_cap(cap):
             motion.move_joints(list(j), speed)
 
     def move_line(self, pose, mm_s=LINE_MM_S):
@@ -1067,6 +1104,8 @@ class FlowerSkill:
         self.wrist_looked = -1e9                            # when the wrist camera last went round its looks
         self.asked_at = -1e9
         self.given_at = None
+        self.deeper = 0.0                                   # mm the next grasp goes below TIP_CLEAR_MM (same lie)
+        self.lie = None                                     # the rose as it lay at the last pick
 
     # ----- set-up -----
     def _ready(self, hover=False):
@@ -1139,6 +1178,11 @@ class FlowerSkill:
             self._phase("no_rose")
             self._wait(LOOK_EVERY_S)
             return None
+        if self.lie is not None and max(np.linalg.norm((rose.free - self.lie.free)[:2]),
+                                        np.linalg.norm((rose.head - self.lie.head)[:2])) > LIE_MOVED_MM:
+            log("the rose lies elsewhere now: grasp depth back to normal")
+            self.deeper = 0.0
+        self.lie = rose
         start = self.robot.joints()
         plan = self.plan(rose, start)
         if plan is None:
@@ -1268,7 +1312,8 @@ class FlowerSkill:
         return plan
 
     def pick(self, plan):
-        """Pick the rose with `plan` (TRIES tries); True when it is in the hand at "lift" / "raise" / "carry"."""
+        """One try at the rose with `plan`; True when it is in the hand at "raise" / "carry". Not held: back to looking
+        (the next try on the same lie deeper)."""
         self._phase("picking")
         start = self.robot.joints()
         if not self.robot.confirm(plan.way, plan.joints["align"]):
@@ -1281,23 +1326,35 @@ class FlowerSkill:
         log(f"grasp {plan.along:.0f} mm from the free end at ({plan.point[0]:.0f}, {plan.point[1]:.0f}), "
             f"lean {plan.lean:+.0f} deg, score {plan.score:.1f}")
         self.robot.move_joints(plan.joints["align"])
-        for k in range(TRIES):
-            if k:
-                self._phase("repicking")
-            try:
-                if self._pick_once(plan):
-                    state["picks"] += 1
-                    return True
-            except _Relook as e:
-                log(f"{e}: looking again")
-                self.robot.move_line(plan.pose("align"))
-                return False
-            state["drops"] += 1
-            self.robot.open()
+        if self.deeper:
+            self._phase("repicking")
+        try:
+            if self._pick_once(plan):
+                state["picks"] += 1
+                return True
+        except _Relook as e:
+            log(f"{e}: looking again")
             self.robot.move_line(plan.pose("align"))
-            self._failed("missed")
-        log(f"missed {TRIES} times: looking again")
+            return False
+        # closed, lifted, not held: back down near the table, open, up; the next try on this lie goes deeper
+        state["drops"] += 1
+        self.robot.move_line(self._above_grasp(plan), DESCEND_MM_S)
+        self.robot.open()
+        self.robot.move_line(plan.pose("align"), LINE_MM_S)
+        self._go_deeper()
+        self._failed("missed or slipped while lifting")
         return False
+
+    def _go_deeper(self):
+        """A closed grasp did not hold: the next one on the same lie DEEPER_MM lower (floor TIP_FLOOR_MM)."""
+        self.deeper = min(self.deeper + DEEPER_MM, TIP_CLEAR_MM - TIP_FLOOR_MM)
+
+    def _grasp_pose(self, plan):
+        """The grasp pose self.deeper lower, never below TIP_FLOOR_MM over the taught plane."""
+        g = plan.pose("grasp")
+        dz = -min(self.deeper, TIP_CLEAR_MM - TIP_FLOOR_MM)
+        R = calib.rpy_matrix(*g[3:])
+        return pose_for(tips_of(g) + [0.0, 0.0, dz], R)
 
     def _in_hand(self):
         """in_hand() at focus "grip", read again up to IN_HAND_READS times while it can't tell; None when it never could."""
@@ -1337,10 +1394,15 @@ class FlowerSkill:
         else:
             raise _Relook("the stalk stays more than 3 mm off across the fingers")
         self.robot.move_line(plan.pose("hover"), LINE_MM_S)
-        self.robot.move_line(plan.pose("grasp"), DESCEND_MM_S)
+        g = self._grasp_pose(plan)
+        t = tips_of(g)
+        log(f"grasp depth: tips {t[2] - table_z(t[0], t[1], self.plane):.1f} mm over the table "
+            f"({self.deeper:.1f} mm deeper than {TIP_CLEAR_MM:.1f})")
+        self.robot.move_line(g, DESCEND_MM_S)
         skills._go_on()
         self.robot.close()
-        self.robot.move_line(plan.pose("lift"), DESCEND_MM_S)
+        self._wait(GRIP_SETTLE_S)                           # the full grip force before anything lifts
+        self.robot.move_line(plan.pose("lift"), DESCEND_MM_S)   # slowly to LIFT_MM: in_hand() is reliable there
         held = self._in_hand()
         log(f"in hand after the lift: {held}")
         if held is False:
@@ -1365,7 +1427,7 @@ class FlowerSkill:
             log("the way to lay it down is not clear from here: putting it back where it was")
             self._put_back(rg.pick, sure=True)
             return
-        self.robot.move_joints(rg.joints["above"])
+        self.robot.move_joints(rg.joints["above"], holding=True)
         self.robot.move_line(dict(rg.way)["down"], DESCEND_MM_S)
         self.robot.open()
         self._wait(SETTLE_S)
@@ -1393,7 +1455,7 @@ class FlowerSkill:
         if person is not None:
             facing = person[1]
             self.robot.turn_to(person[0])                   # the waist first, the arm still in; then reach out
-        self.robot.move_joints(jo)
+        self.robot.move_joints(jo, holding=True)            # head up: slow, the wrist turns gradually
         held = self._in_hand()
         if held is not True:                                # never offered on a drop or a guess
             self._not_held(plan, held, jo)
@@ -1419,6 +1481,7 @@ class FlowerSkill:
             state["drops"] += 1
             log("dropped on the way up")
             self.robot.open()                               # the next pick must come down open
+            self._go_deeper()
             if jo is None:
                 self.robot.home()
             else:
@@ -1437,7 +1500,7 @@ class FlowerSkill:
         """From the offer back to "raise" over the table (a checked joint move), the waist to the front."""
         if path_margin(self.robot.joints(), plan.joints["raise"], self.plane, plan.held, empty_sag=False) is None:
             raise skills.SkillError(reason)
-        self.robot.move_joints(plan.joints["raise"])
+        self.robot.move_joints(plan.joints["raise"], holding=True)
         self.robot.front()
 
     def _take_back(self, plan, jo):
@@ -1455,9 +1518,9 @@ class FlowerSkill:
         if path_margin(self.robot.joints(), plan.joints["raise"], self.plane, held, empty_sag=False) is None:
             log("the arm can't come in from here: not turning")
             return
-        self.robot.move_joints(plan.joints["raise"])
+        self.robot.move_joints(plan.joints["raise"], holding=True)
         self.robot.turn_to(bearing)
-        self.robot.move_joints(jo)
+        self.robot.move_joints(jo, holding=True)
 
     def _wait_thanks(self, facing):
         """Hold it out until a thank you (True) or OFFER_TIMEOUT_S (False); follow the person; STOP ends it (raises)."""
@@ -1513,6 +1576,7 @@ class FlowerSkill:
             self.robot.say(FELL)
             return rose
         state["given"] += 1
+        self.deeper, self.lie = 0.0, None
         log(f"given ({state['given']})")
         return None
 
