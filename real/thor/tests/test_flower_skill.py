@@ -209,6 +209,7 @@ class World:
         self.moved_after_waits = None                    # (n, rose): ... at the n-th wrist picture while waiting
         self.leaf_mm = None                              # leaves start this far from the free end
         self.head_up = None                              # the torso camera sees the held head up at the offer
+        self.wrist_shift = None                          # mm (x, y) the wrist camera's estimate is off (a biased look)
 
 
 class FakeRobot:
@@ -367,6 +368,9 @@ class FakeEyes:
 
     def rose_wrist(self, img, pose, plane):
         r = self.w.rose if self.w.wrist_sees else None
+        if r is not None and self.w.wrist_shift is not None:
+            sh = np.array([*self.w.wrist_shift, 0.0])
+            r = flower.Rose(r.free + sh, r.head + sh)
         if r is None or not self.w.unoriented:
             return r
         a, b = r.at(260.0), r.at(60.0)                    # seen without the head; the guess points the wrong way
@@ -734,7 +738,7 @@ def test_first_test_mode(fast, monkeypatch):
         run_skill(World(NEAR))
     p = _real_choose(NEAR, PLANE, HOME, first_test=True)
     out = flower.outside_mm(p.point[:2], np.array(tri)[:, :2])
-    assert p.lean == 0.0 and out <= flower.AREA_REACH_MM and p.clear == pytest.approx(min(2.0, out / 100.0))
+    assert p.lean == 0.0 and out <= flower.AREA_REACH_MM and p.clear == pytest.approx(min(flower.AREA_CLEAR_MAX_MM, out * flower.AREA_CLEAR_PER_MM))
     off = rose((-40.0, 500.0), (400.0, 520.0))                               # the whole grasp part outside it
     assert _real_choose(off, PLANE, HOME, first_test=True) is None
 
@@ -769,27 +773,28 @@ def test_first_test_never_turns_while_the_arm_is_out(fast, monkeypatch):
 # ---------- the first live test (2026-12-10): the stalk held only partly ----------
 def test_a_grasp_that_does_not_hold_goes_deeper_then_resets_after_the_hand_over(fast):
     w = World(NEAR, people=[0.0], put_back=NEAR)          # the same rose laid back the same way
-    w.grip_max_mm = 0.2                                   # held only with the tips at the table
+    w.grip_max_mm = -0.3                                  # held only with the tips a little into the taught plane
     out, robot = run_skill(w, heard=["thank you", "thank you"])
-    assert robot.close_z[:4] == [0.5, 0.0, 0.5, 0.0]      # deeper after the miss, back to 0.5 after the hand-over
+    assert robot.close_z[:4] == [0.0, -0.5, 0.0, -0.5]    # deeper after the miss, back to 0.0 after the hand-over
     assert out["given"] >= 1 and out["drops"] >= 2
 
 
 def test_never_below_the_floor(fast):
     w = World(NEAR, people=[0.0])
-    w.grip_max_mm = -1.0                                  # never holds
+    w.grip_max_mm = -2.0                                  # never holds
     robot = FakeRobot(w)
     with pytest.raises(skills.SkillError, match=flower.TOO_MANY_FAILS):
         flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
-    assert robot.close_z == [0.5, 0.0, 0.0]               # one step deeper, then the floor, three fails stop it
+    assert robot.close_z == [0.0, -0.5, -1.0]             # 0.5 mm deeper at each miss to the floor, three stop it
     assert all(z >= TABLE + flower.TIP_CLEAR_MM + flower.UNSURE_DROP_MM - 0.5
                for ph, z in robot.open_at if ph != "looking")   # it lets go above the table, not pressing on it
 
 
 def test_a_moved_rose_starts_at_the_normal_depth(fast):
     w = World(NEAR, people=[0.0])
-    w.grip_max_mm = 0.2
-    moved = rose((40.0, 370.0), (480.0, 370.0))          # pushed 30 mm by the miss
+    w.grip_max_mm = -0.3
+    w.wrist_sees = False                                 # both estimates from the torso camera
+    moved = rose((40.0, 390.0), (480.0, 390.0))          # pushed 50 mm by the miss
 
     def push():
         if w.on_close:
@@ -797,7 +802,7 @@ def test_a_moved_rose_starts_at_the_normal_depth(fast):
             w.rose = moved
     w.on_close = push
     out, robot = run_skill(w, heard=["thank you"])
-    assert robot.close_z[:3] == [0.5, 0.5, 0.0]           # a new lie: not deeper at once
+    assert robot.close_z[:3] == [0.0, 0.0, -0.5]          # a new lie: not deeper at once
 
 
 def test_grasp_prefers_the_centre_of_mass():
@@ -854,7 +859,7 @@ def test_a_tilted_stalk_is_not_a_miss(fast):
     w = World(NEAR, people=[0.0])
     w.tilted_below_mm = 60.0                             # looks empty at 40 mm, held at 120 mm
     out, robot = run_skill(w, heard=["thank you"])
-    assert out["given"] == 1 and out["drops"] == 0 and robot.close_z == [0.5]
+    assert out["given"] == 1 and out["drops"] == 0 and robot.close_z == [flower.TIP_CLEAR_MM]
 
 
 def test_grasp_near_the_head_side_first():
@@ -1090,9 +1095,10 @@ def test_outside_the_triangle_in_mm():
     tri = np.array(REAL_TABLE["touches"])[:, :2]
     assert flower.outside_mm((40.0, 290.0), tri) == 0.0
     assert flower.outside_mm((8.97, 492.62), tri) == pytest.approx(100.0, abs=0.5)    # 100 mm past the top vertex
-    assert flower.area_clear((8.97, 492.62), tri)[1] == pytest.approx(1.0, abs=0.01)
+    assert flower.area_clear((8.97, 492.62), tri)[1] == pytest.approx(100.0 * flower.AREA_CLEAR_PER_MM, abs=0.01)
     assert flower.area_clear((8.97, 592.62), tri) == (None, None)                    # 200 mm out: too far
-    assert flower.area_clear((0.0, 600.0), [(-50, 500), (50, 500), (0, 590)])[1] == pytest.approx(0.1, abs=0.01)
+    assert flower.area_clear((0.0, 600.0), [(-50, 500), (50, 500), (0, 590)])[1] == pytest.approx(
+        10.0 * flower.AREA_CLEAR_PER_MM, abs=0.01)
 
 
 def test_a_rose_beyond_the_touches_is_picked_a_little_higher(monkeypatch):
@@ -1103,7 +1109,7 @@ def test_a_rose_beyond_the_touches_is_picked_a_little_higher(monkeypatch):
     p = _real_choose(flower.Rose(np.array([*free, -322.0]), np.array([*head, -322.0])), plane, HOME)
     assert isinstance(p, flower.GraspPlan) and p.lean == 0.0
     out = flower.outside_mm(p.point[:2], tri)
-    assert 0.0 < out <= flower.AREA_REACH_MM and p.clear == pytest.approx(min(2.0, out / 100.0))
+    assert 0.0 < out <= flower.AREA_REACH_MM and p.clear == pytest.approx(min(flower.AREA_CLEAR_MAX_MM, out * flower.AREA_CLEAR_PER_MM))
     t = flower.tips_of(p.pose("grasp"))
     assert t[2] - flower.table_z(t[0], t[1], plane) == pytest.approx(flower.TIP_CLEAR_MM + p.clear, abs=0.01)
 
@@ -1136,7 +1142,7 @@ def test_a_grasp_far_from_the_head_still_turns_it_head_up(fast, monkeypatch, alo
     monkeypatch.setattr(flower, "choose_grasp", lambda *a, **k: copy.deepcopy(p))
     w = World(r, people=[0.0])
     out, robot = run_skill(w, heard=["thank you"])
-    assert out["given"] == 1 and flower.OFFER in robot.said and robot.close_z == [0.5]
+    assert out["given"] == 1 and flower.OFFER in robot.said and robot.close_z == [flower.TIP_CLEAR_MM]
 
 
 def test_the_ask_says_which_way_to_move_the_rose(monkeypatch):
@@ -1184,7 +1190,7 @@ def test_no_grasp_near_the_leaves(fast):
     w = World(NEAR, people=[0.0])
     w.leaf_mm = 200.0                                    # leaves already 200 mm from the free end
     out, robot = run_skill(w, heard=["thank you"])
-    assert out["given"] == 1 and robot.close_z == [0.5]  # one close ...
+    assert out["given"] == 1 and robot.close_z == [flower.TIP_CLEAR_MM]  # one close ...
     along = float((robot.close_xy[0] - NEAR.free[:2]) @ NEAR.direction[:2])
     assert along <= 200.0 - flower.LEAF_CLEAR_MM + 1.0   # ... clear of the leaves
     assert flower.GRIP_BAND_MM[1] <= 240.0 and flower.GRIP_MM[1] <= 240.0
@@ -1231,3 +1237,11 @@ def test_the_torso_camera_sees_the_head_held_up(fast):
     w.head_up = True                                     # the red head up above the hand at the offer
     out, robot = run_skill(w, heard=["감사합니다"])
     assert out["given"] == 1 and flower.state["drops"] == 0 and flower.PUT_BACK not in robot.said
+
+
+def test_the_depth_stays_after_the_straight_down_correction(fast):
+    w = World(NEAR, people=[0.0])
+    w.grip_max_mm = -0.3                                 # the first grasp at 0.0 slips
+    w.wrist_shift = (60.0, 0.0)                          # the straight-down look puts it 60 mm along from the torso's
+    out, robot = run_skill(w, heard=["thank you"])
+    assert robot.close_z[:2] == [0.0, -0.5]              # deeper on the same lie, not reset by the other look

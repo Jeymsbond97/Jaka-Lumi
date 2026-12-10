@@ -85,12 +85,15 @@ LEANS = (0.0, 15.0, 30.0)    # deg the hand leans about the jaw axis, straightes
 FINGER_HALF_MM = 6.0         # half a finger's width along the stalk: a leaned hand brings that corner lower (estimate)
 
 # ---------- heights (mm, over the taught table plane) ----------
-TIP_CLEAR_MM = 0.5           # the closed tips this far above the table at the grasp: the 4 mm stalk is between the
-                             # fingers, nothing presses on the table (owner: no mat, the bare table top). 1.5 held the
-                             # stalk only partly at the first live test (2026-12-10): it slipped out three times
-TIP_FLOOR_MM = 0.0           # never lower than this over the taught plane, deeper tries included
-DEEPER_MM = 0.5              # a closed grasp that did not hold: the next try on the same lie goes this much lower
-LIE_MOVED_MM = 15.0          # a look that finds a stalk end moved more than this: a new lie (depth starts again)
+TIP_CLEAR_MM = 0.0           # the closed tips this far above the taught table plane at the grasp (owner, 2026-12-10
+                             # 13:50: at 0.5 the later grasps did not reach deep enough and slipped; 1.5 held the stalk
+                             # only partly at the first live test)
+TIP_FLOOR_MM = -1.0          # never lower than this over the taught plane, deeper tries included (owner)
+DEEPER_MM = 0.5              # a real miss (the stalk seen still lying): the next try on the same lie this much lower
+LIE_MOVED_MM = 15.0          # a stalk seen this far off the rose no grasp reached: it was moved (plan again)
+DEPTH_RESET_MM = 40.0        # the depth (and a leaf limit) starts again only when two estimates from the same kind of
+                             # look (torso, wrist tilted, wrist straight down) differ this much: the tilted look's
+                             # ~130 mm offset to the straight-down one is no new lie
 ALIGN_MM = 200.0             # the tips this high over the grasp point while the wrist camera finds the stalk (PLAN 4a)
 HOVER_MM = 30.0              # from here the last part down runs at DESCEND_MM_S
 LIFT_MM = 40.0               # first lift after closing, slow, then in_hand()
@@ -125,8 +128,8 @@ AREA_MARGIN_MM = 20.0
 AREA_REACH_MM = 150.0        # FIRST_TEST: a grasp point at most this far outside the touched table triangle (the plane
                              # is extrapolated there: 2026-12-10 12:53, the triangle's top vertex at y 393 left every
                              # rose further out unpicked) ...
-AREA_CLEAR_PER_MM = 0.01     # ... with the tips this much higher per mm outside it (1 mm per 100 mm) ...
-AREA_CLEAR_MAX_MM = 2.0      # ... at most this much (the 4 mm stalk's centre lies 2 mm up: still between the fingers)
+AREA_CLEAR_PER_MM = 0.5 / 150.0   # ... with the tips this much higher per mm outside it ...
+AREA_CLEAR_MAX_MM = 0.5      # ... at most this much (owner, 13:50)
 TABLE_AREA = ((-300.0, 350.0), (270.0, 800.0))   # mm (x, y) where a rose may be laid down; estimate: the tips touched
                              # the table at y 300-330 and the torso camera sees it to y 889 (PLAN); confirm with owner
 
@@ -476,6 +479,11 @@ def move_hint(rose, area=None):
     if abs(v[0]) > abs(v[1]):
         return YOUR_LEFT if v[0] > 0 else YOUR_RIGHT
     return CLOSER if v[1] < 0 else AWAY
+
+
+def _look_kind(source):
+    """"torso", "tilted" or "straight down": the kind of look an estimate came from (FlowerSkill.seen_from)."""
+    return next((k for k in ("straight down", "tilted", "torso") if k in source), source)
 
 
 def rose_moved(rose, ends):
@@ -1611,8 +1619,9 @@ class FlowerSkill:
                 return self._wait_moved()
             log("the rose was moved: planning again")
             self.waiting = None
-        if self.lie is not None and max(np.linalg.norm((rose.free - self.lie.free)[:2]),
-                                        np.linalg.norm((rose.head - self.lie.head)[:2])) > LIE_MOVED_MM:
+        if self.lie is not None and _look_kind(self.lie_from) == _look_kind(self.seen_from) and \
+                max(np.linalg.norm((rose.free - self.lie.free)[:2]),
+                    np.linalg.norm((rose.head - self.lie.head)[:2])) > DEPTH_RESET_MM:
             log("the rose lies elsewhere now: grasp depth back to normal")
             self.deeper, self.max_along = 0.0, None
         if self.lie is not None:                            # both estimates: a biased look shows here
