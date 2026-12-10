@@ -205,6 +205,7 @@ class World:
         self.tips_z = 0.0
         self.wrist_sees = True                           # the wrist camera finds the rose
         self.moved_at = None                             # (n, rose): the person moves it at the n-th torso look
+        self.moved_after_waits = None                    # (n, rose): ... at the n-th wrist picture while waiting
 
 
 class FakeRobot:
@@ -310,6 +311,9 @@ class FakeRobot:
 
     def save_look(self, img, tag):
         self.saved.append(tag)
+        m = self.w.moved_after_waits
+        if m and tag == "wait" and self.saved.count("wait") == m[0]:
+            self.w.rose, self.moved_call = m[1], len(self.calls)
 
     def torso(self):
         self.counts["torso"] = self.counts.get("torso", 0) + 1
@@ -337,6 +341,7 @@ class FakeRobot:
 
     def say(self, line):
         self.said.append(line)
+        self.said_calls = getattr(self, "said_calls", []) + [(line, len(self.calls))]
 
     def hear(self, wait_s):
         self._count("hear")
@@ -1143,3 +1148,17 @@ def test_no_plan_again_until_the_rose_is_moved(fast, monkeypatch):
     out, robot = run_skill(w, heard=["thank you"])
     assert robot.said.count(flower.CLOSER) == 1 and out["given"] == 1
     assert len([r for r in plans if r.free[1] > 600]) <= 2   # planned once (and once from home), not at every look
+
+
+def test_waits_at_the_look_pose_while_the_rose_lies_out_of_reach(fast):
+    w = World(FAR, people=[0.0])
+    w.torso_sees = False                                 # seen from the wrist look only (as at 12:53)
+    w.look_joints = [-236.93, -72.9, -53.17, -254.01, 110.03, -185.32]
+    w.moved_after_waits = (3, NEAR)
+    robot = FakeRobot(w, ["thank you"], stop_after=("move", 300))    # a trip at every look would go on: STOP
+    flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    asked = [k for line, k in robot.said_calls if line == flower.CLOSER]
+    assert len(asked) == 1 and w.given == 1
+    between = robot.calls[asked[0]:robot.moved_call]
+    assert robot.saved.count("wait") >= 3
+    assert not any(c[0] in ("home", "joints", "line") for c in between)    # no trip home and back while it waits

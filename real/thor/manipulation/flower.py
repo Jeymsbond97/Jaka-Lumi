@@ -1545,6 +1545,8 @@ class FlowerSkill:
         """One round from a look to the rose given (or put down again). Returns a rose already seen for the next round
         (it fell back on the table), else None."""
         skills._go_on()
+        if rose is None and self.waiting is not None and self._still_there():
+            return self._wait_moved()                       # from where the arm is: no trip home and back
         if rose is None:
             self._phase("looking")
             rose = self.look()
@@ -1565,9 +1567,11 @@ class FlowerSkill:
         self.lie = rose
         start = self.robot.joints()
         plan = self.plan(rose, start)
-        if plan is None and not self._near_home():         # seen from the near look: maybe it reaches from home
-            self.robot.home()
-            plan = self.plan(rose, self.robot.joints())
+        if plan is None and not self._near_home():         # maybe it reaches from home: worked out first, the arm
+            plan = self.plan(rose, motion.nearest(motion.poses()[skills.home()], start))   # goes only if it does
+            if plan is not None:
+                log("a grasp reaches from home: home first")
+                self.robot.home()
         if plan is None:
             self._phase("no_rose")
             self.ask = move_hint(rose, table_touches() if FIRST_TEST else None)
@@ -1588,6 +1592,24 @@ class FlowerSkill:
             self.near = plan.point[:2].copy()               # look again from here, over where it was gripped
             return None
         return self.hand_over(plan)
+
+    def _still_there(self):
+        """A wrist picture from where the arm is (no move): True when it shows the rose no grasp reached lying as it
+        did; False when it is moved, gone or not in view (then the full look)."""
+        img = self.robot.wrist_image("table")
+        self.robot.save_look(img, "wait")
+        est = self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)
+        if est is None:
+            return False
+        vis = _get(est, "visible")
+        ends = list(vis) if vis is not None else [est_free(est), est_head(est)]
+        if any(e is None for e in ends):
+            return False
+        if rose_moved(self.waiting, ends):
+            log("the rose was moved: looking again")
+            self.waiting = None
+            return False
+        return True
 
     def _wait_moved(self):
         """The rose still lies where no grasp reached it: ask again now and then, wait, no plan."""
