@@ -83,6 +83,9 @@ LIE_MOVED_MM = 15.0          # a look that finds a stalk end moved more than thi
 ALIGN_MM = 200.0             # the tips this high over the grasp point while the wrist camera finds the stalk (PLAN 4a)
 HOVER_MM = 30.0              # from here the last part down runs at DESCEND_MM_S
 LIFT_MM = 40.0               # first lift after closing, slow, then in_hand()
+LIFT2_MM = 120.0             # in_hand() not sure / no at LIFT_MM: on up slowly to here and look again (a tilted stalk
+                             # with its other end still dragging can look empty between the fingers)
+LYING_MM = 10.0              # the wrist camera's stalk line this near the grasp point: the rose still lies there
 TAIL_CLEAR_MM = 40.0         # the stalk's free end (it hangs below the hand once upright) this far above the table
 CARRY_MM = 80.0              # a regrasp carries the rose this high (still lying) to where it lays it down
 PLACE_EXTRA_MM = 3.0         # ... and lets go of it this much higher than it was picked
@@ -1440,6 +1443,8 @@ class FlowerSkill:
         self._wait(GRIP_SETTLE_S)                           # the full grip force before anything lifts
         self.robot.move_line(plan.pose("lift"), DESCEND_MM_S)   # slowly to LIFT_MM: in_hand() is reliable there
         held = self._in_hand()
+        if held is not True:
+            held = self._held_higher(plan, held)
         log(f"in hand after the lift: {held}")
         if held is False:
             log("missed or dropped while lifting")
@@ -1454,6 +1459,30 @@ class FlowerSkill:
         last = plan.way[-1]
         self.robot.move_line(last[1], HOLD_MM_S)
         return True
+
+    def _held_higher(self, plan, held):
+        """in_hand() said no / not sure at LIFT_MM: on up slowly to LIFT2_MM (a tilted stalk whose other end still
+        drags looks empty between the fingers), ask again, and look at the table where it was gripped. A miss (False)
+        only when the fingers look empty AND the stalk still lies at the grasp spot; True when either says held."""
+        log(f"in hand at {LIFT_MM:.0f} mm: {held}: on up to {LIFT2_MM:.0f} mm and looking again")
+        R = calib.rpy_matrix(*plan.pose("lift")[3:])
+        up = tips_of(plan.pose("grasp")) + [0.0, 0.0, LIFT2_MM]
+        self.robot.move_line(pose_for(up, R), DESCEND_MM_S)
+        held2 = self._in_hand()
+        img = self.robot.wrist_image("table")
+        line = _line_of(self.eyes.stalk_wrist(img, self.robot.tcp(), self.plane, hint=plan.point[:2]))
+        lying = False
+        if line is not None:
+            p, d = line
+            v = plan.point[:2] - p
+            lying = abs(float(d[0] * v[1] - d[1] * v[0])) <= LYING_MM
+        log(f"at {LIFT2_MM:.0f} mm: in hand {held2}, stalk still on the table at the grasp spot: {lying}")
+        if held2 is True:
+            return True
+        if lying:
+            return False if held2 is False or held is False else None
+        return True if (held2 is False or held is False) else None   # not on the table: it is in the hand (the
+        # offer still needs in_hand True at "raise")
 
     def lay_down(self, rg):
         """Carry the held rose to rg.place and let go of it there, then up."""

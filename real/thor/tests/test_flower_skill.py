@@ -198,6 +198,8 @@ class World:
         self.drop_at_offer = 0                           # slips out on the way up to the offer
         self.on_close = None                             # called at every close (a test's hook)
         self.grip_max_mm = None                          # the stalk is held only with the tips at most this high
+        self.tilted_below_mm = None                      # held, but in_hand() says no below this tip height
+        self.tips_z = 0.0
 
 
 class FakeRobot:
@@ -247,6 +249,7 @@ class FakeRobot:
         assert t[2] >= flower.table_z(t[0], t[1], PLANE) + getattr(flower, "TIP_FLOOR_MM", 1.0) - 0.01, \
             "the fingers below the taught table plane"
         self.calls.append(("line", pose, mm_s))
+        self.w.tips_z = float(t[2])
         if self.w.held and self.w.drop_on_lift and t[2] < TABLE + 100:
             self.w.drop_on_lift -= 1                     # slips out while lifting: it lies where it was
             self.w.held = False
@@ -356,6 +359,8 @@ class FakeEyes:
         return {"point": p, "direction": r.direction}
 
     def in_hand(self, img):
+        if self.w.held and self.w.tilted_below_mm and self.w.tips_z - TABLE < self.w.tilted_below_mm:
+            return False                                 # the other end still drags: the stalk tilts out of view
         return None if self.w.unsure else self.w.held
 
     def look_joints(self):
@@ -789,3 +794,10 @@ def test_robot_home_falls_back_when_arm_route_refuses(monkeypatch):
     flower.Robot().home()
     assert len(sent) == 2 and all(sp == flower.JOINT_SPEED for _, sp in sent)
     assert np.allclose(sent[-1][0], motion.nearest(HOME, stuck))
+
+
+def test_a_tilted_stalk_is_not_a_miss(fast):
+    w = World(NEAR, people=[0.0])
+    w.tilted_below_mm = 60.0                             # looks empty at 40 mm, held at 120 mm
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and out["drops"] == 0 and robot.close_z == [0.5]
