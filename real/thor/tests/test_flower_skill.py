@@ -5,6 +5,7 @@ lifting, the rose put back on the table, nobody there, a Korean thank you, no re
 Run: .venv/bin/python -m pytest tests/test_flower_skill.py -q"""
 import json
 import math
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -708,13 +709,13 @@ def test_home_is_slow_and_the_slider_is_capped(monkeypatch):
     monkeypatch.setattr(arm_route, "goto", goto)
     monkeypatch.setattr(motion, "_speed", 150.0)          # the app's slider at its top
     flower.Robot().home()
-    assert got["speed"] == flower.JOINT_SPEED == "slow"
-    assert got["deg_s"] <= motion.JOINT_SPEED["slow"]     # 20 deg/s, not 30 or the route's 60
+    assert got["speed"] == flower.JOINT_SPEED
+    assert got["deg_s"] <= motion.JOINT_SPEED[flower.JOINT_SPEED]     # not the route's 60 deg/s, the slider capped
     moved = {}
     monkeypatch.setattr(motion, "move_joints", lambda j, speed: moved.update(deg_s=motion.joint_deg_s(speed)))
     monkeypatch.setattr(motion, "joints", lambda: list(HOME))
     flower.Robot().move_joints(HOME)
-    assert moved["deg_s"] <= motion.JOINT_SPEED["slow"]
+    assert moved["deg_s"] <= motion.JOINT_SPEED[flower.JOINT_SPEED]
 
 
 def test_regrasp_lays_down_with_the_picks_lean():
@@ -863,7 +864,7 @@ def test_joint_moves_with_the_rose_are_slow(fast, monkeypatch):
     monkeypatch.setattr(motion, "move_joints", lambda j, speed: moved.update(deg_s=motion.joint_deg_s(speed)))
     monkeypatch.setattr(motion, "joints", lambda: list(HOME))
     flower.Robot().move_joints(HOME, holding=True)
-    assert moved["deg_s"] <= motion.JOINT_SPEED["slow"] * flower.HOLD_PERCENT / 100 + 1e-6
+    assert moved["deg_s"] <= motion.JOINT_SPEED[flower.JOINT_SPEED] * flower.HOLD_PERCENT / 100 + 1e-6
 
 
 
@@ -1459,3 +1460,45 @@ def test_camera_down_only_when_up_does_not_reach():
     down = flower.GraspPlan(200.0, np.zeros(3), np.array([-1.0, 0, 0]), 0.0, 1, [], {}, None, score=9.0, cam_up=-60.0)
     assert flower._best(iter([down, up])) is up and flower._best(iter([down, up]), every=True) is up
     assert flower._best(iter([down])) is down
+
+
+# ---------- owner, 2026-12-10 evening: FAST, with FAST=False the slow mode of the runs that worked ----------
+def flower_with(**consts):
+    """manipulation/flower.py run again with module constants set as in its source (e.g. FAST=False)."""
+    import importlib.util
+    src = Path(flower.__file__).read_text()
+    for k, v in consts.items():
+        src, n = re.subn(rf"^{k} = .*?(?=\s+#|$)", f"{k} = {v!r}", src, count=1, flags=re.M)
+        assert n == 1, k
+    spec = importlib.util.spec_from_loader("flower_with", loader=None)
+    mod = importlib.util.module_from_spec(spec)
+    mod.__file__ = flower.__file__
+    sys.modules["flower_with"] = mod
+    try:
+        exec(compile(src, flower.__file__, "exec"), mod.__dict__)
+    finally:
+        del sys.modules["flower_with"]
+    return mod
+
+
+def test_fast_false_is_the_slow_mode():
+    slow = flower_with(FAST=False)
+    assert (slow.JOINT_SPEED, slow.LINE_MM_S, slow.HOLD_MM_S, slow.HOLD_PERCENT) == ("slow", 25.0, 10.0, 50.0)
+    assert (slow.APPROACH_MM_S, slow.DESCEND_MM_S, slow.SPEED_CAP_PERCENT) == (25.0, 8.0, 100.0)
+
+
+def test_fast_is_slow_near_the_table():
+    assert flower.FAST and flower.JOINT_SPEED == "normal" and flower.LINE_MM_S > 25.0
+    assert flower.APPROACH_MM_S == 25.0 and flower.DESCEND_MM_S == 8.0     # the last approach, the descent, first lift
+    assert flower.SPEED_CAP_PERCENT == 100.0
+    w = World(NEAR, people=[0.0])
+    robot = FakeRobot(w, ["thank you"])
+    flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert w.given == 1
+    def over(pose):
+        t = flower.tips_of(pose)
+        return t[2] - flower.table_z(t[0], t[1], PLANE)
+    lines = [(c[2], over(c[1])) for c in robot.calls if c[0] == "line"]
+    near = [mm_s for mm_s, z in lines if z <= flower.HOVER_MM + 1.0]       # to "hover" and lower
+    assert near and max(near) <= flower.APPROACH_MM_S
+    assert max(mm_s for mm_s, z in lines) > flower.APPROACH_MM_S         # higher up: faster

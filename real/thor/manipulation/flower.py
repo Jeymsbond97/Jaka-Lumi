@@ -34,7 +34,7 @@ the waist and head turned to the nearest person (nobody: straight ahead, and loo
 is a rose", and the hand opens only on a thank you heard while offering.
 
 Every move is checked before it starts (IK, joint limits, J1 / J4 / J6 flips, the head, the table, the rose's
-ends); STOP (skills.cancel) ends it at once; SLOW keeps the first real runs slow.
+ends); STOP (skills.cancel) ends it at once; FAST=False brings back the slow mode of the first real runs.
 """
 import json
 import math
@@ -176,16 +176,19 @@ GOOD_SCORE = 8.0             # a candidate this good is taken at once (deg / 10 
 REGRASP_PICKS = 3            # picks tried for a regrasp ...
 REGRASP_S = 30.0             # ... for at most this long
 
-# ---------- speed (first real runs: SLOW) ----------
-SLOW = True                  # the first live tests: every move slow. False only after the owner watched it work
-JOINT_SPEED = "slow" if SLOW else "normal"   # motion.JOINT_SPEED: 20 / 50 deg/s at the app's 100 %
-LINE_MM_S = 25.0 if SLOW else 60.0           # straight moves in the air
-DESCEND_MM_S = 8.0 if SLOW else 20.0         # the last HOVER_MM down to the stalk and the first lift
-HOLD_MM_S = 10.0 if SLOW else 30.0           # straight moves with the rose in the hand
-HOLD_PERCENT = 50.0 if SLOW else 70.0        # joint moves with the rose in the hand (up to head-up, to the offer, back):
+# ---------- speed ----------
+FAST = True                  # the speed-ups of 2026-12-10 evening, after every run of the slow mode picked and offered
+                             # the rose: normal speed off the table, the wrist camera kept open, no second align view
+                             # when the first is within the gate. False: the slow mode of those runs, all at once
+JOINT_SPEED = "normal" if FAST else "slow"   # motion.JOINT_SPEED: 50 / 20 deg/s at the app's 100 %, empty hand
+LINE_MM_S = 60.0 if FAST else 25.0           # straight moves in the air, empty hand
+APPROACH_MM_S = 25.0         # "align" down to "hover", the last approach to the stalk: slow in both modes
+DESCEND_MM_S = 8.0           # the last HOVER_MM down to the stalk and the first lift: slow in both modes
+HOLD_MM_S = 30.0 if FAST else 10.0           # straight moves with the rose in the hand (above the first lift)
+HOLD_PERCENT = 70.0 if FAST else 50.0        # joint moves with the rose in the hand (up to head-up, to the offer, back):
                              # this % of JOINT_SPEED and of its acceleration (motion scales both), the wrist turns slowly
 GRIP_SETTLE_S = 0.5          # s after the close before lifting: the gripper reaches its full force
-SPEED_CAP_PERCENT = 100.0    # while SLOW, the app's arm speed slider counts at most this (it may stand at 150 %)
+SPEED_CAP_PERCENT = 100.0    # the app's arm speed slider counts at most this (it may stand at 150 %), in both modes
 WAIST_STEP_DEG = 10.0        # the waist turns in steps this big at most, STOP looked at between them
 
 # ---------- first test mode ----------
@@ -326,9 +329,9 @@ def _drain_heard():
 
 @contextmanager
 def _speed_cap(cap=None):
-    """The app's speed slider counts at most `cap` % (default: SPEED_CAP_PERCENT while SLOW) for the moves inside;
+    """The app's speed slider counts at most `cap` % (default: SPEED_CAP_PERCENT) for the moves inside;
     motion scales speed and acceleration with it and reads the slider again from its file afterwards."""
-    cap = cap if cap is not None else (SPEED_CAP_PERCENT if SLOW else None)
+    cap = cap if cap is not None else SPEED_CAP_PERCENT
     if cap is None or motion.speed_percent() <= cap:
         yield
         return
@@ -1349,7 +1352,7 @@ class Robot:
         skills._go_on()
         cap = None
         if holding:
-            cap = HOLD_PERCENT * min(motion.speed_percent(), SPEED_CAP_PERCENT if SLOW else 1e9) / 100.0
+            cap = HOLD_PERCENT * min(motion.speed_percent(), SPEED_CAP_PERCENT) / 100.0
         start = self.joints()
         target = motion.nearest(list(j), start)
 
@@ -2174,7 +2177,7 @@ class FlowerSkill:
             self.max_along = plan.along + s - LEAF_CLEAR_MM
             raise _Relook(f"a leaf {s:+.0f} mm along the stalk from the grasp spot: grasps up to "
                           f"{self.max_along:.0f} mm from the free end")
-        self.robot.move_line(plan.pose("hover"), LINE_MM_S)
+        self.robot.move_line(plan.pose("hover"), APPROACH_MM_S)
         self._centre_on_gap(plan)
         g = self._grasp_pose(plan)
         t = tips_of(g)
@@ -2563,7 +2566,7 @@ def hover_check(wait_s=5.0, lean=0.0):
         if off is None or off > ALIGN_GATE_MM:
             robot.home()
             sys.exit("the wrist camera does not agree with itself: no lower than this")
-        robot.move_line(plan.pose("hover"), LINE_MM_S)
+        robot.move_line(plan.pose("hover"), APPROACH_MM_S)
         try:
             gap_off = skill._centre_on_gap(plan)
         except _Relook as e:
