@@ -581,6 +581,27 @@ def test_in_hand_saved_frames():
             assert flower.in_hand(cv2.imread(str(path))) is False, path.name
 
 
+def _grip_frames(kind):
+    return sorted(DATA.glob(f"flower_grip_{kind}_*.jpg"))
+
+
+@pytest.mark.parametrize("path", _grip_frames("held") or [None])
+def test_in_hand_held_at_the_finger_tips(path):
+    """Frames of 2026-12-10 12:43 (git-ignored: copied from logs/flower_grip_samples/): the backlit yellow-green stalk
+    held at the finger tips, thinner than deep in the fingers."""
+    if path is None:
+        pytest.skip("no tests/data/flower_grip_held_*.jpg on this copy")
+    assert flower.in_hand(cv2.imread(str(path))) is True, path.name
+
+
+@pytest.mark.parametrize("path", (_grip_frames("empty") + _grip_frames("none")) or [None])
+def test_in_hand_empty_or_lying(path):
+    """Wrist frames without a held stalk (git-ignored): the gripper empty, or the rose lying on the table."""
+    if path is None:
+        pytest.skip("no tests/data/flower_grip_empty_*.jpg / flower_grip_none_*.jpg on this copy")
+    assert flower.in_hand(cv2.imread(str(path))) is False, path.name
+
+
 # ---------------------------------------------------------------------------------------------------- the person
 def test_nearest_person():
     now = 1000.0

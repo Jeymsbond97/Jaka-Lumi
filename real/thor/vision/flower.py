@@ -102,11 +102,15 @@ LENGTH_TOL_MM = (60.0, 40.0) # free end to head end may be this much shorter / l
 GRIP_CENTRE = (0.43, 0.59)   # the held stalk's middle column, share of the picture's width (0.49-0.51 in the frames
                              # of 2026-12-09, the fingers' gap)
 GRIP_BAND_X = (0.40, 0.62)   # ... and all of it (5-95 %) within these columns (0.45-0.55 seen)
-GRIP_WIDTH = (0.053, 0.10)   # its width (median and 75 %), share of the picture width: held 0.062-0.066 (~47 mm from the
-                             # lens, 25 % at least 0.053); a stalk on the table 65 mm away is 0.045, after a 40 mm lift 0.028
+GRIP_WIDTH = (0.048, 0.10)   # its width (median and 75 %), share of the picture width: held 0.062-0.066 (~47 mm from the
+                             # lens, 25 % at least 0.053), at the finger tips 0.050-0.053 (2026-12-10 12:43, 16-17 of 320
+                             # columns); a stalk on the table 65 mm away is 0.044-0.045, after a 40 mm lift 0.028
 GRIP_EVEN = 1.6              # 75 % / 25 % width at most this: a stalk is even (1.1-1.3 seen), a leaf is not
 GRIP_ROWS = 0.55             # it crosses at least this share of the picture's rows
 GRIP_H, GRIP_S, GRIP_V = (22, 60), 45, 50   # and green in plain HSV too (the held stalk: H 28-47, S 59-105, V 90+)
+GRIP_WARM_H, GRIP_WARM_S = 17, 70   # or a saturated yellow-green without colour_masks: the stalk backlit at the finger
+                             # tips is H 18-21 (some to 35), S 110-180 (2026-12-10 12:43); an orange wall behind it is
+                             # H 13-16 at S 114-133, the room H 11-16 at S 23-68, glass H 90+
 DARK_V, FLAT_STD = 25, 4.0   # a picture this dark or this flat says nothing (lens covered, camera dead)
 
 # ---------- the person ----------
@@ -985,7 +989,9 @@ def in_hand(img_grip):
     small = cv2.resize(img_grip, (320, int(320 * img_grip.shape[0] / img_grip.shape[1])), interpolation=cv2.INTER_AREA)
     _, green, _ = colour_masks(small)
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
-    green &= (hsv[..., 0] >= GRIP_H[0]) & (hsv[..., 0] <= GRIP_H[1]) & (hsv[..., 1] >= GRIP_S) & (hsv[..., 2] >= GRIP_V)
+    hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    green &= (hue >= GRIP_H[0]) & (hue <= GRIP_H[1]) & (sat >= GRIP_S) & (val >= GRIP_V)
+    green |= (hue >= GRIP_WARM_H) & (hue <= GRIP_H[1]) & (sat >= GRIP_WARM_S) & (val >= GRIP_V)
     green = cv2.morphologyEx(green.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     green = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((7, 3), np.uint8))       # knots' shine, seams
     h, w = green.shape
