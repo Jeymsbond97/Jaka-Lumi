@@ -94,6 +94,10 @@ CARRY_MM = 80.0              # a regrasp carries the rose this high (still lying
 PLACE_EXTRA_MM = 3.0         # ... and lets go of it this much higher than it was picked
 UNSURE_DROP_MM = 10.0        # not sure what is between the fingers: let go this much above the grasp height (the
                              # fingers may be closed on nothing, they must not come down to TIP_CLEAR_MM)
+SEEN_AREA = ((-500.0, 550.0), (200.0, 800.0))   # mm (x, y): a rose seen with an end outside this (+ AREA_MARGIN_MM)
+                             # is not on the table (2026-12-10: a pink flower in the room seen at y 829); estimate, the
+                             # table's far edge is not measured
+AREA_MARGIN_MM = 20.0
 TABLE_AREA = ((-300.0, 350.0), (270.0, 800.0))   # mm (x, y) where a rose may be laid down; estimate: the tips touched
                              # the table at y 300-330 and the torso camera sees it to y 889 (PLAN); confirm with owner
 
@@ -1270,7 +1274,7 @@ class FlowerSkill:
             log("no torso depth: the torso camera's look does not count")
             r = None
         else:
-            r = as_rose(self.eyes.rose_torso(frame, depth, self.plane))
+            r = self._on_table(as_rose(self.eyes.rose_torso(frame, depth, self.plane)), "torso")
         if r is not None:
             log(f"seen by the torso camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
                 f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
@@ -1291,13 +1295,26 @@ class FlowerSkill:
                 continue
             self.robot.move_joints(j)
             img = self.robot.wrist_image("table")
-            r = as_rose(self.eyes.rose_wrist(img, self.robot.tcp(), self.plane))
+            r = self._on_table(as_rose(self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)), "wrist")
             if r is not None:
                 log(f"seen by the wrist camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
                     f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
                 return r
         self._home_if_away()
         return None
+
+    def _on_table(self, r, cam):
+        """r, or None when an end lies more than AREA_MARGIN_MM outside SEEN_AREA (a flower elsewhere in the room)."""
+        if r is None:
+            return None
+        (x0, x1), (y0, y1) = SEEN_AREA
+        m = AREA_MARGIN_MM
+        for p in (r.free, r.head):
+            if not (x0 - m <= p[0] <= x1 + m and y0 - m <= p[1] <= y1 + m):
+                log(f"{cam} camera: a rose at ({r.free[0]:.0f}, {r.free[1]:.0f}) - ({r.head[0]:.0f}, {r.head[1]:.0f}) "
+                    "lies off the table: not this one")
+                return None
+        return r
 
     def _one_look(self):
         """vision/flower.py's look pose (the whole near zone in one picture, the hand a little tilted) when it passes

@@ -772,6 +772,7 @@ def test_joint_moves_with_the_rose_are_slow(fast, monkeypatch):
     assert moved["deg_s"] <= motion.JOINT_SPEED["slow"] * flower.HOLD_PERCENT / 100 + 1e-6
 
 
+
 # ---------- the second live run (2026-12-10 11:38) ----------
 def test_home_from_the_wrist_look_takes_the_way_back():
     stuck = [123.1, -72.9, -53.2, -254.0, 110.0, -185.3]   # vision/flower.py's look, where arm_route refused
@@ -807,3 +808,9 @@ def test_grasp_near_the_head_side_first():
     r = rose((255.0, 283.0), (-183.0, 243.0))             # the rose of the second live run (grasped at 140 then)
     p = _real_choose(r, PLANE, HOME)
     assert flower.GRIP_BAND_MM[0] <= p.along <= flower.GRIP_BAND_MM[1]
+
+
+def test_a_rose_off_the_table_is_not_picked(fast):
+    w = World(rose((116.0, 829.0), (365.0, 466.0)), people=[0.0])   # the orchid seen by the torso camera
+    out, robot = run_skill(w, stop_after=("torso", 3))
+    assert not any(c[0] == "close" for c in robot.calls) and flower.CLOSER not in robot.said
