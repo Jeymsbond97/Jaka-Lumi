@@ -56,11 +56,12 @@ _plans = {}
 _real_choose = flower.choose_grasp
 
 
-def cached_choose(r, plane=None, start=None):
+def cached_choose(r, plane=None, start=None, max_along=None):
     """choose_grasp once per rose and start (it takes seconds with the offline kinematics)."""
-    key = (tuple(np.round(r.free[:2])), tuple(np.round(r.head[:2])), tuple(np.round(start if start is not None else HOME)))
+    key = (tuple(np.round(r.free[:2])), tuple(np.round(r.head[:2])), tuple(np.round(start if start is not None else HOME)),
+           max_along)
     if key not in _plans:
-        _plans[key] = _real_choose(r, plane, start)
+        _plans[key] = _real_choose(r, plane, start, max_along=max_along)
     p = _plans[key]
     if isinstance(p, flower.GraspPlan):       # the skill corrects a plan in place: hand out a copy
         import copy
@@ -206,6 +207,7 @@ class World:
         self.wrist_sees = True                           # the wrist camera finds the rose
         self.moved_at = None                             # (n, rose): the person moves it at the n-th torso look
         self.moved_after_waits = None                    # (n, rose): ... at the n-th wrist picture while waiting
+        self.leaf_mm = None                              # leaves start this far from the free end
 
 
 class FakeRobot:
@@ -276,6 +278,7 @@ class FakeRobot:
         assert self.gripper == "open", "closing without opening first (down onto the stalk with closed fingers)"
         self.gripper = "closed"
         self.close_z.append(round(float(flower.tips_of(self.tcp())[2]) - TABLE, 2))
+        self.close_xy = getattr(self, "close_xy", []) + [flower.tips_of(self.tcp())[:2]]
         if self.w.on_close:
             self.w.on_close()
         t = flower.tips_of(self.tcp())
@@ -397,6 +400,13 @@ class FakeEyes:
         if self.w.held and self.w.tilted_below_mm and self.w.tips_z - TABLE < self.w.tilted_below_mm:
             return False                                 # the other end still drags: the stalk tilts out of view
         return None if self.w.unsure else self.w.held
+
+    def leaf_near(self, img, pose, plane, point, head_dir):
+        r = self.w.rose
+        if r is None or self.w.leaf_mm is None:
+            return None
+        s = self.w.leaf_mm - float((np.asarray(point, float)[:2] - r.free[:2]) @ r.direction[:2])
+        return s if abs(s) < flower.LEAF_CLEAR_MM else None
 
     def look_joints(self):
         return self.w.look_joints
@@ -1056,6 +1066,7 @@ def test_why_a_grasp_fails_is_logged(monkeypatch):
     monkeypatch.setattr(flower, "RAISE_MM", ())           # as in the live run: only the full raise height
     monkeypatch.setattr(flower, "RAISE_HIGHER_MM", (), raising=False)
     monkeypatch.setattr(flower, "GRIP_BAND_MM", (200.0, 280.0))   # the band of the live run
+    monkeypatch.setattr(flower, "GRIP_MM", (20.0, 280.0))
     lines = []
     monkeypatch.setattr(flower, "log", lambda *a: lines.append(" ".join(map(str, a))))
     free, head = LIVE_4[0]
@@ -1162,3 +1173,29 @@ def test_waits_at_the_look_pose_while_the_rose_lies_out_of_reach(fast):
     between = robot.calls[asked[0]:robot.moved_call]
     assert robot.saved.count("wait") >= 3
     assert not any(c[0] in ("home", "joints", "line") for c in between)    # no trip home and back while it waits
+
+
+# ---------- the sixth live run (2026-12-10 13:43): grasps at 280 mm missed by the leaves ----------
+def test_no_grasp_near_the_leaves(fast):
+    w = World(NEAR, people=[0.0])
+    w.leaf_mm = 200.0                                    # leaves already 200 mm from the free end
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and robot.close_z == [0.5]  # one close ...
+    along = float((robot.close_xy[0] - NEAR.free[:2]) @ NEAR.direction[:2])
+    assert along <= 200.0 - flower.LEAF_CLEAR_MM + 1.0   # ... clear of the leaves
+    assert flower.GRIP_BAND_MM[1] <= 240.0 and flower.GRIP_MM[1] <= 240.0
+
+
+def test_leaf_seen_in_the_real_frame():
+    path = Path(__file__).resolve().parent / "data" / "flower_leaf_134820.jpg"   # git-ignored: logs/flower_looks/
+    if not path.exists():
+        pytest.skip("no tests/data/flower_leaf_134820.jpg on this copy")
+    import cv2
+    plane = (np.array(REAL_TABLE["point"]), np.array(REAL_TABLE["normal"]))
+    r = flower.Rose(np.array([382.0, 279.0, -322.0]), np.array([-57.0, 249.0, -322.0]))
+    g = np.array([103.0, 260.0])                         # the grasp 280 mm from the free end that missed at 13:48
+    _, way = flower._grasp_way(g, r.direction, 0.0, plane)
+    img = cv2.imread(str(path))
+    s = flower.leaf_near(img, way[0][1], plane, g, r.direction[:2])
+    assert s is not None and 40.0 <= s <= 65.0
+    assert flower.leaf_near(img, way[0][1], plane, g - 80.0 * r.direction[:2], r.direction[:2]) is None

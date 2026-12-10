@@ -67,10 +67,17 @@ STALK_G = 10.0               # g, the stalk with its leaves (estimate; the leave
 HEAD_G = 15.0                # g, the head (estimate): the centre of mass lies toward the head, past the grippable part
 COM_MM_PER_POINT = 40.0      # grasp choice: one score point less per this many mm from the centre of mass (in the
                              # grippable part): a short lever arm does not twist the stalk out of the fingers
-GRIP_MM = (20.0, 280.0)      # grasp this far from the free end: the leaves begin at 300, the head is the last ~70
-GRIP_BAND_MM = (140.0, 280.0)   # one equal band (owner, 2026-12-10 13:00: the grasps at 140-160 lifted level, only
+GRIP_MM = (20.0, 240.0)      # grasp this far from the free end: the leaves begin at ~270-300 (the free end seen up to
+                             # 20-30 mm off); 2026-12-10 13:43-13:48: every grasp at 280 missed by the leaves
+GRIP_BAND_MM = (140.0, 240.0)   # one equal band (owner, 2026-12-10 13:00: the grasps at 140-160 lifted level, only
                              # the upright offer was missing): the best scored grasp in it (reach, J5 and joint margins,
                              # the held rose's clearance on the way up), no preference inside; lower only as a last resort
+LEAF_MM = 9.0                # green this wide across the stalk line in the straight-down wrist picture: a leaf (the
+                             # stalk 4-6 mm, a leaf 11 mm and more where it starts)
+LEAF_CLEAR_MM = 70.0         # no grasp this near a leaf along the stalk (13:48: the leaves 60 mm past the grasp, missed)
+LEAF_HALF_MM = 25.0          # the strip across the stalk line looked at for green
+LEAF_HSV = ((25, 85), 35, 40)   # green in plain HSV: H range, S and V at least (stalk H ~50, leaves H 27-37; the table,
+                             # the paper and its grey squares S under 20)
 HEAD_MM = 70.0               # the head: the last part of the rose
 STALK_MM = 4.0               # thickness (knots every few cm are thicker)
 GRIP_STEP_MM = 20.0          # grasp points this far apart along the stalk
@@ -482,6 +489,34 @@ def rose_moved(rose, ends):
         if np.linalg.norm(p - (a + t * ab)) > LIE_MOVED_MM:
             return True
     return False
+
+
+def leaf_near(img, pose, plane, point, head_dir, cam=None):
+    """mm along `head_dir` (toward the head, x y) from `point` on the table to the nearest leaf toward the free end
+    within LEAF_CLEAR_MM either side, in a straight-down wrist picture taken at flange `pose`: where the green across
+    the stalk line is wider than LEAF_MM. None when the stalk is clean there (or no picture)."""
+    if img is None or getattr(img, "ndim", 0) != 3:
+        return None
+    import cv2
+    cam = cam or _wrist_calib()
+    (h0, h1), s_min, v_min = LEAF_HSV
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    green = (hsv[..., 0] >= h0) & (hsv[..., 0] <= h1) & (hsv[..., 1] >= s_min) & (hsv[..., 2] >= v_min)
+    H, W = green.shape
+    d = _unit([head_dir[0], head_dir[1], 0.0])[:2]
+    n = np.array([-d[1], d[0]])
+    z = table_z(point[0], point[1], plane)
+    across = np.arange(-LEAF_HALF_MM, LEAF_HALF_MM + 0.5, 1.0)
+    for s in np.arange(-LEAF_CLEAR_MM + 5.0, LEAF_CLEAR_MM - 4.5, 5.0):   # a leaf just LEAF_CLEAR_MM away is clear
+        q = np.asarray(point, float)[:2] + s * d
+        px = to_pixel([[*(q + t * n), z] for t in across], pose, cam)
+        ok = np.isfinite(px).all(1) & (px[:, 0] >= 0) & (px[:, 0] < W) & (px[:, 1] >= 0) & (px[:, 1] < H)
+        if not ok.any():
+            continue
+        u = px[ok].astype(int)
+        if int(green[u[:, 1], u[:, 0]].sum()) > LEAF_MM:
+            return float(s)
+    return None
 
 
 def table_z(x, y, plane=None):
@@ -1004,10 +1039,11 @@ def held_line_ok(held, p0, p1, plane, n=11):
     return True
 
 
-def choose_grasp(rose, plane=None, start=None, first_test=None):
+def choose_grasp(rose, plane=None, start=None, first_test=None, max_along=None):
     """The best GraspPlan for the rose lying on the table, a Regrasp when it must be laid down again first, None when
     it can't be picked at all (too far: ask for it nearer). Pure calculation (offline kinematics). `first_test`
-    (default FIRST_TEST): lean 0 only, the grasp point inside the touched triangle, no regrasp."""
+    (default FIRST_TEST): lean 0 only, the grasp point inside the touched triangle, no regrasp. `max_along`: no grasp
+    further from the free end (a leaf seen past it)."""
     rose = as_rose(rose)
     if rose is None:
         return None
@@ -1020,17 +1056,21 @@ def choose_grasp(rose, plane=None, start=None, first_test=None):
         if area is None:
             return None
     leans = (0.0,) if first else LEANS
-    last = (GRIP_MM[0], GRIP_BAND_MM[0] - 1.0)
-    for band in (GRIP_BAND_MM, last):                   # the band (every grasp in it scored), then a last resort
+    cap = GRIP_MM[1] if max_along is None else max_along
+    first_band = (GRIP_BAND_MM[0], min(GRIP_BAND_MM[1], cap))
+    last = (GRIP_MM[0], min(GRIP_BAND_MM[0] - 1.0, cap))
+    for band in (first_band, last):                     # the band (every grasp in it scored), then a last resort
+        if band[1] < band[0]:
+            continue
         why = {}
         for lean in leans:                              # leaned only when straight down reaches nothing
             best = _best(candidates(rose, plane, start, leans=(lean,), area=area, band=band, why=why),
-                         every=band is GRIP_BAND_MM)
+                         every=band is first_band)
             if best is not None:
                 if band is last:
                     log(f"last resort: a grasp {best.along:.0f} mm from the free end")
                 return best
-        if band is GRIP_BAND_MM:
+        if band is first_band:
             log(f"no grasp {band[0]:.0f}-{band[1]:.0f} mm from the free end reaches an upright offer here"
                 + (f" within {AREA_REACH_MM:.0f} mm of the touched table triangle" if area is not None else ""))
             for along in sorted(why):                   # J5 +-118.2 / -118.1 ...: one line each
@@ -1413,6 +1453,9 @@ class Eyes:
     def in_hand(self, img):
         return self._v().in_hand(img)
 
+    def leaf_near(self, img, pose, plane, point, head_dir):
+        return leaf_near(img, pose, plane, point, head_dir)
+
     def look_joints(self):
         """The joints of vision/flower.py's look over the near zone (LOOK_JOINTS), None when it has none."""
         j = getattr(self._v(), "LOOK_JOINTS", None)
@@ -1478,6 +1521,7 @@ class FlowerSkill:
         self.ask = CLOSER                                   # ... and what the person was asked
         self.given_at = None
         self.deeper = 0.0                                   # mm the next grasp goes below TIP_CLEAR_MM (same lie)
+        self.max_along = None                               # no grasp further from the free end (a leaf seen; same lie)
         self.near = None                                    # (x, y) of the last grasp spot after a miss / put-back
         self.lie = None                                     # the rose as it lay at the last pick
 
@@ -1563,7 +1607,7 @@ class FlowerSkill:
         if self.lie is not None and max(np.linalg.norm((rose.free - self.lie.free)[:2]),
                                         np.linalg.norm((rose.head - self.lie.head)[:2])) > LIE_MOVED_MM:
             log("the rose lies elsewhere now: grasp depth back to normal")
-            self.deeper = 0.0
+            self.deeper, self.max_along = 0.0, None
         self.lie = rose
         start = self.robot.joints()
         plan = self.plan(rose, start)
@@ -1623,6 +1667,8 @@ class FlowerSkill:
     def plan(self, rose, start):
         if self.method == "rl":
             return self._rl_plan(rose, start)
+        if self.max_along is not None:
+            return choose_grasp(rose, self.plane, start, max_along=self.max_along)
         return choose_grasp(rose, self.plane, start)
 
     # ----- looking -----
@@ -1917,6 +1963,7 @@ class FlowerSkill:
         corrected "align" pose; None when it does not see the stalk."""
         img = self.robot.wrist_image("table")
         self.robot.save_look(img, "stalk")
+        self._stalk_view = (img, self.robot.tcp())
         line = _line_of(self.eyes.stalk_wrist(img, self.robot.tcp(), self.plane, hint=plan.point[:2]))
         if line is None:
             return None, None
@@ -1942,6 +1989,12 @@ class FlowerSkill:
                 break
         else:
             raise _Relook("the stalk stays more than 3 mm off across the fingers")
+        img, pose = self._stalk_view
+        s = self.eyes.leaf_near(img, pose, self.plane, plan.point[:2], plan.head_sign * plan.u[:2])
+        if s is not None:                                   # leaves this near: grasp nearer the free end
+            self.max_along = plan.along + s - LEAF_CLEAR_MM
+            raise _Relook(f"a leaf {s:+.0f} mm along the stalk from the grasp spot: grasps up to "
+                          f"{self.max_along:.0f} mm from the free end")
         self.robot.move_line(plan.pose("hover"), LINE_MM_S)
         g = self._grasp_pose(plan)
         t = tips_of(g)
@@ -2137,7 +2190,7 @@ class FlowerSkill:
             self.robot.say(FELL)
             return rose
         state["given"] += 1
-        self.deeper, self.lie = 0.0, None
+        self.deeper, self.lie, self.max_along = 0.0, None, None
         log(f"given ({state['given']})")
         return None
 
