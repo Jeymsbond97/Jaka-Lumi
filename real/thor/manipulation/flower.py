@@ -65,7 +65,9 @@ HOVER_FILE = ROOT / "data" / "flower_hover_ok.json"   # `hover` passed with the 
 LEAN_HOVER_FILE = ROOT / "data" / "flower_hover_lean_ok.json"   # `hover 15` / `hover 30` passed, by lean, local
 
 # ---------- the hand and the rose (measured by the owner, docs/private/flower/PLAN.md) ----------
-TIP_FLANGE_MM = (1.0, 1.0, 122.0)   # the closed finger tips in the flange frame (two near-vertical touches, 1 mm apart)
+TIP_FLANGE_MM = (-0.8, 2.8, 122.0)  # the finger gap's centre at the tips in the flange frame: (1, 1, 122) from two
+                             # near-vertical touches of the closed tips (2026-12-09), moved 2.5 mm along the jaw axis
+                             # (J_F) to the open gap's centre the wrist camera sees (2026-12-10 15:01 hover, 2.4-2.6 mm)
 STALK_AXIS_DEG = 45.0        # a stalk held between the fingers runs this way in the flange's x-y plane (the jaws
                              # close square to it). From the held stalk in logs' wrist_grip.jpg (2026-12-09) through the
                              # wrist camera calibration: 40-45 deg, +-10. Check at the first hover (README "Morning")
@@ -152,6 +154,9 @@ ALIGN_MAX_MM = 25.0          # the wrist camera's stalk line further than this f
 ALIGN_MAX_DEG = 25.0         # ... or turned more than this
 ALIGN_GATE_MM = 3.0          # no close unless the stalk line seen from the corrected pose is this near the grasp
                              # point across the fingers (4.5 mm room each side; calibration up to 3.7 mm off)
+GAP_FIX_MIN_MM = 0.5         # over the stalk (HOVER_MM up): the stalk further than this from the finger gap's centre in
+                             # the same wrist picture: the hand moves across onto it ...
+GAP_FIX_MAX_MM = 6.0         # ... unless further than this (the gap is ~14 mm): look again
 ALIGN_FIXES = 1              # corrections after the first before looking again
 IN_HAND_READS = 3            # in_hand() read this often while it can't tell (None); at the offer also while it says no
 
@@ -1508,6 +1513,10 @@ class Eyes:
         fn = getattr(self._v(), "heads_wrist", None)
         return fn(img, pose, plane) if fn else []
 
+    def finger_gap(self, img, pose, tips_z):
+        fn = getattr(self._v(), "finger_gap", None)
+        return fn(img, pose, tips_z) if fn else None
+
     def stalk_wrist(self, img, pose, plane, hint=None):
         v = self._v()
         return v.find_stalk_wrist(img, pose, plane, hint=hint) if _takes(v.find_stalk_wrist, "hint") else \
@@ -1922,7 +1931,11 @@ class FlowerSkill:
         log(f"wrist camera: stalk {off:.1f} mm and {turn:.0f} deg from the plan")
         if off > ALIGN_MAX_MM or turn > ALIGN_MAX_DEG:
             raise _Relook("the stalk is not where it was seen")
-        u3 = np.array([d[0], d[1], 0.0])
+        return self._replan(plan, foot, np.array([d[0], d[1], 0.0]))
+
+    def _replan(self, plan, foot, u3):
+        """The plan's waypoints for the grasp point moved to `foot` (x, y), the hand along `u3`; _Relook when the
+        moved grasp does not reach."""
         R, way = _grasp_way(foot, u3, plan.lean, self.plane, plan.clear)
         last = plan.way[-1]                                  # "raise" (to the offer) or "carry" (a regrasp)
         way.append((last[0], pose_for([foot[0], foot[1], tips_of(last[1])[2]], R)))
@@ -1933,6 +1946,31 @@ class FlowerSkill:
         plan.point[:2], plan.u, plan.way = foot, u3, way
         plan.joints.update({r[0]: r[2] for r in rows})
         return plan
+
+    def _centre_on_gap(self, plan):
+        """At "hover" (HOVER_MM over the stalk, both finger tips and the stalk in one wrist picture, near the same
+        depth): the stalk against the finger gap's centre the camera sees, the hand moved across onto it. mm it was
+        off, None when the camera sees no gap or no stalk (the grasp as planned); _Relook when it is too far off."""
+        img = self.robot.wrist_image("table")
+        self.robot.save_look(img, "gap")
+        pose = self.robot.tcp()
+        gap = self.eyes.finger_gap(img, pose, float(tips_of(pose)[2])) if hasattr(self.eyes, "finger_gap") else None
+        line = _line_of(self.eyes.stalk_wrist(img, pose, self.plane, hint=plan.point[:2])) if gap is not None else None
+        if gap is None or line is None:
+            log(f"over the stalk the wrist camera does not see {'the finger gap' if gap is None else 'the stalk'}: "
+                "the grasp as planned")
+            return None
+        p, d = line
+        g = np.asarray(_get(gap, "centre"), float)[:2]
+        shift = p + float((g - p) @ d) * d - g
+        off = float(np.linalg.norm(shift))
+        log(f"over the stalk: it lies {off:.1f} mm from the finger gap's centre (the gap {_get(gap, 'width'):.0f} mm)")
+        if off > GAP_FIX_MAX_MM:
+            raise _Relook("the stalk is not between the fingers")
+        if off >= GAP_FIX_MIN_MM:
+            self._replan(plan, plan.point[:2] + shift, plan.u)
+            self.robot.move_line(plan.pose("hover"), DESCEND_MM_S)
+        return off
 
     def pick(self, plan):
         """One try at the rose with `plan`; True when it is in the hand at "raise" / "carry". Missed: open where the
@@ -2089,6 +2127,7 @@ class FlowerSkill:
             raise _Relook(f"a leaf {s:+.0f} mm along the stalk from the grasp spot: grasps up to "
                           f"{self.max_along:.0f} mm from the free end")
         self.robot.move_line(plan.pose("hover"), LINE_MM_S)
+        self._centre_on_gap(plan)
         g = self._grasp_pose(plan)
         t = tips_of(g)
         log(f"grasp depth: tips {t[2] - table_z(t[0], t[1], self.plane):.1f} mm over the table "
@@ -2428,6 +2467,13 @@ def hover_check(wait_s=5.0, lean=0.0):
             robot.home()
             sys.exit("the wrist camera does not agree with itself: no lower than this")
         robot.move_line(plan.pose("hover"), LINE_MM_S)
+        try:
+            gap_off = skill._centre_on_gap(plan)
+        except _Relook as e:
+            robot.move_line(plan.pose("align"), LINE_MM_S)
+            robot.home()
+            sys.exit(f"{e}: no lower than this")
+        print(f"over the stalk it lay {gap_off} mm from the finger gap's centre (moved onto it from {GAP_FIX_MIN_MM} mm)")
         R = calib.rpy_matrix(*plan.pose("grasp")[3:])
         dry = pose_for(tips_of(plan.pose("grasp")) + [0.0, 0.0, DRY_MM], R)
         robot.move_line(dry, DESCEND_MM_S)

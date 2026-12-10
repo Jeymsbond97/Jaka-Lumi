@@ -708,3 +708,21 @@ if __name__ == "__main__":
                 print("ok", name)
             except pytest.skip.Exception as e:
                 print("skipped", name, e)
+
+
+def test_finger_gap_in_the_hover_frame():
+    """The wrist picture at the hover of 2026-12-10 15:01 (git-ignored, tests/data/flower_hover_150100.jpg): the open
+    gap ~14 mm wide, its centre 2.4-2.6 mm along the jaw axis from the closed tips' touch (1, 1, 122)."""
+    path = DATA / "flower_hover_150100.jpg"
+    if not path.exists():
+        pytest.skip("no tests/data/flower_hover_150100.jpg on this copy")
+    from manipulation import flower as skill
+    tcp = [105.15, 237.07, -189.61, 180.0, -0.0, 43.89]
+    R = skill._frame_of(tcp)[0]
+    old = skill._frame_of(tcp)[1] + R @ np.array([1.0, 1.0, 122.0])
+    gap = flower.finger_gap(cv2.imread(str(path)), tcp, old[2])
+    assert gap is not None and 12.0 <= gap["width"] <= 17.0
+    along = float((R.T @ (gap["centre"] - old)) @ skill.J_F)
+    assert 2.0 <= along <= 3.0
+    assert abs(float((R.T @ (gap["centre"] - skill.tips_of(tcp))) @ skill.J_F)) < 0.6     # TIP_FLANGE_MM now there
+    assert flower.finger_gap(np.full((720, 1280, 3), 200, np.uint8), tcp, old[2]) is None  # no fingers: None

@@ -209,6 +209,8 @@ class World:
         self.moved_after_waits = None                    # (n, rose): ... at the n-th wrist picture while waiting
         self.leaf_mm = None                              # leaves start this far from the free end
         self.head_up = None                              # the torso camera sees the held head up at the offer
+        self.gap_err = None                              # mm the real finger gap's centre lies along the jaw axis from
+                                                         # TIP (the wrist camera sees it); None: the camera sees no gap
         self.wrist_shift = None                          # mm (x, y) the wrist camera's estimate is off (a biased look)
 
 
@@ -284,6 +286,8 @@ class FakeRobot:
         if self.w.on_close:
             self.w.on_close()
         t = flower.tips_of(self.tcp())
+        if self.w.gap_err:                               # the stalk ends up at the real gap's centre
+            t = t + self.w.gap_err * (flower._frame_of(self.tcp())[0] @ flower.J_F)
         r = self.w.rose
         if r is not None and t[2] < TABLE + 10:
             v = t[:2] - r.free[:2]
@@ -405,6 +409,12 @@ class FakeEyes:
         if self.w.held and self.w.tilted_below_mm and self.w.tips_z - TABLE < self.w.tilted_below_mm:
             return False                                 # the other end still drags: the stalk tilts out of view
         return None if self.w.unsure else self.w.held
+
+    def finger_gap(self, img, pose, tips_z):
+        if self.w.gap_err is None:
+            return None
+        t = flower.tips_of(pose)
+        return {"centre": t + self.w.gap_err * (flower._frame_of(pose)[0] @ flower.J_F), "width": 14.0}
 
     def head_up(self, frame, depth, centre):
         return self.w.head_up if self.w.held else False
@@ -1334,3 +1344,19 @@ def test_the_hull_of_the_touches():
     h = flower.hull([(0, 0), (10, 0), (10, 10), (0, 10), (5, 5)])          # the inner touch is no corner
     assert len(h) == 4 and flower.in_area((5, 9), h) and not flower.in_area((5, 11), h)
     assert flower.outside_mm((5, 13), h) == pytest.approx(3.0)
+
+
+# ---------- 2026-12-10 15:01: the stalk 5 mm off the finger gap's centre at the hover, the camera said 0.27 ----------
+def test_the_hand_centres_the_finger_gap_on_the_stalk(fast):
+    w = World(NEAR, people=[0.0])
+    w.gap_err = 5.5                                      # the real gap 5.5 mm along the jaw axis: closing there misses
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and out["drops"] == 0 and "gap" in robot.saved
+    assert len([c for c in robot.calls if c[0] == "close"]) == 1
+
+
+def test_a_stalk_far_outside_the_gap_is_looked_at_again(fast):
+    w = World(NEAR, people=[0.0])
+    w.gap_err = 9.0                                      # the stalk would not be between the fingers at all
+    out, robot = run_skill(w, stop_after=("move", 60))
+    assert not any(c[0] == "close" for c in robot.calls)

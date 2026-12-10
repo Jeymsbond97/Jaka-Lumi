@@ -98,6 +98,12 @@ LOCAL_MM = 70.0              # the wrist camera's line is fitted again on this m
 MAX_POINTS = 40000           # pixels used at most per mask (evenly thinned beyond)
 LENGTH_TOL_MM = (60.0, 40.0) # free end to head end may be this much shorter / longer than STALK_MM and still agree
 
+# ---------- the finger gap (wrist camera at focus "table": since 2026-12-10 the finger tips are in view) ----------
+FINGER_V = 45                # the black fingers: V at most this (fingers V 18-28, the green stalk 60-85, table 100+)
+FINGER_MIN_PX = 1500         # a finger: a dark patch at least this big touching the picture's bottom edge
+FINGER_ROWS = (4, 20)        # the inner edges read this many rows below the higher finger's top (the tips)
+GAP_WIDTH_MM = (6.0, 40.0)   # an open gap this wide, else not the fingers
+
 # ---------- in the hand (wrist camera at focus "grip") ----------
 GRIP_CENTRE = (0.43, 0.59)   # the held stalk's middle column, share of the picture's width (0.49-0.51 in the frames
                              # of 2026-12-09, the fingers' gap)
@@ -968,6 +974,44 @@ def find_rose_wrist(img, flange_pose, plane=None, calib=None):
     if img is None:
         return None
     return find_rose(img, wrist_camera(flange_pose, calib, img), None, plane)
+
+
+def finger_gap(img, flange_pose, tips_z, calib=None):
+    """Where the open fingers' gap is, from a wrist picture (focus "table") at `flange_pose` with the finger tips in
+    view at the bottom: the two dark fingers touching the bottom edge, their inner edges just below their tips,
+    back-projected onto the horizontal plane at the tips' height `tips_z` (mm, base frame). {"centre": (x, y, z) mm,
+    "width": mm} or None when the two fingers are not seen."""
+    if img is None:
+        return None
+    cam = wrist_camera(flange_pose, calib, img)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    dark = cv2.morphologyEx((hsv[..., 2] <= FINGER_V).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    h, w = dark.shape
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(dark, 8)
+    fingers = [k for k in range(1, n) if stats[k, cv2.CC_STAT_AREA] >= FINGER_MIN_PX and
+               stats[k, cv2.CC_STAT_TOP] + stats[k, cv2.CC_STAT_HEIGHT] >= h]
+    if len(fingers) != 2:
+        return None
+    left, right = sorted(fingers, key=lambda k: stats[k, cv2.CC_STAT_LEFT])
+    top = max(stats[left, cv2.CC_STAT_TOP], stats[right, cv2.CC_STAT_TOP])
+    rows, edges = [], []
+    for y in range(top + FINGER_ROWS[0], min(h, top + FINGER_ROWS[1])):
+        xl, xr = np.nonzero(lab[y] == left)[0], np.nonzero(lab[y] == right)[0]
+        if len(xl) and len(xr) and xl.max() < xr.min():
+            rows.append(y)
+            edges.append((xl.max() + 0.5, xr.min() - 0.5))
+    if not rows:
+        return None
+    y = float(np.median(rows))
+    ul, ur = np.median(np.array(edges), axis=0)
+    plane = (np.array([0.0, 0.0, float(tips_z)]), np.array([0.0, 0.0, 1.0]))
+    P = cam.to_plane(np.array([[ul, y], [ur, y]]), plane)
+    if not np.isfinite(P).all():
+        return None
+    width = float(np.linalg.norm(P[0] - P[1]))
+    if not GAP_WIDTH_MM[0] <= width <= GAP_WIDTH_MM[1]:
+        return None
+    return {"centre": (P[0] + P[1]) / 2, "width": width}
 
 
 def find_stalk_wrist(img, flange_pose, plane=None, calib=None, hint=None):
