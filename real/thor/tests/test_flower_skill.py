@@ -1627,3 +1627,32 @@ def test_the_plane_is_trusted_outside_the_touches_only_as_far_as_its_fit():
         assert any("touch the table nearer" in n for n in why[180.0])
     finally:
         flower.TABLE_FILE.write_text(json.dumps({"point": PLANE[0].tolist(), "normal": PLANE[1].tolist()}))
+
+
+def test_a_far_rose_is_handed_over_leaned(fast, monkeypatch):
+    """The far zone end to end in the fakes: LEAN_OK with `hover 30` passed, the five touches of 14:55, a rose
+    pointing away whose grasp band lies past straight-down reach: a leaned grasp, the gap view at hover, camera up."""
+    p0, n0 = flower.plane_from(TABLE_1455)
+    flower.TABLE_FILE.write_text(json.dumps({"point": p0.tolist(), "normal": n0.tolist(), "touches": TABLE_1455}))
+    monkeypatch.setattr(flower, "FIRST_TEST", True)
+    monkeypatch.setattr(flower, "LEAN_OK", True)
+    monkeypatch.setattr(flower, "LEAN_HOVER_FILE", TMP / "hover_lean_ok_far.json")
+    monkeypatch.setattr(flower, "HOVER_FILE", TMP / "hover_ok_far.json")
+    flower.HOVER_FILE.write_text(json.dumps(flower.hover_key()))
+    monkeypatch.setattr(flower, "choose_grasp", _real_choose)
+    flower.LEAN_HOVER_FILE.write_text(json.dumps({"30": flower.hover_key()}))
+    try:
+        far = rose((150.0, 290.0), (150.0, 730.0))            # the grasp band at y 430-530
+        w = World(far, people=[0.0])
+        w.gap_err = 0.0
+        plans = []
+        real = flower.FlowerSkill.pick
+        monkeypatch.setattr(flower.FlowerSkill, "pick", lambda self, plan: (plans.append(plan), real(self, plan))[1])
+        out, robot = run_skill(w, heard=["thank you"])
+        assert out["given"] == 1 and plans and abs(plans[0].lean) == 30.0 and plans[0].point[1] > 430.0
+        assert plans[0].cam_up > 0 and "gap" in robot.saved
+        t = flower.tips_of(plans[0].pose("grasp"))
+        corner = t[2] - flower.FINGER_HALF_MM * math.sin(math.radians(30.0))
+        assert corner >= flower.table_z(t[0], t[1], (p0, n0)) + flower.TIP_FLOOR_MM - 0.01
+    finally:
+        flower.TABLE_FILE.write_text(json.dumps({"point": PLANE[0].tolist(), "normal": PLANE[1].tolist()}))
