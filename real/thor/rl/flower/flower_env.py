@@ -219,8 +219,8 @@ class FlowerEnv(DirectRLEnv):
         if c.head_minus_x:
             # the gripper's x is (-sin yaw, cos yaw, 0): yaw = stalk yaw + 90 deg puts the head on its -x side
             side = torch.remainder(stalk_yaw + math.pi / 2 + 1.2, 2 * math.pi) - 1.2     # in -1.2 ... 5.08
-            best = torch.where(side <= 4.3, side, best)
-        best = best.clamp(-1.2, 4.3)
+            best = torch.where(side <= c.open_yaw_max, side, best)
+        best = best.clamp(-1.2, c.open_yaw_max)
         self.yaw = torch.where(self.close_cmd, self.yaw + mv[:, 3] * c.step_yaw, best)
         self.yaw = self.yaw.clamp(-2.5, 5.6)
         self.tilt = (self.tilt + mv[:, 4] * c.step_tilt).clamp(-c.tilt_max, c.tilt_max)

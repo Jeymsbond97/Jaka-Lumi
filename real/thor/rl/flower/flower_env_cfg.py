@@ -145,6 +145,8 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     step_m = 0.015                    # grasp point per policy step at most (0.15 m/s)
     head_minus_x = True               # open: aim the jaws so the rose head lies along the gripper's -x (policies up to
                                       # S5 lift a head-up rose only from that side); False = the yaw nearest the last
+    open_yaw_max = 5.1                # open-jaw yaw clamp top (rad; was 4.3); 5.1 lets head_minus_x reach every stalk direction
+                                      # (j6 turns +-360 deg, the closed clamp is 5.6)
     action_alpha = 0.5                # low-pass of the move actions, smooth = a x new + (1 - a) x smooth (1 = off)
     step_yaw = 0.15                   # rad per step
     step_tilt = 0.15

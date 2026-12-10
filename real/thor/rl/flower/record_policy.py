@@ -35,6 +35,7 @@ parser.add_argument("--evaluate", type=int, default=0, help="no clip: this many 
 parser.add_argument("--num_envs", type=int, default=256)
 parser.add_argument("--task", default="Lumi-Flower-v0")
 parser.add_argument("--no-slips", action="store_true")
+parser.add_argument("--open-yaw-max", type=float, default=None, help="open-jaw yaw clamp top (rad)")
 parser.add_argument("--head-minus-x", type=int, default=None, help="1/0: force the open-jaw yaw rule (default: as trained)")
 parser.add_argument("--stress", type=float, default=1.0, help="camera noise / bias / dropout times this (student)")
 add_launcher_args(parser)
@@ -94,6 +95,8 @@ def main():
         cfg.offer_centre, cfg.offer_dz = (x, y), dz
     cfg.seed = args.seed
     apply_case(cfg)
+    if args.open_yaw_max is not None:
+        cfg.open_yaw_max = args.open_yaw_max
     if args.head_minus_x is not None:
         cfg.head_minus_x = bool(args.head_minus_x)
     if args.stress != 1.0:
