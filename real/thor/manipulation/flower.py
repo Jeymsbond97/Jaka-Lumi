@@ -1450,8 +1450,14 @@ class Eyes:
         return v.find_stalk_wrist(img, pose, plane, hint=hint) if _takes(v.find_stalk_wrist, "hint") else \
             v.find_stalk_wrist(img, pose, plane)
 
-    def in_hand(self, img):
-        return self._v().in_hand(img)
+    def in_hand(self, img, stage="lift"):
+        v = self._v()
+        return v.in_hand(img, stage) if _takes(v.in_hand, "stage") else v.in_hand(img)
+
+    def head_up(self, frame, depth, centre):
+        """The torso camera sees the red head held up at `centre` (True / False; None: can't tell)."""
+        fn = getattr(self._v(), "head_up_torso", None)
+        return fn(frame, depth, centre) if fn else None
 
     def leaf_near(self, img, pose, plane, point, head_dir):
         return leaf_near(img, pose, plane, point, head_dir)
@@ -1916,9 +1922,10 @@ class FlowerSkill:
         """in_hand() at focus "grip", read again up to IN_HAND_READS times while it can't tell (`again_on_no`: also
         while it says no); None when it never could. Every picture is kept, tagged grip_<where>_<answer>."""
         held = None
+        stage = "offer" if where in ("offer", "released") else "lift" if where in ("lift", "") else "high"
         for _ in range(IN_HAND_READS):
             img = self.robot.wrist_image("grip")
-            held = self.eyes.in_hand(img)
+            held = self.eyes.in_hand(img, stage)
             self.robot.save_look(img, "_".join(["grip", where, str(held).lower()]).replace("__", "_"))
             if held is True or (held is False and not again_on_no):
                 return held
@@ -1958,6 +1965,14 @@ class FlowerSkill:
         held = self._in_hand(where, again_on_no=offer)
         if held is True:
             return True
+        if offer:                                           # the torso camera: the red head up where it should be
+            R, f = _frame_of(self.robot.tcp())
+            _, head, top = plan.held.points(R, f)
+            frame, depth = self.robot.torso()
+            up = self.eyes.head_up(frame, depth, (np.asarray(head) + np.asarray(top)) / 2)
+            log(f"held check at the offer: in hand {held}, the torso camera sees the head up there: {up}")
+            if up is True:
+                return True
         view = self._table_view(plan)
         log(f"held check at {where}: in hand {held}, the table view: {view or 'does not see the grasp spot'}")
         if view == "lying":

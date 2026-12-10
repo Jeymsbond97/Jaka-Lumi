@@ -585,21 +585,54 @@ def _grip_frames(kind):
     return sorted(DATA.glob(f"flower_grip_{kind}_*.jpg"))
 
 
+def _stage(path):
+    """in_hand()'s stage from a saved grip picture's name (..._grip_<where>_<answer>.jpg)."""
+    n = path.name
+    return "offer" if "_offer_" in n else "high" if ("_120mm_" in n or "_raise_" in n) else "lift"
+
+
 @pytest.mark.parametrize("path", _grip_frames("held") or [None])
 def test_in_hand_held_at_the_finger_tips(path):
-    """Frames of 2026-12-10 12:43 (git-ignored: copied from logs/flower_grip_samples/): the backlit yellow-green stalk
-    held at the finger tips, thinner than deep in the fingers."""
+    """Frames of 2026-12-10 (git-ignored: copied from logs/flower_grip_samples/ and logs/flower_looks/): the backlit
+    yellow-green stalk held at the finger tips (12:43), the darker bluer green held over the table and held out at the
+    offer (13:21-13:40)."""
     if path is None:
         pytest.skip("no tests/data/flower_grip_held_*.jpg on this copy")
-    assert flower.in_hand(cv2.imread(str(path))) is True, path.name
+    assert flower.in_hand(cv2.imread(str(path)), _stage(path)) is True, path.name
 
 
-@pytest.mark.parametrize("path", (_grip_frames("empty") + _grip_frames("none")) or [None])
+@pytest.mark.parametrize("path", (_grip_frames("empty") + _grip_frames("none") + _grip_frames("missed")) or [None])
 def test_in_hand_empty_or_lying(path):
-    """Wrist frames without a held stalk (git-ignored): the gripper empty, or the rose lying on the table."""
+    """Wrist frames without a held stalk (git-ignored): the gripper empty, the rose lying on the table, the stalk
+    still lying after a missed grasp at 40 and 120 mm (13:43-13:48)."""
     if path is None:
         pytest.skip("no tests/data/flower_grip_empty_*.jpg / flower_grip_none_*.jpg on this copy")
-    assert flower.in_hand(cv2.imread(str(path))) is False, path.name
+    assert flower.in_hand(cv2.imread(str(path)), _stage(path)) is False, path.name
+
+
+def test_head_up_seen_by_the_torso_camera():
+    """A red head where the held one should be at the offer: True; the same red elsewhere, or none: False."""
+    cam = flower.body_camera("torso")
+    if cam is None:
+        pytest.skip("no torso camera calibration on this copy")
+    w, h = cam.size
+    centre = None
+    for c in ([0.0, 600.0, 300.0], [0.0, 800.0, 0.0], [100.0, 900.0, -200.0]):
+        if cam.inside(cam.project([c]))[0]:
+            centre = np.array(c)
+            break
+    if centre is None:
+        pytest.skip("the torso camera sees none of the test points")
+    uv = cam.project([centre])[0]
+    z = (np.linalg.inv(cam.T) @ [*centre, 1.0])[2]
+    frame = np.full((h, w, 3), 90, np.uint8)
+    depth = np.zeros((h, w), np.uint16)
+    cv2.circle(frame, (int(uv[0]), int(uv[1])), 25, (30, 30, 200), -1)          # red
+    cv2.circle(depth, (int(uv[0]), int(uv[1])), 25, int(z), -1)
+    assert flower.head_up_torso(frame, depth, centre, cam) is True
+    assert flower.head_up_torso(frame, depth, centre + [0.0, 0.0, 300.0], cam) in (False, None)   # not up there
+    assert flower.head_up_torso(np.full((h, w, 3), 90, np.uint8), depth, centre, cam) is False   # no red
+    assert flower.head_up_torso(frame, None, centre, cam) is None
 
 
 # ---------------------------------------------------------------------------------------------------- the person

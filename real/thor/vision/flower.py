@@ -108,10 +108,18 @@ GRIP_WIDTH = (0.048, 0.10)   # its width (median and 75 %), share of the picture
 GRIP_EVEN = 1.6              # 75 % / 25 % width at most this: a stalk is even (1.1-1.3 seen), a leaf is not
 GRIP_ROWS = 0.55             # it crosses at least this share of the picture's rows
 GRIP_H, GRIP_S, GRIP_V = (22, 60), 45, 50   # and green in plain HSV too (the held stalk: H 28-47, S 59-105, V 90+)
-GRIP_WARM_H, GRIP_WARM_S = 17, 70   # or a saturated yellow-green without colour_masks: the stalk backlit at the finger
-                             # tips is H 18-21 (some to 35), S 110-180 (2026-12-10 12:43); an orange wall behind it is
-                             # H 13-16 at S 114-133, the room H 11-16 at S 23-68, glass H 90+
+GRIP_HUE, GRIP_HUE_S, GRIP_HUE_V = (17, 90), 50, 40   # or any stalk green without colour_masks: backlit at the finger
+                             # tips H 18-21 S 110-180 (2026-12-10 12:43), over the table and at the offer a darker,
+                             # bluer green H 52-83 S 60-126 V 57+ (13:21-13:40); an orange wall is H 13-16, the room
+                             # H 11-16 at S 23-68, glass H 90+ at S ~30
+GRIP_MIN_WIDTH = {"lift": GRIP_WIDTH[0], "high": 0.025, "offer": 0.018}   # the band's least width by where it is
+                             # checked: 40 mm up a stalk still lying is 0.034 wide (13:43-13:48), held 0.053+; 120 mm up
+                             # and at "raise" a lying one is 0.012-0.016, held 0.034+; at the offer nothing lies under
+                             # the fingers, held 0.022+ (the stalk further down the fingers)
 DARK_V, FLAT_STD = 25, 4.0   # a picture this dark or this flat says nothing (lens covered, camera dead)
+HEAD_NEAR_MM = 100.0         # the torso camera: red this near where the held head should be (the offer) ...
+HEAD_MIN_POINTS = 25         # ... at this many depth points says the head is up there
+HEAD_RED_HSV = (10, 170, 90, 50)   # red in plain HSV: H at most / at least, S and V at least
 
 # ---------- the person ----------
 PERSON_FRESH_S = 1.5         # s; older detections are not used
@@ -907,6 +915,29 @@ def red_heads(img, cam, plane=None, depth=None, rng=None):
     return [np.asarray(b["c"][:2], float) for b in _red_blobs(red, cam, plane, _table_points(cam, plane, depth), rng)]
 
 
+def head_up_torso(frame, depth, centre, cam=None):
+    """Is the rose's red head held up at `centre` (x, y, z mm, arm base frame: where the held head should be)? From a
+    torso picture and its depth: red pixels whose depth points lie within HEAD_NEAR_MM of it. True / False; None when
+    there is no picture or depth, or the camera does not see that point."""
+    cam = cam or body_camera("torso")
+    if cam is None or frame is None or depth is None:
+        return None
+    if not cam.inside(cam.project([centre]))[0]:
+        return None
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    h_lo, h_hi, s_min, v_min = HEAD_RED_HSV
+    red = ((hsv[..., 0] <= h_lo) | (hsv[..., 0] >= h_hi)) & (hsv[..., 1] >= s_min) & (hsv[..., 2] >= v_min)
+    vs, us = np.nonzero(red[::2, ::2])
+    if len(vs) == 0:
+        return False
+    vs, us = vs * 2, us * 2
+    dh, dw = depth.shape[:2]
+    ok = (vs < dh) & (us < dw)
+    P = cam.depth_points(np.column_stack([us[ok], vs[ok]]).astype(float), depth[vs[ok], us[ok]].astype(float))
+    d = np.linalg.norm(P - np.asarray(centre, float)[None, :3], axis=1)
+    return bool(np.sum(np.isfinite(d) & (d <= HEAD_NEAR_MM)) >= HEAD_MIN_POINTS)
+
+
 def heads_torso(frame, depth, cam=None, plane=None):
     """red_heads() of a torso picture with its depth."""
     cam = cam or body_camera("torso")
@@ -977,10 +1008,11 @@ def find_stalk_wrist(img, flange_pose, plane=None, calib=None, hint=None):
 
 
 # ==================================================================================================== in the hand
-def in_hand(img_grip):
+def in_hand(img_grip, stage="lift"):
     """Is the stalk between the fingers? From a wrist camera picture at focus "grip": the held stalk is a green band
     from the top to the bottom of the fingers' columns, evenly as wide as a stalk held there. True / False; None only
-    when the picture says nothing (dark, flat). Check it after a lift of at least 40 mm."""
+    when the picture says nothing (dark, flat). `stage`: "lift" (40 mm up, the default), "high" (120 mm and more over
+    the table) or "offer" (held out, no table below): the least width (GRIP_MIN_WIDTH)."""
     if img_grip is None or img_grip.size == 0:
         return None
     grey = cv2.cvtColor(img_grip, cv2.COLOR_BGR2GRAY)
@@ -991,7 +1023,8 @@ def in_hand(img_grip):
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     green &= (hue >= GRIP_H[0]) & (hue <= GRIP_H[1]) & (sat >= GRIP_S) & (val >= GRIP_V)
-    green |= (hue >= GRIP_WARM_H) & (hue <= GRIP_H[1]) & (sat >= GRIP_WARM_S) & (val >= GRIP_V)
+    green |= (hue >= GRIP_HUE[0]) & (hue <= GRIP_HUE[1]) & (sat >= GRIP_HUE_S) & (val >= GRIP_HUE_V)
+    min_w = GRIP_MIN_WIDTH.get(stage, GRIP_WIDTH[0])
     green = cv2.morphologyEx(green.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     green = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((7, 3), np.uint8))       # knots' shine, seams
     h, w = green.shape
@@ -1009,7 +1042,7 @@ def in_hand(img_grip):
         c5, c50, c95 = np.percentile(centres, [5, 50, 95])
         if not GRIP_CENTRE[0] <= c50 <= GRIP_CENTRE[1] or c5 < GRIP_BAND_X[0] or c95 > GRIP_BAND_X[1]:
             continue                                  # not where the fingers hold it
-        if not GRIP_WIDTH[0] <= w50 <= GRIP_WIDTH[1] or w75 > GRIP_WIDTH[1] or w75 > GRIP_EVEN * w25:
+        if not min_w <= w50 <= GRIP_WIDTH[1] or w75 > GRIP_WIDTH[1] or w75 > GRIP_EVEN * w25:
             continue                                  # too thin (further away), too wide or uneven (a leaf)
         return True
     return False

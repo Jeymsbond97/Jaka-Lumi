@@ -208,6 +208,7 @@ class World:
         self.moved_at = None                             # (n, rose): the person moves it at the n-th torso look
         self.moved_after_waits = None                    # (n, rose): ... at the n-th wrist picture while waiting
         self.leaf_mm = None                              # leaves start this far from the free end
+        self.head_up = None                              # the torso camera sees the held head up at the offer
 
 
 class FakeRobot:
@@ -396,10 +397,13 @@ class FakeEyes:
             self.w.stalk_reads += 1
         return {"point": p, "direction": r.direction}
 
-    def in_hand(self, img):
+    def in_hand(self, img, stage="lift"):
         if self.w.held and self.w.tilted_below_mm and self.w.tips_z - TABLE < self.w.tilted_below_mm:
             return False                                 # the other end still drags: the stalk tilts out of view
         return None if self.w.unsure else self.w.held
+
+    def head_up(self, frame, depth, centre):
+        return self.w.head_up if self.w.held else False
 
     def leaf_near(self, img, pose, plane, point, head_dir):
         r = self.w.rose
@@ -1218,3 +1222,12 @@ def test_both_estimates_are_logged(fast, monkeypatch):
     run_skill(w, heard=["thank you"])
     assert any(x.startswith("against the last estimate (the torso camera)") and "straight down" in x for x in lines), \
         [x for x in lines if "estimate" in x or "seen by" in x]
+
+
+# ---------- the owner's runs 13:20-13:48: in_hand() said no on every held frame ----------
+def test_the_torso_camera_sees_the_head_held_up(fast):
+    w = World(NEAR, people=[0.0])
+    w.tilted_below_mm = 1e4                              # in_hand() never says yes
+    w.head_up = True                                     # the red head up above the hand at the offer
+    out, robot = run_skill(w, heard=["감사합니다"])
+    assert out["given"] == 1 and flower.state["drops"] == 0 and flower.PUT_BACK not in robot.said
