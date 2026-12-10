@@ -203,6 +203,7 @@ class World:
         self.head_wrist_mm = None                        # the wrist picture shows it with the flange this near it
         self.tilted_below_mm = None                      # held, but in_hand() says no below this tip height
         self.tips_z = 0.0
+        self.wrist_sees = True                           # the wrist camera finds the rose
 
 
 class FakeRobot:
@@ -353,7 +354,7 @@ class FakeEyes:
         return self.w.rose if self.w.torso_sees else None
 
     def rose_wrist(self, img, pose, plane):
-        r = self.w.rose
+        r = self.w.rose if self.w.wrist_sees else None
         if r is None or not self.w.unoriented:
             return r
         a, b = r.at(260.0), r.at(60.0)                    # seen without the head; the guess points the wrong way
@@ -996,3 +997,26 @@ def test_a_stalk_on_the_table_is_a_drop(fast):
     w.drop_at_offer = 1                                  # in_hand() says no and the stalk lies at the grasp spot
     out, robot = run_skill(w, heard=["thank you"])
     assert out["drops"] == 1 and "grip_table_lying" in robot.saved
+
+
+def _between(robot, kind_a, kind_b):
+    """The calls after the first `kind_a` up to the next `kind_b`."""
+    kinds = [c[0] for c in robot.calls]
+    a = kinds.index(kind_a)
+    return robot.calls[a:a + 1 + kinds[a + 1:].index(kind_b)]
+
+
+def test_after_a_miss_it_looks_again_from_where_the_arm_is(fast):
+    w = World(NEAR, people=[0.0], drop_on_lift=1)
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and out["drops"] == 1
+    assert ("home",) not in _between(robot, "close", "close")     # no trip home between the miss and the next try
+    assert "near" in robot.saved
+
+
+def test_not_seen_near_the_grasp_spot_then_the_full_look(fast):
+    w = World(NEAR, people=[0.0], drop_on_lift=1)
+    w.wrist_sees = False                                 # only the torso camera finds it
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1
+    assert ("home",) in _between(robot, "close", "close") and "near" in robot.saved

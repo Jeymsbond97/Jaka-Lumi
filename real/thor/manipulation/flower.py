@@ -97,6 +97,9 @@ HEAD_REACH_MM = 250.0        # ... and at most this far past one end of the stal
 END_LOOK_PAST_MM = 130.0     # the wrist looks along the stalk: centred this far past each end seen (the head's middle
                              # lies ~145 mm past the stalk seen: the lifted last part is lost)
 END_LOOK_HALF_MM = 90.0      # ... with this much table around that point in the picture
+NEAR_LOOK_HALF_MM = 110.0    # after a miss or a put-back the wrist looks from where the arm is (over the last grasp
+                             # spot), then a little higher with this much table around that spot (tips ~250 mm over
+                             # it), and only then the full look from home
 TAIL_CLEAR_MM = 40.0         # the stalk's free end (it hangs below the hand once upright) this far above the table
 CARRY_MM = 80.0              # a regrasp carries the rose this high (still lying) to where it lays it down
 PLACE_EXTRA_MM = 3.0         # ... and lets go of it this much higher than it was picked
@@ -1360,6 +1363,7 @@ class FlowerSkill:
         self.asked_at = -1e9
         self.given_at = None
         self.deeper = 0.0                                   # mm the next grasp goes below TIP_CLEAR_MM (same lie)
+        self.near = None                                    # (x, y) of the last grasp spot after a miss / put-back
         self.lie = None                                     # the rose as it lay at the last pick
 
     # ----- set-up -----
@@ -1440,6 +1444,9 @@ class FlowerSkill:
         self.lie = rose
         start = self.robot.joints()
         plan = self.plan(rose, start)
+        if plan is None and not self._near_home():         # seen from the near look: maybe it reaches from home
+            self.robot.home()
+            plan = self.plan(rose, self.robot.joints())
         if plan is None:
             self._phase("no_rose")
             if time.time() - self.asked_at > NEAR_ASK_S:
@@ -1455,8 +1462,7 @@ class FlowerSkill:
             self.robot.home()
             return None
         if not self.pick(plan):
-            self.robot.home()
-            self.wrist_looked = -1e9                        # it lies near: let the wrist camera look again at once
+            self.near = plan.point[:2].copy()               # look again from here, over where it was gripped
             return None
         return self.hand_over(plan)
 
@@ -1468,7 +1474,14 @@ class FlowerSkill:
     # ----- looking -----
     def look(self):
         """The rose on the table: the torso camera from home first (nothing moves), then the wrist camera over the near
-        zone (the torso camera sees the table only from y ~474), back home when it is not there either."""
+        zone (the torso camera sees the table only from y ~474), back home when it is not there either. After a miss or
+        a put-back (self.near) the wrist camera looks over the last grasp spot from where the arm is first."""
+        if self.near is not None:
+            r = self._look_near()
+            if r is not None:
+                return r
+            log("not seen near the last grasp spot: the full look from home")
+            self.wrist_looked = -1e9
         self._home_if_away()
         frame, depth = self.robot.torso()
         if depth is None:                                   # colour alone can take the floor for the table
@@ -1495,18 +1508,41 @@ class FlowerSkill:
             elif path_margin(here, j, self.plane) is None:
                 continue
             self.robot.move_joints(j)
-            img = self.robot.wrist_image("table")
-            self.robot.save_look(img, "look")
-            est = self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)
-            r = self._on_table(as_rose(est), "wrist")
-            if r is None and est is not None and _get(est, "oriented") is False:
-                r = self._on_table(self._orient(est), "wrist")
+            r = self._wrist_rose("look")
             if r is not None:
-                log(f"seen by the wrist camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
-                    f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
                 return r
         self._home_if_away()
         return None
+
+    def _wrist_rose(self, tag):
+        """The rose in a wrist picture taken here (kept, tagged `tag`), its head side found if the picture lacks it."""
+        img = self.robot.wrist_image("table")
+        self.robot.save_look(img, tag)
+        est = self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)
+        r = self._on_table(as_rose(est), "wrist")
+        if r is None and est is not None and _get(est, "oriented") is False:
+            r = self._on_table(self._orient(est), "wrist")
+        if r is not None:
+            log(f"seen by the wrist camera: free end ({r.free[0]:.0f}, {r.free[1]:.0f}), "
+                f"head end ({r.head[0]:.0f}, {r.head[1]:.0f})")
+        return r
+
+    def _look_near(self):
+        """After a miss or a put-back: the wrist camera from where the arm is (when the hand points straight down),
+        then a little higher over the last grasp spot (a checked joint move, slow). The rose or None."""
+        spot, self.near = self.near, None
+        log(f"looking again from here, over the last grasp spot ({spot[0]:.0f}, {spot[1]:.0f})")
+        R = calib.rpy_matrix(*self.robot.tcp()[3:])
+        if -float((R @ Z_F)[2]) >= math.cos(math.radians(5.0)):
+            r = self._wrist_rose("near")
+            if r is not None:
+                return r
+        got = look_at(spot, self.plane, self.robot.joints(), NEAR_LOOK_HALF_MM)
+        if got is None:
+            log("no checked wrist look a little higher over the last grasp spot")
+            return None
+        self.robot.move_joints(got[1])
+        return self._wrist_rose("near_up")
 
     def _orient(self, est):
         """Which end is the head of a stalk the wrist sees without its head (never guessed): a red head near one end in
@@ -1815,7 +1851,7 @@ class FlowerSkill:
         if path_margin(self.robot.joints(), jo, self.plane, plan.held, empty_sag=False) is None:
             log("the way up to the offer is not clear from here: putting the rose back")
             self._put_back(plan, sure=True)
-            self.robot.home()
+            self.near = plan.point[:2].copy()
             return None
         person = self.eyes.person()
         facing = None                                       # the person's bearing from the base's front
@@ -1849,8 +1885,8 @@ class FlowerSkill:
             log("dropped on the way up: the wrist camera sees the stalk on the table")
             self.robot.open()                               # the next pick must come down open
             self._go_deeper()
-            if jo is None:
-                self.robot.home()
+            if jo is None:                                  # over the grasp spot: look again from here
+                self.near = plan.point[:2].copy()
             else:
                 self._back_home(jo)
             self._failed("dropped")
@@ -1860,7 +1896,7 @@ class FlowerSkill:
             self._phase("putting_back")
             self._to_raise(plan, jo, NO_SURE)
         self._put_back(plan)
-        self.robot.home()
+        self.near = plan.point[:2].copy()
         self._failed("can't tell whether it is held")
 
     def _to_raise(self, plan, jo, reason):
@@ -1871,11 +1907,11 @@ class FlowerSkill:
         self.robot.front()
 
     def _take_back(self, plan, jo):
-        """Nobody took it: the rose back on the table where it was picked, home, looking again."""
+        """Nobody took it: the rose back on the table where it was picked, looking again from over it."""
         self._phase("putting_back")
         self._to_raise(plan, jo, NO_PUT_BACK)
         self._put_back(plan)
-        self.robot.home()
+        self.near = plan.point[:2].copy()
 
     def _follow_turn(self, bearing):
         """Turn to a person who moved while the rose is held out: the arm back to "raise" first, the waist turns, out
