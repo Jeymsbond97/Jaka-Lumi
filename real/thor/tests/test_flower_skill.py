@@ -801,3 +801,9 @@ def test_a_tilted_stalk_is_not_a_miss(fast):
     w.tilted_below_mm = 60.0                             # looks empty at 40 mm, held at 120 mm
     out, robot = run_skill(w, heard=["thank you"])
     assert out["given"] == 1 and out["drops"] == 0 and robot.close_z == [0.5]
+
+
+def test_grasp_near_the_head_side_first():
+    r = rose((255.0, 283.0), (-183.0, 243.0))             # the rose of the second live run (grasped at 140 then)
+    p = _real_choose(r, PLANE, HOME)
+    assert flower.GRIP_BAND_MM[0] <= p.along <= flower.GRIP_BAND_MM[1]

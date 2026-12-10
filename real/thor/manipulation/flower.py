@@ -67,6 +67,9 @@ HEAD_G = 15.0                # g, the head (estimate): the centre of mass lies t
 COM_MM_PER_POINT = 40.0      # grasp choice: one score point less per this many mm from the centre of mass (in the
                              # grippable part): a short lever arm does not twist the stalk out of the fingers
 GRIP_MM = (20.0, 280.0)      # grasp this far from the free end: the leaves begin at 300, the head is the last ~70
+GRIP_BAND_MM = (200.0, 280.0)   # first choice (owner, 2026-12-10 second live run): near the head side, clear of the
+                             # leaves; a grasp at 140 let the long head side drag and tilt the stalk in the fingers.
+                             # Lower points only when none here reaches an upright offer
 HEAD_MM = 70.0               # the head: the last part of the rose
 STALK_MM = 4.0               # thickness (knots every few cm are thicker)
 GRIP_STEP_MM = 20.0          # grasp points this far apart along the stalk
@@ -693,12 +696,15 @@ def _alongs(rose):
     return sorted(pts, key=lambda a: abs(a - t))          # nearest the centre of mass first: the shortest lever
 
 
-def candidates(rose, plane, start, offer=True, leans=LEANS, area=None):
-    """Every GraspPlan for `rose`, straightest first; with `area` (a 3x2 triangle) only grasp points inside it."""
+def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None):
+    """Every GraspPlan for `rose`, straightest first; with `area` (a 3x2 triangle) only grasp points inside it, with
+    `band` (lo, hi mm from the free end) only points in it."""
     d = rose.direction
     for lean in leans:
         for along in _alongs(rose):
             if area is not None and not in_triangle(rose.at(along), area):
+                continue
+            if band is not None and not band[0] <= along <= band[1]:
                 continue
             for u in (d, -d):
                 skills._go_on()                              # STOP ends a long search too
@@ -801,10 +807,15 @@ def choose_grasp(rose, plane=None, start=None, first_test=None):
         area = table_touches()
         if area is None:
             return None
-    for lean in ((0.0,) if first else LEANS):           # leaned only when straight down reaches nothing
-        best = _best(candidates(rose, plane, start, leans=(lean,), area=area))
-        if best is not None:
-            return best
+    leans = (0.0,) if first else LEANS
+    for band in (GRIP_BAND_MM, None):                   # near the head side first, then anywhere grippable
+        for lean in leans:                              # leaned only when straight down reaches nothing
+            best = _best(candidates(rose, plane, start, leans=(lean,), area=area, band=band))
+            if best is not None:
+                return best
+        if band is not None:
+            log(f"no grasp {band[0]:.0f}-{band[1]:.0f} mm from the free end reaches an upright offer here"
+                + (" inside the touched table triangle" if area is not None else "") + ": trying nearer the free end")
     return None if first else _regrasp(rose, plane, start)
 
 
