@@ -1436,3 +1436,22 @@ def test_never_offered_head_down(fast, monkeypatch):
     out, robot = run_skill(w, stop_after=("torso", 8))
     assert flower.OFFER not in robot.said and out["given"] == 0
     assert any(ph == "putting_back" for ph, _ in robot.open_at)
+
+
+# ---------- owner, 2026-12-10 ninth run: the wrist camera above the jaws at the offer ----------
+def test_the_wrist_camera_is_up_at_the_offer():
+    for r in (NEAR, flower.Rose(NEAR.head.copy(), NEAR.free.copy())):     # either way round on the table
+        p = _real_choose(r, PLANE, HOME)
+        assert isinstance(p, flower.GraspPlan) and p.cam_up is not None and p.cam_up > 0.0
+        X = flower._wrist_calib()[1]
+        R, f = flower._frame_of(p.offer[0])
+        cam = f + R @ X[:3, 3]
+        assert cam[2] > flower.tips_of(p.offer[0])[2]       # above the jaws, not hanging below them
+        motion.check(p.offer[1])                            # J6 and the other joints within their limits
+
+
+def test_camera_down_only_when_up_does_not_reach():
+    up = flower.GraspPlan(200.0, np.zeros(3), np.array([1.0, 0, 0]), 0.0, 1, [], {}, None, score=1.0, cam_up=60.0)
+    down = flower.GraspPlan(200.0, np.zeros(3), np.array([-1.0, 0, 0]), 0.0, 1, [], {}, None, score=9.0, cam_up=-60.0)
+    assert flower._best(iter([down, up])) is up and flower._best(iter([down, up]), every=True) is up
+    assert flower._best(iter([down])) is down

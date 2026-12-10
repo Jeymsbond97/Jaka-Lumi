@@ -874,6 +874,7 @@ class GraspPlan:
     offer: tuple = None           # (flange pose, joints, finger yaw deg)
     score: float = 0.0
     clear: float = 0.0            # mm the tips stay higher than TIP_CLEAR_MM (a grasp outside the touched table area)
+    cam_up: float = None          # mm the wrist camera stands above the flange at the offer (None: not worked out)
 
     def pose(self, name):
         return dict(self.way)[name]
@@ -979,6 +980,7 @@ def _candidate(rose, along, u, lean, plane, start, offer=True, why=None, clear=0
             best = _offer(held, joints["raise"], plane, sub)
             if best:
                 plan.offer = best[1]
+                plan.cam_up = camera_up_mm(best[1][0])
                 plan.score = min(score, best[0]) - extra
                 return plan
             note(f"raise {top - z:.0f} mm: " + "; ".join(sub))
@@ -1040,14 +1042,29 @@ def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None
 
 
 def _best(gen, every=False):
-    """The best scored plan of `gen`; the first scoring GOOD_SCORE unless `every`."""
+    """The best plan of `gen`: one with the wrist camera up at the offer before any other (the hand does not look
+    upside-down to the person), then the best scored; the first such scoring GOOD_SCORE unless `every`."""
+    def key(p):
+        return (p.cam_up is None or p.cam_up > 0.0, p.score)
     best = None
     for p in gen:
-        if best is None or p.score > best.score:
+        if best is None or key(p) > key(best):
             best = p
-        if best.score >= GOOD_SCORE and not every:
+        if best.score >= GOOD_SCORE and key(best)[0] and not every:
             break
     return best
+
+
+def camera_up_mm(offer_pose):
+    """mm the wrist camera stands above the flange at `offer_pose` (from the wrist calibration; None without one).
+    The grasp's two yaws 180 deg apart hold the same; at the offer one puts the camera above the jaws, the other
+    below them."""
+    try:
+        X = _wrist_calib()[1]
+    except skills.SkillError:
+        return None
+    R = calib.rpy_matrix(*offer_pose[3:])
+    return float((R @ X[:3, 3])[2])
 
 
 def _on_table(rose):
@@ -2011,6 +2028,11 @@ class FlowerSkill:
             return False
         log(f"grasp {plan.along:.0f} mm from the free end at ({plan.point[0]:.0f}, {plan.point[1]:.0f}), "
             f"lean {plan.lean:+.0f} deg, score {plan.score:.1f}")
+        if plan.cam_up is not None and plan.offer is not None:
+            log(f"at the offer the wrist camera stands {abs(plan.cam_up):.0f} mm "
+                + ("above the flange (the yaw with the camera up)" if plan.cam_up > 0 else
+                   "below the flange: no grasp with the camera up reaches here (IK, the way or the margins)")
+                + f"; J6 {plan.joints['align'][5]:.0f} deg at the align pose, {plan.offer[1][5]:.0f} at the offer")
         area = table_touches() if FIRST_TEST else None
         if area is not None and outside_mm(plan.point, area) > 0:
             log(f"the grasp point lies {outside_mm(plan.point, area):.0f} mm outside the touched table area: "
@@ -2280,6 +2302,7 @@ class FlowerSkill:
         if best is None:
             return False
         plan.held, plan.along, plan.head_sign, plan.offer = held, held.along, -plan.head_sign, best[1]
+        plan.cam_up = camera_up_mm(best[1][0])
         log("the ends were swapped: offering it the other way up")
         return True
 
