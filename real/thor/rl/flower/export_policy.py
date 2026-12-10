@@ -74,7 +74,7 @@ def main():
             "action": ["dx", "dy", "dz", "dyaw (only while shut)", "dtilt", "gripper (> 0.3 close, < -0.3 open)"],
             "action_clip": 1.0, "gripper_deadband": cfg.gripper_deadband, "grip_confirm": cfg.grip_confirm,
             "policy_dt": cfg.sim.dt * cfg.decimation, "step_m": cfg.step_m, "step_yaw": cfg.step_yaw,
-            "step_tilt": cfg.step_tilt, "tilt_max": cfg.tilt_max, "yaw_clamp": [-2.5, 5.6],
+            "step_tilt": cfg.step_tilt, "action_alpha": cfg.action_alpha, "tilt_max": cfg.tilt_max, "yaw_clamp": [-2.5, 5.6],
             "open_yaw_clamp": [-1.2, 4.3], "start_yaw_deg": fc.START_YAW_DEG,
             "workspace_lo_xy_ztable": cfg.workspace_lo, "workspace_hi_xy_ztable": cfg.workspace_hi,
             "ref_xy": [0.25, 0.32], "start_q": fc.START_Q, "tcp_in_flange": list(fc.TCP_IN_GRIPPER),

@@ -125,6 +125,7 @@ class FlowerEnv(DirectRLEnv):
         self.near_v = torch.zeros(n, device=d)
         self.near_w = torch.zeros(n, device=d)
         self.near_tv = torch.zeros(n, device=d)
+        self.smooth = torch.zeros(n, 5, device=d)
         self.streak_max = torch.zeros(n, dtype=torch.long, device=d)
         self.reward_now = torch.zeros(n, device=d)
         self.phi_prev = torch.zeros(n, device=d)
@@ -134,7 +135,7 @@ class FlowerEnv(DirectRLEnv):
         self.success_rate = 0.0
         self.sums = {k: torch.zeros(n, device=d) for k in
                      ("progress", "stage", "given", "drop", "off_table", "close_empty", "action_rate", "joint_speed",
-                      "joint_limit", "table", "still")}
+                      "joint_limit", "table", "still", "hand_speed")}
         self.steps_in = {k: torch.zeros(n, device=d) for k in ("held", "lifted", "upright", "at_offer")}
 
         # the camera model (student)
@@ -192,12 +193,16 @@ class FlowerEnv(DirectRLEnv):
         c = self.cfg
         self.prev_actions[:] = self.actions
         self.actions = actions.clamp(-1.0, 1.0)
+        # the hand's moves are low-passed (action_alpha 1 = off): a dithering policy cannot shake the rose
+        a_ = c.action_alpha
+        self.smooth = a_ * self.actions[:, :5] + (1.0 - a_) * self.smooth
+        mv = self.smooth
         tcp, Rg, _ = self._poses()
         lo = torch.stack([torch.full_like(self.table_belief, self.lo[0]), torch.full_like(self.table_belief, self.lo[1]),
                           self.table_belief + self.lo[2]], -1)
         hi = torch.stack([torch.full_like(self.table_belief, self.hi[0]), torch.full_like(self.table_belief, self.hi[1]),
                           self.table_belief + self.hi[2]], -1)
-        self.target = torch.max(torch.min(tcp + self.actions[:, :3] * c.step_m, hi), lo)
+        self.target = torch.max(torch.min(tcp + mv[:, :3] * c.step_m, hi), lo)
         # the hand's turn: while open, across the stalk as seen (code); while shut, the policy's
         seen_ax = self._seen_axis()
         stalk_yaw = torch.atan2(seen_ax[:, 1], seen_ax[:, 0])
@@ -208,9 +213,9 @@ class FlowerEnv(DirectRLEnv):
         for o in (alt, alt2):
             best = torch.where((o - self.yaw).abs() < (best - self.yaw).abs(), o, best)
         best = best.clamp(-1.2, 4.3)
-        self.yaw = torch.where(self.close_cmd, self.yaw + self.actions[:, 3] * c.step_yaw, best)
+        self.yaw = torch.where(self.close_cmd, self.yaw + mv[:, 3] * c.step_yaw, best)
         self.yaw = self.yaw.clamp(-2.5, 5.6)
-        self.tilt = (self.tilt + self.actions[:, 4] * c.step_tilt).clamp(-c.tilt_max, c.tilt_max)
+        self.tilt = (self.tilt + mv[:, 4] * c.step_tilt).clamp(-c.tilt_max, c.tilt_max)
         self.R_des = self._r_des(self.yaw, self.tilt)
         # the gripper: a stroke starts only when the last has ended, after the command's delay
         idle = (self.jaw_cmd - self.jaw_goal).abs() < 1e-6
@@ -403,7 +408,8 @@ class FlowerEnv(DirectRLEnv):
         self.near_still_n += at.float()
         self.near_v += at_point.float() * speed
         self.near_w += at_point.float() * w.norm(dim=-1)
-        self.near_tv += at_point.float() * self.robot.data.body_lin_vel_w.torch[:, self.grip_body].norm(dim=-1)
+        hand_v = self.robot.data.body_lin_vel_w.torch[:, self.grip_body].norm(dim=-1)
+        self.near_tv += at_point.float() * hand_v
         self.streak_max = torch.maximum(self.streak_max, self.at_offer)
         # how near the hand came to the hand-over point with the head up (a diagnostic, metres)
         closer = upright & (d_offer < self.best_offer)
@@ -450,6 +456,8 @@ class FlowerEnv(DirectRLEnv):
             # keep the rose calm at the hand-over point: T14b/T15 reached it but the hand dithered at 0.16 m/s and
             # the head swung at 0.37 m/s, never 1 s still
             "still": c.rew_still * at_point.float() * (1.0 - torch.tanh(speed / c.still_scale)),
+            # the hand itself: hold it, do not dither (per m/s, within 0.10 m of the point with the head up)
+            "hand_speed": c.rew_hand_speed * (upright & (d_offer < 0.10)).float() * hand_v,
         }
         for k, val in (("held", held), ("lifted", lifted), ("upright", upright), ("at_offer", at)):
             self.steps_in[k] += val.float()
@@ -631,6 +639,7 @@ class FlowerEnv(DirectRLEnv):
         self._open_now(env_ids, lockout=0)
         self.actions[env_ids] = 0.0
         self.prev_actions[env_ids] = 0.0
+        self.smooth[env_ids] = 0.0
         self.at_offer[env_ids] = 0
         lo, hi = c.stroke_s
         self.jaw_speed[env_ids] = JAW_OPEN / (lo + (hi - lo) * torch.rand(m, device=d))

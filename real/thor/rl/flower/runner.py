@@ -140,6 +140,7 @@ class FlowerPolicy:
     def reset(self):
         self.state = {name: np.zeros(shape, np.float32) for name, shape in self.state_in}
         self.prev = np.zeros(6, np.float32)
+        self.smooth = np.zeros(5, np.float32)                  # the training's low-pass of the move actions
         self.yaw = math.radians(self.meta["start_yaw_deg"])
         self.tilt = 0.0
         self.closed = False
@@ -198,6 +199,9 @@ class FlowerPolicy:
         """The policy's action as the next grasp point and hand rotation, with the training's clamps: at most step_m,
         inside the workspace box, the finger tips >= 0.5 mm over the believed table, tilt within tilt_max."""
         m = self.meta
+        al = float(m.get("action_alpha", 1.0))
+        self.smooth = al * np.asarray(a[:5], np.float32) + (1.0 - al) * self.smooth
+        a = np.concatenate([self.smooth, np.asarray(a[5:], np.float32)])
         lo, hi = m["workspace_lo_xy_ztable"], m["workspace_hi_xy_ztable"]
         t = tcp + a[:3] * m["step_m"]
         t = np.minimum(np.maximum(t, [lo[0], lo[1], table_z + lo[2]]), [hi[0], hi[1], table_z + hi[2]])

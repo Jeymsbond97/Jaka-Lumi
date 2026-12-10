@@ -143,6 +143,7 @@ class FlowerEnvCfg(DirectRLEnvCfg):
 
     # action
     step_m = 0.015                    # grasp point per policy step at most (0.15 m/s)
+    action_alpha = 0.5                # low-pass of the move actions, smooth = a x new + (1 - a) x smooth (1 = off)
     step_yaw = 0.15                   # rad per step
     step_tilt = 0.15
     tilt_max = 1.9                    # rad either way (90 deg puts a gripped stalk upright)
@@ -214,6 +215,7 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     rew_stage = 0.05                  # per step: held 1, lifted 2, head up 3, at the person 4 (x this)
     rew_progress = 10.0
     rew_given = 50.0
+    rew_hand_speed = -2.0             # per m/s of hand speed per step near the point, head up
     rew_still = 1.0                   # per step upright at the point, more the calmer the rose
     rew_drop = -10.0
     rew_off_table = -20.0
