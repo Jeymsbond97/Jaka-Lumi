@@ -1856,8 +1856,8 @@ class FlowerSkill:
         return plan
 
     def pick(self, plan):
-        """One try at the rose with `plan`; True when it is in the hand at "raise" / "carry". Not held: back to looking
-        (the next try on the same lie deeper)."""
+        """One try at the rose with `plan`; True when it is in the hand at "raise" / "carry". Missed: open where the
+        lift ended and back to looking from there (the next try on the same lie deeper)."""
         self._phase("picking")
         start = self.robot.joints()
         if not self.robot.confirm(plan.way, plan.joints["align"]):
@@ -1884,13 +1884,12 @@ class FlowerSkill:
             log(f"{e}: looking again")
             self.robot.move_line(plan.pose("align"))
             return False
-        # closed, lifted, not held: back down near the table, open, up; the next try on this lie goes deeper
+        # closed, lifted, the stalk seen still lying at the grasp spot: open right here (LIFT2_MM up, the hand is
+        # empty) and look again from here, straight down; the next try on this lie goes deeper
         state["drops"] += 1
-        self.robot.move_line(self._above_grasp(plan), DESCEND_MM_S)
         self.robot.open()
-        self.robot.move_line(plan.pose("align"), LINE_MM_S)
         self._go_deeper()
-        self._failed("missed or slipped while lifting")
+        self._failed("missed: the stalk still lies on the table")
         return False
 
     def _go_deeper(self):
@@ -2010,7 +2009,6 @@ class FlowerSkill:
             held = self._held_higher(plan, held)
         log(f"in hand after the lift: {held}")
         if held is False:
-            log("missed or dropped while lifting")
             return False
         if held is None:                                    # never carried on a guess: put it down, look again
             log("the wrist camera can't tell whether it is held: putting it down")

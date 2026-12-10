@@ -1199,3 +1199,12 @@ def test_leaf_seen_in_the_real_frame():
     s = flower.leaf_near(img, way[0][1], plane, g, r.direction[:2])
     assert s is not None and 40.0 <= s <= 65.0
     assert flower.leaf_near(img, way[0][1], plane, g - 80.0 * r.direction[:2], r.direction[:2]) is None
+
+
+def test_a_miss_opens_up_there_and_looks_from_there(fast):
+    w = World(NEAR, people=[0.0], drop_on_lift=1)        # the stalk stays on the table
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["given"] == 1 and flower.state["drops"] == 1
+    up = TABLE + flower.TIP_CLEAR_MM + flower.LIFT2_MM
+    assert any(ph == "picking" and abs(z - up) < 1.0 for ph, z in robot.open_at)    # opened at 120 mm, not down
+    assert robot.saved[robot.saved.index("grip_table_lying") + 1] == "near"           # then a look from there
