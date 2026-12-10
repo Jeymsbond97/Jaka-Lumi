@@ -190,6 +190,9 @@ ALIGN_ONE_VIEW_DEG = 2.0     # the way down to "hover", no second view (it found
                              # of the gap view at "hover" is then the second view: within ALIGN_GATE_MM of the grasp point
 KEEP_WRIST_CAM = FAST         # the wrist camera open for the whole run (opened and closed for every picture: 3.3 s
                              # each, 8+ pictures a round), its focus changed in place (0.8 s)
+GENTLE_BELOW_MM = GRIP_BAND_MM[0]   # FAST: a grasp nearer the free end than this (a last resort, the head's weight far
+                             # out: at 80 mm the rose slipped out on the way to the offer, 17:13) moves with the slow
+                             # mode's HOLD speeds
 HOLD_PERCENT = 70.0 if FAST else 50.0        # joint moves with the rose in the hand (up to head-up, to the offer, back):
                              # this % of JOINT_SPEED and of its acceleration (motion scales both), the wrist turns slowly
 GRIP_SETTLE_S = 0.5          # s after the close before lifting: the gripper reaches its full force
@@ -1049,6 +1052,21 @@ def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None
                         yield p
 
 
+def _gentle(plan):
+    """FAST and a grasp nearer the free end than GENTLE_BELOW_MM: the rose moves with the slow mode's HOLD speeds."""
+    return FAST and plan.along < GENTLE_BELOW_MM
+
+
+def _hold(plan):
+    """move_joints keywords for a joint move with the rose of `plan` in the hand."""
+    return {"speed": "slow", "holding": 50.0} if _gentle(plan) else {"holding": True}
+
+
+def _hold_mm_s(plan):
+    """mm/s of a straight move with the rose of `plan` in the hand."""
+    return 10.0 if _gentle(plan) else HOLD_MM_S
+
+
 def _turn_deg(plan, line):
     """deg between the hand's stalk axis in `plan` and a stalk line (p, d) on the table."""
     u = np.asarray(plan.u, float)[:2]
@@ -1361,11 +1379,13 @@ class Robot:
         return skills.confirm(way, ja)
 
     def move_joints(self, j, speed=JOINT_SPEED, holding=False):
-        """`holding`: the rose in the hand: HOLD_PERCENT of the speed and acceleration (and never over the cap)."""
+        """`holding`: the rose in the hand: HOLD_PERCENT (or `holding` %, a number) of the speed and acceleration
+        (and never over the cap)."""
         skills._go_on()
         cap = None
         if holding:
-            cap = HOLD_PERCENT * min(motion.speed_percent(), SPEED_CAP_PERCENT) / 100.0
+            cap = (HOLD_PERCENT if holding is True else float(holding)) * min(motion.speed_percent(),
+                                                                              SPEED_CAP_PERCENT) / 100.0
         start = self.joints()
         target = motion.nearest(list(j), start)
 
@@ -2258,7 +2278,7 @@ class FlowerSkill:
             self._failed("can't tell whether it is held")
             raise _Relook("not sure it was held")
         last = plan.way[-1]
-        self.robot.move_line(last[1], HOLD_MM_S)
+        self.robot.move_line(last[1], _hold_mm_s(plan))
         return True
 
     def _held_higher(self, plan, held):
@@ -2279,7 +2299,7 @@ class FlowerSkill:
             log("the way to lay it down is not clear from here: putting it back where it was")
             self._put_back(rg.pick, sure=True)
             return
-        self.robot.move_joints(rg.joints["above"], holding=True)
+        self.robot.move_joints(rg.joints["above"], **_hold(rg.pick))
         self.robot.move_line(dict(rg.way)["down"], DESCEND_MM_S)
         self.robot.open()
         self._wait(SETTLE_S)
@@ -2314,7 +2334,7 @@ class FlowerSkill:
         if person is not None:
             facing = person[1]
             self.robot.turn_to(person[0])                   # the waist first, the arm still in; then reach out
-        self.robot.move_joints(jo, holding=True)            # head up: slow, the wrist turns gradually
+        self.robot.move_joints(jo, **_hold(plan))           # head up: slow, the wrist turns gradually
         held = self._held(plan, "offer", offer=True)
         if held is not True:                                # never offered on a drop or a guess
             self._not_held(plan, held, jo)
@@ -2401,7 +2421,7 @@ class FlowerSkill:
         """From the offer back to "raise" over the table (a checked joint move), the waist to the front."""
         if path_margin(self.robot.joints(), plan.joints["raise"], self.plane, plan.held, empty_sag=False) is None:
             raise skills.SkillError(reason)
-        self.robot.move_joints(plan.joints["raise"], holding=True)
+        self.robot.move_joints(plan.joints["raise"], **_hold(plan))
         self.robot.front()
 
     def _take_back(self, plan, jo):
@@ -2419,9 +2439,9 @@ class FlowerSkill:
         if path_margin(self.robot.joints(), plan.joints["raise"], self.plane, held, empty_sag=False) is None:
             log("the arm can't come in from here: not turning")
             return
-        self.robot.move_joints(plan.joints["raise"], holding=True)
+        self.robot.move_joints(plan.joints["raise"], **_hold(plan))
         self.robot.turn_to(bearing)
-        self.robot.move_joints(jo, holding=True)
+        self.robot.move_joints(jo, **_hold(plan))
 
     def _wait_thanks(self, facing):
         """Hold it out until a thank you (True) or OFFER_TIMEOUT_S (False); follow the person; STOP ends it (raises)."""
@@ -2500,7 +2520,7 @@ class FlowerSkill:
     def _put_back(self, plan, sure=False):
         """The rose back down where it was picked, open, up. `sure` (in_hand() said True just before): down to the
         grasp height; else only to UNSURE_DROP_MM above it (it drops the last few mm)."""
-        self.robot.move_line(plan.pose("lift"), HOLD_MM_S)
+        self.robot.move_line(plan.pose("lift"), _hold_mm_s(plan))
         self.robot.move_line(plan.pose("grasp") if sure else self._above_grasp(plan), DESCEND_MM_S)
         self.robot.open()
         self.robot.move_line(plan.pose("align"), LINE_MM_S)

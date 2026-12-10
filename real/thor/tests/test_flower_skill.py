@@ -1587,3 +1587,17 @@ def test_one_align_view_needs_the_gap_view_to_agree(fast):
     w.stalk_shift = flower.ALIGN_GATE_MM + 1.0          # the view over the stalk 4 mm across from the align view
     out, robot = run_skill(w, stop_after=("move", 24))
     assert flower.ALIGN_ONE_VIEW and not any(c[0] == "close" for c in robot.calls)
+
+
+def test_a_last_resort_grasp_moves_the_rose_slowly(monkeypatch):
+    def plan(along):
+        return flower.GraspPlan(along, np.zeros(3), np.array([1.0, 0, 0]), 0.0, 1, [], {}, None)
+    assert flower.FAST
+    assert flower._hold(plan(80.0)) == {"speed": "slow", "holding": 50.0} and flower._hold_mm_s(plan(80.0)) == 10.0
+    assert flower._hold(plan(140.0)) == {"holding": True} and flower._hold_mm_s(plan(140.0)) == flower.HOLD_MM_S
+    moved = {}
+    monkeypatch.setattr(motion, "_speed", 100.0)
+    monkeypatch.setattr(motion, "move_joints", lambda j, speed: moved.update(deg_s=motion.joint_deg_s(speed)))
+    monkeypatch.setattr(motion, "joints", lambda: list(HOME))
+    flower.Robot().move_joints(HOME, **flower._hold(plan(80.0)))
+    assert moved["deg_s"] <= motion.JOINT_SPEED["slow"] * 0.5 + 1e-6        # as in the slow mode
