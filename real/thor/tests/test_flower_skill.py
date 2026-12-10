@@ -111,11 +111,11 @@ def test_regrasp_when_no_offer(monkeypatch):
     real = flower._offer
     far = rose((150.0, 320.0), (150.0, 760.0))
 
-    def offer(held, j_from, plane):                      # the rose as it lies now can't be held out upright
+    def offer(held, j_from, plane, why=None):            # the rose as it lies now can't be held out upright
         tips = flower.tips_of(kinematics.pose(j_from))
         if abs(tips[0] - 150.0) < 1.0:
             return None
-        return real(held, j_from, plane)
+        return real(held, j_from, plane, why)
     monkeypatch.setattr(flower, "_offer", offer)
     monkeypatch.setattr(flower, "REGRASP_S", 120.0)
     p = flower.choose_grasp(far, PLANE, HOME)
@@ -1020,3 +1020,36 @@ def test_not_seen_near_the_grasp_spot_then_the_full_look(fast):
     out, robot = run_skill(w, heard=["thank you"])
     assert out["given"] == 1
     assert ("home",) in _between(robot, "close", "close") and "near" in robot.saved
+
+
+REAL_TABLE = {"point": [39.63, 289.68, -324.34], "normal": [-0.00333, -0.01291, 0.99991],   # taught 2026-12-10 10:45
+              "touches": [[-159.7, 210.32, -326.03], [8.97, 392.62, -323.12], [269.6, 266.11, -323.88]]}
+LIVE_4 = [((284.0, 342.0), (-153.0, 296.0)), ((274.0, 363.0), (-142.0, 221.0)), ((273.0, 370.0), (-133.0, 201.0))]
+
+
+@pytest.mark.parametrize("free,head", LIVE_4)
+def test_the_live_roses_are_gripped_near_the_head(monkeypatch, free, head):
+    flower.TABLE_FILE.write_text(json.dumps(REAL_TABLE))
+    monkeypatch.setattr(flower, "FIRST_TEST", True)
+    plane = flower.table_plane()
+    r = flower.Rose(np.array([*free, -322.0]), np.array([*head, -322.0]))
+    p = _real_choose(r, plane, HOME)
+    assert isinstance(p, flower.GraspPlan) and flower.GRIP_BAND_MM[0] <= p.along <= flower.GRIP_BAND_MM[1]
+    assert flower.in_triangle(p.point, flower.table_touches())
+    z = p.point[2]
+    assert flower.tips_of(p.pose("raise"))[2] - z >= flower.LIFT_MM
+    held = p.held                                         # the turn up to the offer keeps the rose over the table
+    assert flower.path_margin(p.joints["raise"], p.offer[1], plane, held, empty_sag=False) is not None
+
+
+def test_why_a_grasp_fails_is_logged(monkeypatch):
+    flower.TABLE_FILE.write_text(json.dumps(REAL_TABLE))
+    monkeypatch.setattr(flower, "RAISE_MM", ())           # as in the live run: only the full raise height
+    lines = []
+    monkeypatch.setattr(flower, "log", lambda *a: lines.append(" ".join(map(str, a))))
+    free, head = LIVE_4[0]
+    r = flower.Rose(np.array([*free, -322.0]), np.array([*head, -322.0]))
+    _real_choose(r, flower.table_plane(), HOME, first_test=True)
+    for along in (200, 220, 240, 260, 280):
+        line = next(x for x in lines if x.startswith(f"  {along} mm: "))
+        assert "raise" in line and ("J5" in line or "no IK" in line), line

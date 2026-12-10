@@ -101,6 +101,11 @@ NEAR_LOOK_HALF_MM = 110.0    # after a miss or a put-back the wrist looks from w
                              # spot), then a little higher with this much table around that spot (tips ~250 mm over
                              # it), and only then the full look from home
 TAIL_CLEAR_MM = 40.0         # the stalk's free end (it hangs below the hand once upright) this far above the table
+RAISE_MM = (220.0, 180.0, 140.0)   # tips over the table at "raise" when the full height (along + TAIL_CLEAR_MM + 15 mm,
+                             # the stalk could hang straight down there) does not reach: straight down over the grasp
+                             # spot near the base, 255 mm and more needs J5 past its limit (2026-12-10 12:13, every
+                             # 200-280 mm grasp); the joint move up to the offer still keeps the held rose
+                             # TAIL_CLEAR_MM over the table at every point (path_margin)
 CARRY_MM = 80.0              # a regrasp carries the rose this high (still lying) to where it lays it down
 PLACE_EXTRA_MM = 3.0         # ... and lets go of it this much higher than it was picked
 UNSURE_DROP_MM = 10.0        # not sure what is between the fingers: let go this much above the grasp height (the
@@ -708,25 +713,36 @@ class Regrasp:
     score: float = 0.0
 
 
-def _offer(held, j_from, plane):
+def _offer(held, j_from, plane, why=None):
     """(score, (flange pose, joints, finger yaw)) of the best offer pose reached from `j_from` by one checked joint
-    move (the first scoring GOOD_SCORE is taken); None when there is none."""
+    move (the first scoring GOOD_SCORE is taken); None when there is none (then why it failed appended to `why`)."""
     best = None
+    no_ik = rose = way = 0
     for k, tip in enumerate(OFFER_TIPS):
         for n, yaw in enumerate(OFFER_YAWS):
             R = hand_upright(held.hf, yaw)
             t = np.array(tip, float)          # the stalk hangs `along` below the held point: high enough over the table
             t[2] = max(t[2], table_z(t[0], t[1], plane) + held.along + TAIL_CLEAR_MM + 10.0)
             pose = pose_for(t, R)
-            for jo in solutions(pose, j_from):
+            sols = solutions(pose, j_from)
+            no_ik += not sols
+            for jo in sols:
                 m = path_margin(j_from, jo, plane, held, empty_sag=False)
                 if m is None:
+                    if why is not None:
+                        if path_margin(j_from, jo, plane, empty_sag=False) is None:
+                            way += 1
+                        else:
+                            rose += 1
                     continue
                 s = min(joint_margin([jo]), m / 10.0) - 2.0 * n - 1.0 * k
                 if best is None or s > best[0]:
                     best = (s, (pose, jo, yaw))
                 if best[0] >= GOOD_SCORE:
                     return best
+    if best is None and why is not None:
+        why.append(f"no upright offer ({no_ik} offer poses out of reach, {rose} ways too near the table or the head "
+                   f"for the held rose, {way} not clear for the arm)")
     return best
 
 
@@ -740,8 +756,10 @@ def _grasp_way(point, u, lean, plane):
                ("grasp", pose_for(p + [0, 0, low], R)), ("lift", pose_for(p + [0, 0, low + LIFT_MM], R))]
 
 
-def _candidate(rose, along, u, lean, plane, start, offer=True):
-    """A GraspPlan for one grasp, or None when some part does not reach or is not safe."""
+def _candidate(rose, along, u, lean, plane, start, offer=True, why=None):
+    """A GraspPlan for one grasp, or None when some part does not reach or is not safe (why: appended to `why`).
+    "raise" goes as high as the hanging stalk needs, else to the first of RAISE_MM that reaches."""
+    note = why.append if why is not None else (lambda m: None)
     point = rose.at(along)
     R, way = _grasp_way(point, u, lean, plane)
     d = rose.direction
@@ -750,29 +768,39 @@ def _candidate(rose, along, u, lean, plane, start, offer=True):
     lift_z = tips_of(way[-1][1])[2]
     z = table_z(point[0], point[1], plane)
     if offer:
-        raise_z = max(lift_z, z + along + TAIL_CLEAR_MM + 15.0)
-        way.append(("raise", pose_for([point[0], point[1], raise_z], R)))
+        full = max(lift_z, z + along + TAIL_CLEAR_MM + 15.0)
+        last = ["raise", [full] + [z + h for h in RAISE_MM if lift_z <= z + h < full - 1.0]]
     else:
-        way.append(("carry", pose_for([point[0], point[1], max(lift_z, z + CARRY_MM)], R)))
-    for ja in solutions(way[0][1], start):
+        last = ["carry", [max(lift_z, z + CARRY_MM)]]
+    sols = solutions(way[0][1], start)
+    if not sols:
+        note("no IK for the align pose")
+    for ja in sols:
         m = path_margin(start, ja, plane)
         if m is None:
+            note("the joint move to the align pose is not clear")
             continue
-        rows = skills.ik_chain(way[1:], ja)
-        if not line_ok(rows):
-            continue
-        joints = {"align": ja, **{r[0]: r[2] for r in rows}}
-        extra = abs(lean) / 5.0 + com_penalty(rose, along)     # straight down, a short lever: better
-        score = min(joint_margin(list(joints.values())), m / 10.0)
-        plan = GraspPlan(along, np.array([point[0], point[1], z]), u, lean, head_sign, way, joints, held, None,
-                         score - extra)
-        if not offer:
-            return plan
-        best = _offer(held, joints["raise"], plane)
-        if best:
-            plan.offer = best[1]
-            plan.score = min(score, best[0]) - extra
-            return plan
+        for top in last[1]:
+            w = way + [(last[0], pose_for([point[0], point[1], top], R))]
+            rows = skills.ik_chain(w[1:], ja)
+            if not line_ok(rows):
+                note(f"{last[0]} {top - z:.0f} mm: " + (f"{rows[-1][0]}: {rows[-1][3]}" if rows[-1][3] else
+                                                       f"J5 within {skills.WRIST_MIN_DEG:.0f} deg of 0"))
+                continue
+            joints = {"align": ja, **{r[0]: r[2] for r in rows}}
+            extra = abs(lean) / 5.0 + com_penalty(rose, along)     # straight down, a short lever: better
+            score = min(joint_margin(list(joints.values())), m / 10.0)
+            plan = GraspPlan(along, np.array([point[0], point[1], z]), u, lean, head_sign, w, joints, held, None,
+                             score - extra)
+            if not offer:
+                return plan
+            sub = []
+            best = _offer(held, joints["raise"], plane, sub)
+            if best:
+                plan.offer = best[1]
+                plan.score = min(score, best[0]) - extra
+                return plan
+            note(f"raise {top - z:.0f} mm: " + "; ".join(sub))
     return None
 
 
@@ -803,20 +831,23 @@ def _alongs(rose):
     return sorted(pts, key=lambda a: abs(a - t))          # nearest the centre of mass first: the shortest lever
 
 
-def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None):
+def candidates(rose, plane, start, offer=True, leans=LEANS, area=None, band=None, why=None):
     """Every GraspPlan for `rose`, straightest first; with `area` (a 3x2 triangle) only grasp points inside it, with
-    `band` (lo, hi mm from the free end) only points in it."""
+    `band` (lo, hi mm from the free end) only points in it. `why` (a dict): the failed checks of each point by mm."""
     d = rose.direction
     for lean in leans:
         for along in _alongs(rose):
-            if area is not None and not in_triangle(rose.at(along), area):
-                continue
             if band is not None and not band[0] <= along <= band[1]:
+                continue
+            notes = why.setdefault(along, []) if why is not None else None
+            if area is not None and not in_triangle(rose.at(along), area):
+                if notes is not None:
+                    notes.append("outside the touched table triangle")
                 continue
             for u in (d, -d):
                 skills._go_on()                              # STOP ends a long search too
                 for lean_s in ((lean,) if not lean else (lean, -lean)):
-                    p = _candidate(rose, along, u, lean_s, plane, start, offer)
+                    p = _candidate(rose, along, u, lean_s, plane, start, offer, notes)
                     if p is not None:
                         yield p
 
@@ -916,13 +947,17 @@ def choose_grasp(rose, plane=None, start=None, first_test=None):
             return None
     leans = (0.0,) if first else LEANS
     for band in (GRIP_BAND_MM, None):                   # near the head side first, then anywhere grippable
+        why = {}
         for lean in leans:                              # leaned only when straight down reaches nothing
-            best = _best(candidates(rose, plane, start, leans=(lean,), area=area, band=band))
+            best = _best(candidates(rose, plane, start, leans=(lean,), area=area, band=band, why=why))
             if best is not None:
                 return best
         if band is not None:
             log(f"no grasp {band[0]:.0f}-{band[1]:.0f} mm from the free end reaches an upright offer here"
                 + (" inside the touched table triangle" if area is not None else "") + ": trying nearer the free end")
+            for along in sorted(why):                   # J5 +-118.2 / -118.1 ...: one line each
+                notes = (re.sub(r"(J\d) -?(\d+)\.\d+ deg", r"\1 ±\2 deg", n) for n in why[along])
+                log(f"  {along:.0f} mm: " + "; ".join(dict.fromkeys(notes)))
     return None if first else _regrasp(rose, plane, start)
 
 
