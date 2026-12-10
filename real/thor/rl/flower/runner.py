@@ -116,6 +116,25 @@ def r_des(yaw, tilt):
     return Rt @ Rd
 
 
+def reach_lean_deg(x, y, lean):
+    """The training's outward lean for a far grasp point (x, y) from the arm base: 0 near, rising with the distance
+    past r0 - rs * sin(bearing) at `slope` deg per m, at most `deg`. lean = (deg, r0, rs, slope)."""
+    deg, r0, rs, slope = lean
+    r = math.hypot(x, y)
+    return min(max((r - (r0 - rs * y / max(r, 1e-6))) * slope, 0.0), deg)
+
+
+def lean_out(x, y, deg):
+    """Rotation that leans the finger tips outward, away from the arm base, by deg."""
+    r = math.hypot(x, y)
+    if deg <= 0.0 or r < 1e-6:
+        return np.eye(3)
+    a = np.array([-y / r, x / r, 0.0])                # z x outward
+    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    t = -math.radians(deg)
+    return np.eye(3) + math.sin(t) * K + (1 - math.cos(t)) * K @ K
+
+
 class FlowerPolicy:
     def __init__(self, path=None, kinematics=None, stalk_axis_deg=None):
         import onnxruntime as ort
@@ -219,6 +238,8 @@ class FlowerPolicy:
             self.yaw = float(np.clip(best, *m["open_yaw_clamp"]))
         self.tilt = float(np.clip(self.tilt + a[4] * m["step_tilt"], -m["tilt_max"], m["tilt_max"]))
         Rd = r_des(self.yaw, self.tilt)
+        if m.get("reach_lean") and not self.closed:      # open: lean out towards a far grasp point, as in training
+            Rd = lean_out(t[0], t[1], reach_lean_deg(t[0], t[1], m["reach_lean"])) @ Rd
         if self.closed:          # only the stalk's direction (the gripper's x) is aimed, as in training
             Rd = rot_between(R[:, 0], Rd[:, 0]) @ R
         want = self.closed

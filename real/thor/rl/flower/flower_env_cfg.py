@@ -154,6 +154,10 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     workspace_lo = (-0.15, 0.13, 0.0035)    # x, y; z over the (believed) table top: tips 0.5 mm over it
     workspace_hi = (0.60, 0.62, 0.45)
     tilt_weight = 0.25                # IK: orientation against the grasp point's place
+    # with the jaws open the fingers lean outward, away from the arm base, for a far grasp point: the straight-down
+    # grasp ends near 0.45 m ahead (less towards +y); 15-30 deg reach 0.60 m (sim/flower reach check). The lean is
+    # min(deg, slope * (r - (r0 - rs * sin(bearing)))); deg 0 turns it off
+    reach_lean = (0.0, 0.47, 0.10, 300.0)
     ik_damping = 0.05
     ik_gain = 0.1
     stroke_s = (0.2, 0.45)            # a full jaw stroke (s), drawn per episode (NOT measured; GEP2006 is quick)

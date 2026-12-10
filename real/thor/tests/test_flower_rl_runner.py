@@ -91,6 +91,30 @@ def test_open_hand_puts_the_head_on_minus_x(d):
         assert R[:, 0] @ head < -0.999            # the head along the gripper's -x
 
 
+@pytest.mark.parametrize("xy", [(0.20, 0.30), (0.55, 0.20), (0.15, 0.55)])
+def test_open_hand_leans_out_for_a_far_grasp_point(xy):
+    lean = (30.0, 0.47, 0.10, 300.0)
+    deg = runner.reach_lean_deg(*xy, lean)
+    R = runner.lean_out(*xy, deg) @ runner.r_des(0.3, 0.0)
+    out = np.array([xy[0], xy[1], 0.0]) / math.hypot(*xy)
+    assert abs(math.degrees(math.acos(-R[2, 2])) - deg) < 1e-6        # the fingers this far off vertical
+    if math.hypot(*xy) < 0.40:
+        assert deg == 0.0
+    else:
+        assert 20.0 <= deg <= 30.0 and R[:, 2] @ out > 0.3              # the finger tips point outward
+
+
+def test_open_hand_leans_only_when_asked():
+    p = make([0, 0, 0, 0, 0, -1])
+    p.meta = {**META, "reach_lean": [30.0, 0.47, 0.10, 300.0]}
+    obs = dict(OBS, rose_free=[500.0, 300.0, -321.0], rose_head=[500.0, 600.0, -290.0])
+    R0 = np.array(make([0, 0, 0, 0, 0, -1]).step(dict(obs))["R"])
+    R1 = np.array(p.step(dict(obs))["R"])
+    want = runner.reach_lean_deg(0.27, 0.31, p.meta["reach_lean"])     # the hand 0.41 m out: about 5 deg
+    assert R0[2, 2] < -0.999999 and want > 3.0
+    assert abs(math.degrees(math.acos(-R1[2, 2])) - want) < 1e-6
+
+
 def test_close_and_tilt_limits():
     p = make([0, 0, 0, 0, 1, 1])
     for _ in range(40):

@@ -259,6 +259,9 @@ class FlowerEnv(DirectRLEnv):
         self.yaw = self.yaw.clamp(-2.5, 5.6)
         self.tilt = (self.tilt + mv[:, 4] * c.step_tilt).clamp(-c.tilt_max, c.tilt_max)
         self.R_des = self._r_des(self.yaw, self.tilt)
+        if c.reach_lean[0] > 0.0:
+            self.R_des = torch.where(self.close_cmd[:, None, None], self.R_des,
+                                     self._lean_out(self.target[:, :2]) @ self.R_des)
         # the gripper: a stroke starts only when the last has ended, after the command's delay
         idle = (self.jaw_cmd - self.jaw_goal).abs() < 1e-6
         db = c.gripper_deadband
@@ -284,6 +287,18 @@ class FlowerEnv(DirectRLEnv):
             _, ax, _, _, _ = self._rose()
             v = ax
         return v / torch.linalg.norm(v, dim=-1, keepdim=True).clamp_min(1e-6)
+
+    def _lean_out(self, xy):
+        """The outward lean for far grasp points (cfg reach_lean; runner.reach_lean_deg and lean_out are the same)."""
+        deg, r0, rs, slope = self.cfg.reach_lean
+        r = torch.linalg.norm(xy, dim=-1).clamp_min(1e-6)
+        lean = torch.deg2rad(((r - (r0 - rs * xy[:, 1] / r)) * slope).clamp(0.0, deg))
+        a = torch.stack([-xy[:, 1] / r, xy[:, 0] / r, torch.zeros_like(r)], -1)
+        K = torch.zeros(xy.shape[0], 3, 3, device=self.device)
+        K[:, 0, 1], K[:, 0, 2], K[:, 1, 2] = -a[:, 2], a[:, 1], -a[:, 0]
+        K = K - K.transpose(1, 2)
+        s, c = torch.sin(-lean)[:, None, None], torch.cos(-lean)[:, None, None]
+        return torch.eye(3, device=self.device) + s * K + (1 - c) * (K @ K)
 
     def _r_des(self, yaw, tilt):
         n = yaw.shape[0]
