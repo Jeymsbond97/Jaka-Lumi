@@ -141,7 +141,7 @@ def main():
             first = env.first_given_step.clone()
             best = env.best_offer.clone()
             rel = env.best_rel.clone()
-            diag = torch.stack([env.near_n, env.near_still_n, env.near_v, env.streak_max.float(), env.near_w, env.near_tv], -1).clone()
+            diag = torch.stack([env.near_n, env.near_still_n, env.near_v, env.streak_max.float(), env.near_w, env.near_tv, env.near_hw, env.near_rw], -1).clone()
             length = env.episode_length_buf.clone()
             with torch.inference_mode():
                 obs, _, dones, _ = wenv.step(policy(obs))
@@ -191,6 +191,7 @@ def main():
             msg += (f"; steps upright within {env.cfg.offer_tol * 1000:.0f} mm {nn / e:.1f} per episode, of them still "
                     f"{100 * dg[:, 1].sum() / max(nn, 1):.0f} %, head speed there {dg[:, 2].sum() / max(nn, 1):.3f} m/s, "
                     f"turn rate {dg[:, 4].sum() / max(nn, 1):.2f} rad/s, hand speed {dg[:, 5].sum() / max(nn, 1):.3f} m/s, "
+                    f"hand turn {dg[:, 6].sum() / max(nn, 1):.2f} rad/s, rose turning in the fingers {dg[:, 7].sum() / max(nn, 1):.2f} rad/s, "
                     f"longest still run (median of episodes with one) "
                     f"{np.median(dg[dg[:, 3] > 0, 3]) if (dg[:, 3] > 0).any() else 0:.0f} steps")
         print(msg, flush=True)

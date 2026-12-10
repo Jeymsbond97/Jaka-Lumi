@@ -215,6 +215,7 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     rew_stage = 0.05                  # per step: held 1, lifted 2, head up 3, at the person 4 (x this)
     rew_progress = 10.0
     rew_given = 50.0
+    rew_hand_turn = -0.5              # per rad/s of hand turn per step near the point, head up
     rew_hand_speed = -2.0             # per m/s of hand speed per step near the point, head up
     rew_still = 1.0                   # per step upright at the point, more the calmer the rose
     rew_drop = -10.0

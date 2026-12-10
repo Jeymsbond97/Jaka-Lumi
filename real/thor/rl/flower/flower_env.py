@@ -125,6 +125,8 @@ class FlowerEnv(DirectRLEnv):
         self.near_v = torch.zeros(n, device=d)
         self.near_w = torch.zeros(n, device=d)
         self.near_tv = torch.zeros(n, device=d)
+        self.near_hw = torch.zeros(n, device=d)
+        self.near_rw = torch.zeros(n, device=d)
         self.smooth = torch.zeros(n, 5, device=d)
         self.streak_max = torch.zeros(n, dtype=torch.long, device=d)
         self.reward_now = torch.zeros(n, device=d)
@@ -135,7 +137,7 @@ class FlowerEnv(DirectRLEnv):
         self.success_rate = 0.0
         self.sums = {k: torch.zeros(n, device=d) for k in
                      ("progress", "stage", "given", "drop", "off_table", "close_empty", "action_rate", "joint_speed",
-                      "joint_limit", "table", "still", "hand_speed")}
+                      "joint_limit", "table", "still", "hand_speed", "hand_turn")}
         self.steps_in = {k: torch.zeros(n, device=d) for k in ("held", "lifted", "upright", "at_offer")}
 
         # the camera model (student)
@@ -409,7 +411,10 @@ class FlowerEnv(DirectRLEnv):
         self.near_v += at_point.float() * speed
         self.near_w += at_point.float() * w.norm(dim=-1)
         hand_v = self.robot.data.body_lin_vel_w.torch[:, self.grip_body].norm(dim=-1)
+        hand_w = self.robot.data.body_ang_vel_w.torch[:, self.grip_body]
         self.near_tv += at_point.float() * hand_v
+        self.near_hw += at_point.float() * hand_w.norm(dim=-1)
+        self.near_rw += at_point.float() * (w - hand_w).norm(dim=-1)      # the rose turning in the fingers
         self.streak_max = torch.maximum(self.streak_max, self.at_offer)
         # how near the hand came to the hand-over point with the head up (a diagnostic, metres)
         closer = upright & (d_offer < self.best_offer)
@@ -458,6 +463,8 @@ class FlowerEnv(DirectRLEnv):
             "still": c.rew_still * at_point.float() * (1.0 - torch.tanh(speed / c.still_scale)),
             # the hand itself: hold it, do not dither (per m/s, within 0.10 m of the point with the head up)
             "hand_speed": c.rew_hand_speed * (upright & (d_offer < 0.10)).float() * hand_v,
+            # and its turn (T17: hand 0.06 m/s but turning 0.68 rad/s at the point, the head swinging 0.24 m/s)
+            "hand_turn": c.rew_hand_turn * (upright & (d_offer < 0.10)).float() * hand_w.norm(dim=-1),
         }
         for k, val in (("held", held), ("lifted", lifted), ("upright", upright), ("at_offer", at)):
             self.steps_in[k] += val.float()
@@ -620,7 +627,7 @@ class FlowerEnv(DirectRLEnv):
             t[env_ids] = 0.0
         self.first_given_step[env_ids] = -1
         self.best_offer[env_ids] = 9.0
-        for t in (self.near_n, self.near_still_n, self.near_v, self.near_w, self.near_tv):
+        for t in (self.near_n, self.near_still_n, self.near_v, self.near_w, self.near_tv, self.near_hw, self.near_rw):
             t[env_ids] = 0.0
         self.streak_max[env_ids] = 0
         self.fresh[env_ids] = True
