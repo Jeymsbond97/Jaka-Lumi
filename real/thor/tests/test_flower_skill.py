@@ -622,6 +622,7 @@ def test_home_is_slow_and_the_slider_is_capped(monkeypatch):
     assert got["deg_s"] <= motion.JOINT_SPEED["slow"]     # 20 deg/s, not 30 or the route's 60
     moved = {}
     monkeypatch.setattr(motion, "move_joints", lambda j, speed: moved.update(deg_s=motion.joint_deg_s(speed)))
+    monkeypatch.setattr(motion, "joints", lambda: list(HOME))
     flower.Robot().move_joints(HOME)
     assert moved["deg_s"] <= motion.JOINT_SPEED["slow"]
 
@@ -768,6 +769,7 @@ def test_joint_moves_with_the_rose_are_slow(fast, monkeypatch):
     moved = {}
     monkeypatch.setattr(motion, "_speed", 114.0)
     monkeypatch.setattr(motion, "move_joints", lambda j, speed: moved.update(deg_s=motion.joint_deg_s(speed)))
+    monkeypatch.setattr(motion, "joints", lambda: list(HOME))
     flower.Robot().move_joints(HOME, holding=True)
     assert moved["deg_s"] <= motion.JOINT_SPEED["slow"] * flower.HOLD_PERCENT / 100 + 1e-6
 
@@ -791,6 +793,7 @@ def test_robot_home_falls_back_when_arm_route_refuses(monkeypatch):
     sent = []
     monkeypatch.setattr(arm_route, "goto", refuse)
     monkeypatch.setattr(skills, "_joints", lambda: list(stuck))
+    monkeypatch.setattr(motion, "joints", lambda: list(stuck))
     monkeypatch.setattr(motion, "move_joints", lambda j, speed="slow", wait=True: sent.append((list(j), speed)))
     flower.Robot().home()
     assert len(sent) == 2 and all(sp == flower.JOINT_SPEED for _, sp in sent)
@@ -814,3 +817,78 @@ def test_a_rose_off_the_table_is_not_picked(fast):
     w = World(rose((116.0, 829.0), (365.0, 466.0)), people=[0.0])   # the orchid seen by the torso camera
     out, robot = run_skill(w, stop_after=("torso", 3))
     assert not any(c[0] == "close" for c in robot.calls) and flower.CLOSER not in robot.said
+
+
+
+# ---------- the third live run (2026-12-10 11:56): the controller drops its connection ----------
+class Arm:
+    """A stand-in controller whose connection drops at chosen calls."""
+
+    def __init__(self, monkeypatch, j, drops=0, moved_to=None):
+        self.j, self.drops, self.moved_to, self.sent, self.stops = list(j), drops, moved_to, [], 0
+        monkeypatch.setattr(flower, "READ_BACKOFF_S", 0.0)
+        monkeypatch.setattr(motion, "joints", self.joints)
+        monkeypatch.setattr(motion, "move_joints", self.move)
+        monkeypatch.setattr(motion, "stop", self.stop)
+        monkeypatch.setattr(flower.time, "sleep", lambda s: None)
+
+    def joints(self):
+        return list(self.j)
+
+    def move(self, j, speed="slow", wait=True):
+        self.sent.append(list(j))
+        if self.drops:
+            self.drops -= 1
+            if self.moved_to is not None:
+                self.j = list(self.moved_to)
+            raise ConnectionError("arm controller closed the connection (get_program_state)")
+        self.j = list(j)
+        return list(j)
+
+    def stop(self):
+        self.stops += 1
+
+
+def test_reads_are_asked_again(monkeypatch):
+    calls = {"n": 0}
+
+    def joints():
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise ConnectionError("arm controller closed the connection (get_data)")
+        return list(HOME)
+    monkeypatch.setattr(flower, "READ_BACKOFF_S", 0.0)
+    monkeypatch.setattr(motion, "joints", joints)
+    assert flower.Robot().joints() == list(HOME) and calls["n"] == 3
+
+
+def test_a_dropped_move_goes_on_only_from_its_checked_way(monkeypatch):
+    target = [v + 10.0 for v in HOME]
+    arm = Arm(monkeypatch, HOME, drops=1)                 # dropped before anything moved: still at the start
+    flower.Robot().move_joints(target)
+    assert arm.sent == [target, target] and arm.j == target
+    half = [h + 5.0 for h in HOME]
+    arm = Arm(monkeypatch, HOME, drops=1, moved_to=half)  # dropped half way: the rest of the same move
+    flower.Robot().move_joints(target)
+    assert len(arm.sent) == 2 and arm.j == target
+    arm = Arm(monkeypatch, HOME, drops=1, moved_to=target)   # dropped, but it got there: nothing sent again
+    flower.Robot().move_joints(target)
+    assert len(arm.sent) == 1
+    off = [h + (8.0 if k == 0 else 0.0) for k, h in enumerate(HOME)]
+    arm = Arm(monkeypatch, HOME, drops=1, moved_to=off)   # somewhere off its way: stopped, never re-sent
+    with pytest.raises(skills.SkillError, match=flower.NO_CONTROLLER):
+        flower.Robot().move_joints(target)
+    assert len(arm.sent) == 1 and arm.stops >= 1
+
+
+def test_no_resend_after_stop(monkeypatch):
+    arm = Arm(monkeypatch, HOME, drops=1)
+    real = arm.move
+
+    def move(j, speed="slow", wait=True):
+        skills._cancel.set()                              # STOP pressed while it was sending
+        return real(j, speed, wait)
+    monkeypatch.setattr(motion, "move_joints", move)
+    with pytest.raises(ConnectionError):
+        flower.Robot().move_joints([v + 10.0 for v in HOME])
+    assert len(arm.sent) == 1

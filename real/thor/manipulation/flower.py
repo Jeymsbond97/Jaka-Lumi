@@ -159,6 +159,12 @@ HEAR_S = 6.0                 # s one listen for "thank you" lasts
 REMIND_S = 45.0              # s offering without a thank you before Lumi says how to take it (again)
 SETTLE_S = 0.5               # s after the fingers opened before looking between them
 GRIP_RETRIES = 3             # a gripper command lost by the controller is sent again
+READ_TRIES = 3               # a controller read that drops (it closes the JSON connection now and then) is asked again
+READ_BACKOFF_S = 0.5         # ... after this, longer each time (every ask opens a new connection: a reconnect)
+MOVE_TRIES = 3               # a move whose call dropped: sent again only from a point on its checked way (at most so often)
+ON_WAY_DEG = 2.0             # joints this near the straight joint line start -> target count as on the checked way
+ON_WAY_MM = 2.0              # ... the tips this near a straight move's line (and the hand turned at most ON_WAY_DEG)
+STILL_S = 5.0                # s to wait for the arm to stand still before judging where a dropped move left it
 NEAR_ASK_S = 60.0            # "please put it nearer" said at most this often
 SPEAK_MAX_S = 15.0           # s a line of Lumi's may take before listening starts anyway
 WRIST_LOOK_S = 20.0          # nothing seen: the arm goes round the wrist camera's looks at most this often (the
@@ -542,6 +548,48 @@ def home_way(here, plane):
     raise arm_route.RouteError(*arm_route.BLOCKED)
 
 
+def _transient(e):
+    """A dropped connection or the arm's state lost for a moment: not a refusal, a fault or a stop."""
+    t = str(e)
+    return isinstance(e, (ConnectionError, OSError)) or "closed the connection" in t or "lost the arm state" in t
+
+
+def _joints_near(a, b, deg):
+    return max(abs(x - y) for x, y in zip(a, motion.nearest(list(b), list(a)))) <= deg
+
+
+def _on_joint_way(start, target, here):
+    """`here` lies on the straight joint line start -> target (within ON_WAY_DEG), between its ends."""
+    s0 = np.array(start, float)
+    v = np.array(motion.nearest(list(target), list(start)), float) - s0
+    h = np.array(motion.nearest(list(here), list(start)), float) - s0
+    n = float(v @ v)
+    if n < 1e-9:
+        return _joints_near(here, start, ON_WAY_DEG)
+    s = float(h @ v) / n
+    return -0.02 <= s <= 1.02 and float(np.max(np.abs(h - s * v))) <= ON_WAY_DEG
+
+
+def _turn_deg(p, q):
+    R = calib.rpy_matrix(*p[3:]).T @ calib.rpy_matrix(*q[3:])
+    return math.degrees(math.acos(max(-1.0, min(1.0, (float(np.trace(R)) - 1) / 2))))
+
+
+def _poses_near(p, q, mm, deg):
+    return float(np.linalg.norm(np.subtract(p[:3], q[:3]))) <= mm and _turn_deg(p, q) <= deg
+
+
+def _on_line(p0, p1, here):
+    """The flange at `here` lies on the straight move p0 -> p1 (within ON_WAY_MM), between its ends, the hand turned
+    no more than ON_WAY_DEG from both (the straight moves here keep the hand's turn)."""
+    a, b, h = (np.array(x[:3], float) for x in (p0, p1, here))
+    v = b - a
+    n = float(v @ v)
+    s = 0.0 if n < 1e-9 else float((h - a) @ v) / n
+    off = float(np.linalg.norm(h - (a + max(0.0, min(1.0, s)) * v)))
+    return -0.02 <= s <= 1.02 and off <= ON_WAY_MM and min(_turn_deg(here, p0), _turn_deg(here, p1)) <= ON_WAY_DEG
+
+
 def joint_margin(joints):
     """deg the joints stay inside motion's limits (with its margin) and |J5| above skills.WRIST_MIN_DEG."""
     lim = min(lim - motion.LIMIT_MARGIN - abs(v) for j in joints for v, lim in zip(j, motion.LIMITS))
@@ -910,15 +958,62 @@ class Robot:
         self._speaking = threading.Lock()
 
     # the arm
+    def _read(self, fn, what):
+        """A pure read of the controller, asked again READ_TRIES times when the connection drops."""
+        for k in range(READ_TRIES):
+            try:
+                return fn()
+            except (ConnectionError, OSError, motion.MotionError) as e:
+                log(f"{what}: {e}; asking again")
+                time.sleep(READ_BACKOFF_S * (k + 1))
+        raise skills.SkillError(NO_CONTROLLER)
+
     def joints(self):
-        return skills._joints()
+        return list(self._read(motion.joints, "joints"))
 
     def tcp(self):
-        for i in range(skills.RETRIES):
+        return list(self._read(motion.tcp, "tcp"))
+
+    def _still(self):
+        """The joints once the arm stands still (two reads alike), STILL_S at most (then stopped)."""
+        t0, last = time.time(), self.joints()
+        while time.time() - t0 < STILL_S:
+            time.sleep(0.3)
+            now = self.joints()
+            if max(abs(a - b) for a, b in zip(now, last)) < 0.1:
+                return now
+            last = now
+        self._stop_safely()
+        return self.joints()
+
+    def _stop_safely(self):
+        for k in range(READ_TRIES):
             try:
-                return motion.tcp()
-            except (motion.MotionError, ConnectionError, OSError):
-                time.sleep(skills.RETRY_S * 2 ** i)
+                return motion.stop()
+            except (ConnectionError, OSError, motion.MotionError) as e:
+                log(f"stop: {e}; again")
+                time.sleep(READ_BACKOFF_S * (k + 1))
+
+    def _move(self, send, at_target, on_way, what):
+        """send() a checked move. A dropped connection (or the arm's state lost while it moved) never re-sends blindly:
+        the arm is read once it stands still; at the target: done; on the checked way (between start and target):
+        the rest of the same move is sent again; anywhere else: stopped, SkillError."""
+        for k in range(MOVE_TRIES):
+            skills._go_on()
+            try:
+                return send()
+            except (ConnectionError, OSError, motion.MotionError) as e:
+                if skills._cancel.is_set() or not _transient(e):
+                    raise
+                log(f"{what}: the controller dropped ({e}): where is the arm?")
+                here = self._still()
+                if at_target(here):
+                    log(f"{what}: the arm is there")
+                    return None
+                if not on_way(here):
+                    break
+                log(f"{what}: on its checked way: the rest of the move again")
+        self._stop_safely()
         raise skills.SkillError(NO_CONTROLLER)
 
     def confirm(self, way, ja):
@@ -930,12 +1025,21 @@ class Robot:
         cap = None
         if holding:
             cap = HOLD_PERCENT * min(motion.speed_percent(), SPEED_CAP_PERCENT if SLOW else 1e9) / 100.0
-        with _speed_cap(cap):
-            motion.move_joints(list(j), speed)
+        start = self.joints()
+        target = motion.nearest(list(j), start)
+
+        def send():
+            with _speed_cap(cap):
+                return motion.move_joints(list(j), speed)
+        self._move(send, lambda here: _joints_near(here, target, 0.5), lambda here: _on_joint_way(start, target, here),
+                   "joint move")
 
     def move_line(self, pose, mm_s=LINE_MM_S):
         skills._go_on()
-        motion.move_linear(target=list(pose), mm_s=mm_s)    # mm_s as given: the slider does not scale it
+        p0 = self.tcp()
+        self._move(lambda: motion.move_linear(target=list(pose), mm_s=mm_s),   # mm_s as given: the slider does not
+                   lambda here: _poses_near(self.tcp(), pose, 0.5, 0.5),         # scale it
+                   lambda here: _on_line(p0, pose, self.tcp()), "straight move")
 
     def home(self):
         """Home along arm_route's checked graph at JOINT_SPEED (its own default is the 60 deg/s route speed); where
@@ -943,15 +1047,21 @@ class Robot:
         joint moves (the way out to the look, backwards)."""
         skills._go_on()
         from manipulation import arm_route
-        with _speed_cap():
+        for k in range(MOVE_TRIES):
             try:
-                arm_route.goto(skills.home(), leaf=True, speed=JOINT_SPEED)
+                with _speed_cap():
+                    arm_route.goto(skills.home(), leaf=True, speed=JOINT_SPEED)
                 return
             except arm_route.RouteError as e:
                 log(f"arm_route refuses the way home ({e.args[0]}): the checked way back instead")
-            for j in home_way(self.joints(), table_plane()):
-                skills._go_on()
-                motion.move_joints(list(j), JOINT_SPEED)
+                break
+            except (ConnectionError, OSError, motion.MotionError) as e:
+                if skills._cancel.is_set() or not _transient(e) or k == MOVE_TRIES - 1:
+                    raise
+                log(f"home: the controller dropped ({e}): planned again from where the arm stands")
+                self._still()
+        for j in home_way(self.joints(), table_plane()):
+            self.move_joints(j)
 
     def begin(self):
         """At the start of a run only: an old body STOP (tasks/fetch.py's flag, set by POST /stop) must not end this
