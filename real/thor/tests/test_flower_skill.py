@@ -1245,3 +1245,16 @@ def test_the_depth_stays_after_the_straight_down_correction(fast):
     w.wrist_shift = (60.0, 0.0)                          # the straight-down look puts it 60 mm along from the torso's
     out, robot = run_skill(w, heard=["thank you"])
     assert robot.close_z[:2] == [0.0, -0.5]              # deeper on the same lie, not reset by the other look
+
+
+def test_an_empty_hand_at_the_offer_opens_there(fast, monkeypatch):
+    w = World(NEAR, people=[0.0])
+    w.tilted_below_mm = 1e4                              # in_hand() never says yes
+    w.head_up = True                                     # the torso camera sees a held head
+    w.drop_at_offer = 1                                  # slips out on the way up: no head up there, the hand empty
+    seen = FakeEyes.stalk_wrist
+    monkeypatch.setattr(FakeEyes, "stalk_wrist", lambda self, *a, **k: None if flower.state["phase"] == "turning"
+                        else seen(self, *a, **k))        # from the offer the table is out of view
+    out, robot = run_skill(w, heard=["thank you"])
+    assert out["drops"] == 1 and out["given"] == 1
+    assert not any(ph == "putting_back" for ph, _ in robot.open_at)   # opened up there, not carried down closed

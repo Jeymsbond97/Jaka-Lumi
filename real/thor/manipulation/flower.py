@@ -1969,11 +1969,14 @@ class FlowerSkill:
     def _held(self, plan, where, offer=False):
         """Is the rose in the closed hand (above LIFT_MM)? in_hand() True: yes. Else the wrist camera's table view
         decides (in_hand() alone never says dropped): the stalk lying at the grasp spot or under the hand: no (False).
-        Before the offer anything else counts as held (True). At the offer a positive check is needed: the grasp spot
-        and the table under the hand seen bare: True; not seen: None (can't tell)."""
+        Before the offer anything else counts as held (True). At the offer a positive check is needed: the torso camera
+        seeing the red head up there, or the grasp spot and the table under the hand seen bare: True. The hand clearly
+        empty (in_hand() no at every read and the torso camera sees no head up there): False (open, look again). Else
+        None (can't tell: it might be holding it)."""
         held = self._in_hand(where, again_on_no=offer)
         if held is True:
             return True
+        up = None
         if offer:                                           # the torso camera: the red head up where it should be
             R, f = _frame_of(self.robot.tcp())
             _, head, top = plan.held.points(R, f)
@@ -1988,6 +1991,9 @@ class FlowerSkill:
             return False
         if not offer or view == "bare":
             return True
+        if held is False and up is False:
+            log("the hand is empty: in hand no, and the torso camera sees no head up there")
+            return False
         return None
 
     def _off_across(self, plan):
@@ -2120,12 +2126,13 @@ class FlowerSkill:
         return self._release(jo)
 
     def _not_held(self, plan, held, jo=None):
-        """_held() said False (the stalk seen lying on the table: open, home) or None (can't tell: the rose back down on
-        the table) at "raise" or, with `jo`, at the offer."""
+        """_held() said False (the stalk seen lying on the table, or the hand clearly empty: open right here, look
+        again) or None (can't tell, it might be holding it: the rose back down on the table) at "raise" or, with `jo`,
+        at the offer."""
         if held is False:
             state["drops"] += 1
-            log("dropped on the way up: the wrist camera sees the stalk on the table")
-            self.robot.open()                               # the next pick must come down open
+            log("dropped on the way up: open right here and look again")
+            self.robot.open()                               # never down again with closed fingers
             self._go_deeper()
             if jo is None:                                  # over the grasp spot: look again from here
                 self.near = plan.point[:2].copy()
