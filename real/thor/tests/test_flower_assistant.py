@@ -57,6 +57,33 @@ def test_voice_stop_reaches_the_skill(api):
     assert ("/skills/stop", {}) in calls
 
 
+@pytest.mark.parametrize("word", ["멈춰", "그만", "스톱", "정지", "잠깐", "잠깐만요", "stop", "그만그만"])
+def test_stop_word_without_name_stops_the_flower(api, monkeypatch, word):
+    """Idle (no talk): anyone's stop word stops the rose hand-over at once, no wake word, no model."""
+    calls, st = api
+    import time as _t
+    monkeypatch.setattr(lumi.ears, "transcribe", lambda mono: word)
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a model asked")))
+    stopped = []
+    s = types.SimpleNamespace(markers=["home"], mic=types.SimpleNamespace(
+        next=lambda t: types.SimpleNamespace(seconds=0.8, mono=b"", during_speech=False, t_start=_t.time())),
+        traveling=lambda: False, fetch_status=lambda: "idle", stop_all=lambda text="": stopped.append(word))
+    s.stop_word = lambda text: lumi.Lumi.stop_word(s, text)
+    s.moving_now = lambda: lumi.Lumi.moving_now(s)
+    monkeypatch.setattr(lumi, "safe", lambda fn, *a, default=None, **k: default if fn is lumi.agv.status else fn(*a, **k))
+    t0 = _t.perf_counter()
+    assert lumi.Lumi.check_wake(s) is True and stopped == [word]
+    assert _t.perf_counter() - t0 < 0.5
+
+
+def test_flower_talk_without_name_is_no_stop(api, monkeypatch):
+    calls, st = api
+    s = types.SimpleNamespace(markers=["home"])
+    for words in ("꽃 예쁘다", "장미 좀 줘 봐", "다시 줘 봐", "계속 해"):
+        assert not lumi.Lumi.stop_word(s, words), words
+
+
 def test_actions_go_on_when_no_flower(api):
     calls, st = api
     st["status"] = "done"

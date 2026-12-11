@@ -2924,8 +2924,9 @@ class Lumi:
         return self.patrol is not None and self.patrol.mode != "done"
 
     def moving_now(self):
-        """A trip, patrol, mission or any base move runs: anyone's stop word stops it, without the wake word."""
-        return self.traveling() or self.fetch_status() == "running" or \
+        """A trip, patrol, mission, the flower hand-over or any base move runs: anyone's stop word stops it, without
+        the wake word."""
+        return self.traveling() or self.fetch_status() == "running" or flower_running() or \
             (safe(agv.status, default={}) or {}).get("move_status") == "running"
 
     def stop_heard(self):
@@ -2994,7 +2995,7 @@ class Lumi:
             follow.stop()                                  # (anyone's: safety, never dropped as an echo)
             self.pending_text = "stop"
             return True
-        if text and stop_order(text, self.markers):      # anyone's "stop" / "멈춰", one word too: motion stops now,
+        if text and self.stop_word(text):                # anyone's "stop" / "멈춰", one word too: motion stops now,
             log(f"  interrupted by a stop word: {text!r}")   # answered next; before every echo filter (at worst Lumi
             self.act("stop", "")                           # stops once for its own word)
             self.pending_text = text
@@ -3142,11 +3143,11 @@ class Lumi:
             return True
         self.warm_llm()                                    # the LLM's prompt start cached while they speak
         text, u = ears.listen(wait_s=4.0, on_start=lambda: log("  hearing speech"), abort=self.interrupted, full=True)
-        if text and mouth.own_voice(u) and not stop_order(text, self.markers):   # the speaker's sound in the clip mic
+        if text and mouth.own_voice(u) and not self.stop_word(text):   # the speaker's sound in the clip mic
             # (mouth.echo); a stop word is never dropped as Lumi's own voice
             log(f"  ignored own voice (sound match {mouth.last_echo:.2f}): {text!r}")
             text = None
-        if text and self.own_echo(text) and not stop_order(text, self.markers) and \
+        if text and self.own_echo(text) and not self.stop_word(text) and \
                 not sing.picked(text, self.brain.history[-1][1] if self.brain.history else "") and \
                 (u is None or (u.during_speech if u.source == "clip" else len(text.split()) <= 2)):
             # Lumi heard itself: the clip mic while Lumi talked, or the room's echo of the last word on the head array
@@ -3210,10 +3211,16 @@ class Lumi:
             return "short and unclear"
         return None
 
+    def stop_word(self, text):
+        """A stop word (anyone's, no name needed): stop_order, and while the flower hand-over moves the arm also the
+        short ones flower_voice.STOP knows ("잠깐만요", "정지!", "그만그만"). Words only: no model."""
+        from assistant import flower_voice
+        return bool(flower_voice.is_stop(text) and flower_running() or stop_order(text, self.markers))
+
     def no_call_needed(self, text):
         """Words taken without the name: a stop word (anyone's, safety), and the words of someone Lumi does a task with
         (following them, a fetch or a mission running or holding, the hand held out to them, the rose offered)."""
-        if stop_order(text, self.markers):
+        if self.stop_word(text):
             return True
         from tasks import follow
         if follow.running() or self.fetch_status() in ("running", "holding") or self.mission_running() or \
@@ -3964,7 +3971,7 @@ class Lumi:
             return False
         during = getattr(u, "during_speech", False)     # said while Lumi talks: only a stop word counts
         text = ears.transcribe(u.mono)
-        if text and stop_order(text, self.markers) and self.moving_now():   # never dropped as Lumi's own voice
+        if text and self.stop_word(text) and self.moving_now():   # never dropped as Lumi's own voice
             log(f"  stop word while moving: {text!r} (no wake word needed)")   # "Stop." on a trip went on, 2026-10-23
             self.stop_all()
             return True
