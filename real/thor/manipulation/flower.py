@@ -253,8 +253,7 @@ WRIST_LOOK_S = 20.0          # nothing seen: the arm goes round the wrist camera
 DRY_MM = 15.0                # `hover`: the tips stop this far above the stalk (the morning check, nothing closes)
 
 # ---------- words (English, Korean) ----------
-GUEST = "손님"                # how Lumi calls the guest in its lines ({guest}); owner, 2026-12-11: 손님 rather than 고객님
-                             # (pending the final word: switch here only)
+GUEST = "손님"                # how Lumi calls the guest in its lines ({guest}); owner, 2026-12-11: 손님, never 고객님 (final)
 
 
 class Line(tuple):
