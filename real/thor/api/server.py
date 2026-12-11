@@ -1781,6 +1781,13 @@ def skill_flower_release():
     return flower.release_now()
 
 
+@app.post("/skills/flower/put_back", tags=["skills"], summary="Put the held rose back on the table now, the way the "
+          "offer's timeout does (its line said). {ok}; ok false with a reason when the rose is not held")
+def skill_flower_put_back():
+    from manipulation import flower
+    return flower.put_back_now()
+
+
 @app.get("/skills/state", tags=["skills"], summary="The last skill: running / done / refused / stopped, reason, log")
 def skill_state():
     out = {**_skill["state"], "log": list(skills.LOG)[-12:]}

@@ -592,9 +592,11 @@ def heard(text):
 
 
 # ---------- voice commands (assistant/flower_voice.py through the API): flags the running skill takes up ----------
+HOLDING_PHASES = ("turning", "offering", "waiting_thanks", "no_person")   # the rose in the hand, on its way or out
 RELEASE_MARK = "\x00release"  # put in the heard queue: wakes a wait for words at once
 NOT_RUNNING_SAID = ("I'm not handing out roses right now.", "지금은 장미를 전달하고 있지 않습니다.")
 NOT_OFFERING_SAID = ("I'm not holding the rose out right now.", "지금은 장미를 건네고 있지 않습니다.")
+NOT_HOLDING_SAID = ("I'm not holding the rose right now.", "지금은 장미를 들고 있지 않습니다.")
 _command = {"name": None}
 _command_lock = threading.Lock()
 
@@ -631,6 +633,20 @@ def release_now():
     _heard.put(RELEASE_MARK)
     log("voice: let go now")
     return _answer(True, release=True)
+
+
+def put_back_now():
+    """POST /skills/flower/put_back: the rose held back on the table now (the timeout's way, its line said)."""
+    if not _running.is_set():
+        return _answer(False, NOT_RUNNING_SAID)
+    if state.get("phase") == "putting_back":
+        return _answer(True)
+    if state.get("phase") not in HOLDING_PHASES:
+        return _answer(False, NOT_HOLDING_SAID)
+    _set_command("put_back")
+    _heard.put(RELEASE_MARK)                                 # wakes the wait; taken as the put-back below
+    log("voice: put it back now")
+    return _answer(True)
 
 
 def wait_heard(wait_s):
@@ -3382,7 +3398,7 @@ class FlowerSkill:
             self._phase("waiting_thanks")
         while True:
             skills._go_on()
-            cmd = _take_command("release")
+            cmd = _take_command("release", "put_back")
             if cmd:
                 log(f"voice command while offering: {cmd}")
                 return cmd == "release"

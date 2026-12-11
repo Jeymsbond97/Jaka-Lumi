@@ -2180,7 +2180,15 @@ def test_voice_release_lets_go_without_a_thank_you(fast):
     assert out["given"] == 1 and flower.WELCOME in robot.said
 
 
+def test_voice_put_back_puts_it_back_now(fast):
+    out, robot = _voice_run(lambda: server.skill_flower_put_back())
+    assert robot.answers == [{"ok": True}] and out["given"] == 0
+    assert flower.PUT_BACK in robot.said                  # the timeout's way, its line said
+    assert any(c[0] == "open" and c[1] == "putting_back" for c in robot.calls)
+
+
 def test_voice_commands_refused_when_not_running():
-    for fn, said in ((server.skill_flower_release, flower.NOT_RUNNING_SAID),):
+    for fn, said in ((server.skill_flower_release, flower.NOT_RUNNING_SAID),
+                     (server.skill_flower_put_back, flower.NOT_RUNNING_SAID)):
         a = fn()
         assert a["ok"] is False and a["reason"] == said[1] and re.search(r"[가-힣]+니다\.$", a["reason"])
