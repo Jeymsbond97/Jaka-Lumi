@@ -434,12 +434,16 @@ STOP_SAID = Bank("stop", [
     ("I've stopped. Call me again anytime.", "멈췄습니다. 언제든 다시 불러 주십시오."),
     ("Stopping now. I hope to see you again.", "이제 멈추겠습니다. 다시 뵙기를 바랍니다."),
 ])
-CLOSER = ("Could you put the rose a little closer to me?", "장미를 제 쪽으로 조금 더 가까이 놓아 주시겠습니까?")
-AWAY = ("Could you move the rose a little away from me?", "장미를 저에게서 조금 떨어지게 놓아 주시겠습니까?")
+CLOSER = ("Could you move the rose a little closer to me?", "장미를 제 쪽으로 조금 더 가까이 옮겨 주시겠습니까?")
+AWAY = ("Could you move the rose a little further from me, toward you?",
+        f"장미를 {GUEST} 쪽으로 조금 더 멀리 옮겨 주시겠습니까?")
 # the person stands across the table facing Lumi: Lumi's right (+x, the arm's base frame) is their left
-YOUR_LEFT = ("Could you move the rose a little to your left?", "장미를 보시기에 왼쪽으로 조금 옮겨 주시겠습니까?")
-YOUR_RIGHT = ("Could you move the rose a little to your right?", "장미를 보시기에 오른쪽으로 조금 옮겨 주시겠습니까?")
-TURN_ROSE = ("Could you turn the rose a little for me?", "장미를 조금 돌려 주시겠습니까?")
+YOUR_LEFT = ("Could you move the rose a little to your left, as you see it?",
+             f"장미를 {GUEST} 쪽에서 보시기에 왼쪽으로 조금 옮겨 주시겠습니까?")
+YOUR_RIGHT = ("Could you move the rose a little to your right, as you see it?",
+              f"장미를 {GUEST} 쪽에서 보시기에 오른쪽으로 조금 옮겨 주시겠습니까?")
+TURN_ROSE = ("Could you turn the rose a little on the table for me?", "장미를 테이블 위에서 조금 돌려 놓아 주시겠습니까?")
+GUIDE_EVERY_S = 10.0         # each of these guidance lines at most this often (review, 2026-12-11)
 NO_RL = "The learned flower policy isn't there yet."
 NO_TABLE = "I haven't learned where the table is yet."
 NO_WRIST = "My wrist camera isn't calibrated."
@@ -2613,7 +2617,7 @@ class FlowerSkill:
             self._phase("no_rose")
             self.ask = move_hint(rose, table_touches() if FIRST_TEST else None)
             log(f"no grasp reaches the rose here: asking \"{self.ask[0]}\", then waiting for it to be moved")
-            self.robot.say(self.ask)
+            self._guide(self.ask)
             self.asked_at = time.time()
             self.waiting = rose
             self._look_wait(LOOK_EVERY_S)
@@ -2653,7 +2657,7 @@ class FlowerSkill:
         """The rose still lies where no grasp reached it: ask again now and then, wait, no plan."""
         self._phase("no_rose")
         if time.time() - self.asked_at > NEAR_ASK_S:
-            self.robot.say(self.ask)
+            self._guide(self.ask)
             self.asked_at = time.time()
         self._look_wait(LOOK_EVERY_S)
         return None
@@ -2727,6 +2731,18 @@ class FlowerSkill:
         if abs(off) > WAIST_FRONT_DEG:
             log(f"the waist stays {off:+.2f} deg from the front")
             raise skills.SkillError(NO_FRONT)
+
+    def _guide(self, line):
+        """A guidance line (move or turn the rose), each one at most once per GUIDE_EVERY_S."""
+        said = getattr(self, "_guided", None)
+        if said is None:
+            said = self._guided = {}
+        now = time.time()
+        if now - said.get(line, -1e9) < GUIDE_EVERY_S:
+            log(f"not asking again so soon: {line[0]!r}")
+            return
+        said[line] = now
+        self.robot.say(line)
 
     def _table_image(self):
         """A wrist picture of the table, the waist at the front first (_waist_at_front)."""
@@ -2804,7 +2820,7 @@ class FlowerSkill:
                 log(f"the wrist camera sees the head past the end at ({end[0]:.0f}, {end[1]:.0f})")
                 return rose_from(p0, p1, side, z)
         if time.time() - self.asked_at > NEAR_ASK_S:        # 3: ask, never guess
-            self.robot.say(TURN_ROSE)
+            self._guide(TURN_ROSE)
             self.asked_at = time.time()
         log("no head seen at either end of the stalk: asked to turn the rose")
         return None

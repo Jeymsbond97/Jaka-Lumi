@@ -2252,3 +2252,17 @@ def test_every_put_back_line_says_the_rose_goes_to_the_table():
         assert "테이블" in ko and "table" in en, ko
         assert not ko.startswith("전혀 서두르지") and ko != "괜찮습니다. 좋은 하루 보내시길 바랍니다."
     assert len(flower.PUT_BACK) >= 40
+
+
+def test_a_guidance_line_at_most_once_per_10_s(monkeypatch):
+    w = World(NEAR)
+    robot = FakeRobot(w)
+    skill = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w))
+    clock = [1000.0]
+    monkeypatch.setattr(flower.time, "time", lambda: clock[0])
+    for dt in (0.0, 3.0, 3.0, 5.0):                      # at 1000, 1003, 1006, 1011
+        clock[0] += dt
+        skill._guide(flower.YOUR_LEFT)
+        skill._guide(flower.CLOSER)
+    assert robot.said.count(flower.YOUR_LEFT) == 2 and robot.said.count(flower.CLOSER) == 2
+    assert flower.GUIDE_EVERY_S == 10.0 and "손님 쪽에서 보시기에 왼쪽" in flower.YOUR_LEFT[1]
