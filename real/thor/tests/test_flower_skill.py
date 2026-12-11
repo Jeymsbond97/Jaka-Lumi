@@ -2147,3 +2147,40 @@ def test_every_line_is_a_whole_sentence():
             assert re.search(r"[.?!]$", en), en
             for x in _sentences(ko):
                 assert re.search(r"(?:다|요|까|시오|세요)[.?!]$", x), x
+
+
+import time                                          # noqa: E402
+from api import server                               # noqa: E402  the endpoints called as the app does
+
+
+class _VoiceRobot(FakeRobot):
+    """The first time Lumi listens while offering, a voice command comes in through the API's entry `fn`."""
+
+    def __init__(self, world, fn, **kw):
+        super().__init__(world, **kw)
+        self.fn, self.answers = fn, []
+
+    def hear(self, wait_s):
+        if self.fn is not None and flower.state["phase"] in ("offering", "waiting_thanks", "no_person"):
+            self.answers.append(self.fn())
+            self.fn = None
+        return super().hear(wait_s)
+
+
+def _voice_run(fn, heard=(None,) * 10):
+    w = World(NEAR, people=[0.0])
+    robot = _VoiceRobot(w, fn, heard=list(heard), stop_after=("close", 2))
+    out = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    return out, robot
+
+
+def test_voice_release_lets_go_without_a_thank_you(fast):
+    out, robot = _voice_run(lambda: server.skill_flower_release())
+    assert robot.answers == [{"ok": True, "release": True}]
+    assert out["given"] == 1 and flower.WELCOME in robot.said
+
+
+def test_voice_commands_refused_when_not_running():
+    for fn, said in ((server.skill_flower_release, flower.NOT_RUNNING_SAID),):
+        a = fn()
+        assert a["ok"] is False and a["reason"] == said[1] and re.search(r"[가-힣]+니다\.$", a["reason"])

@@ -1774,6 +1774,13 @@ def skill_flower_heard(body: HeardBody):
     return {"release": flower.heard(body.text), "offering": flower.offering()}
 
 
+@app.post("/skills/flower/release", tags=["skills"], summary="Let the rose go now while it is held out, as on a thank "
+          "you (a voice command). {ok, release}; ok false with a reason (formal Korean) when not offering")
+def skill_flower_release():
+    from manipulation import flower
+    return flower.release_now()
+
+
 @app.get("/skills/state", tags=["skills"], summary="The last skill: running / done / refused / stopped, reason, log")
 def skill_state():
     out = {**_skill["state"], "log": list(skills.LOG)[-12:]}

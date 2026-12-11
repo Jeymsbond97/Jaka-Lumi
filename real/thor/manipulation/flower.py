@@ -591,6 +591,48 @@ def heard(text):
     return True
 
 
+# ---------- voice commands (assistant/flower_voice.py through the API): flags the running skill takes up ----------
+RELEASE_MARK = "\x00release"  # put in the heard queue: wakes a wait for words at once
+NOT_RUNNING_SAID = ("I'm not handing out roses right now.", "지금은 장미를 전달하고 있지 않습니다.")
+NOT_OFFERING_SAID = ("I'm not holding the rose out right now.", "지금은 장미를 건네고 있지 않습니다.")
+_command = {"name": None}
+_command_lock = threading.Lock()
+
+
+def _set_command(name):
+    with _command_lock:
+        _command["name"] = name
+
+
+def _take_command(*names):
+    """The command waiting, if it is one of `names` (then taken), else None."""
+    with _command_lock:
+        name = _command["name"]
+        if name in names:
+            _command["name"] = None
+            return name
+    return None
+
+
+def _answer(ok, said=None, **more):
+    out = {"ok": ok, **more}
+    if said:
+        out["reason"], out["reason_en"] = said[1], said[0]   # formal Korean for Lumi to say, English for the app
+    return out
+
+
+def release_now():
+    """POST /skills/flower/release: let go now while offering, as on a thank you."""
+    if not _running.is_set():
+        return _answer(False, NOT_RUNNING_SAID, release=False)
+    if not offering():
+        return _answer(False, NOT_OFFERING_SAID, release=False)
+    _set_command("release")
+    _heard.put(RELEASE_MARK)
+    log("voice: let go now")
+    return _answer(True, release=True)
+
+
 def wait_heard(wait_s):
     """The next words put in by heard(), None after `wait_s` or at once on STOP."""
     end = time.time() + wait_s
@@ -2398,6 +2440,7 @@ class FlowerSkill:
         self.fails = 0
         if not self._near_home():                          # before the first open: a held rose must not drop
             self._bring_home()
+        _set_command(None)
         _running.set()
         try:
             self.robot.begin()
@@ -2420,6 +2463,7 @@ class FlowerSkill:
                 log(f"stop line not said: {e2!r}")
         finally:
             _running.clear()
+            _set_command(None)
             if hasattr(self.robot, "close_cameras"):
                 self.robot.close_cameras()
         state["stopped"] = True
@@ -3338,10 +3382,16 @@ class FlowerSkill:
             self._phase("waiting_thanks")
         while True:
             skills._go_on()
+            cmd = _take_command("release")
+            if cmd:
+                log(f"voice command while offering: {cmd}")
+                return cmd == "release"
             if time.time() - began >= OFFER_TIMEOUT_S:
                 return False
             text = self.robot.hear(HEAR_S)
             skills._go_on()
+            if text == RELEASE_MARK:
+                continue                                    # a voice command: taken at the top
             if text:
                 log(f"heard while offering: {text!r}")
                 lang = heard_lang(text, getattr(self.robot, "lang", "ko"))
