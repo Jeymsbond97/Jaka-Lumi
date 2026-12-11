@@ -734,12 +734,45 @@ def test_regrasp_lays_down_with_the_picks_lean():
     assert not flower.held_line_ok(pick.held, above(flat), down(flat), PLANE)   # the old way: one end in the table
 
 
-def test_refuses_away_from_home_before_opening(fast):
+def test_refuses_away_from_home_before_opening_when_holding(fast, monkeypatch):
+    monkeypatch.setattr(flower, "_holding", lambda: True)
     w = World(NEAR)
     robot = FakeRobot(w)
     robot.j = list(motion.poses()["ready"]) if "ready" in motion.poses() else [v + 20.0 for v in HOME]
     with pytest.raises(skills.SkillError, match=flower.NOT_HOME):
         flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert not any(c[0] in ("open", "home", "joints", "line") for c in robot.calls)
+    assert robot.said == [flower.HOLDING_SAID]
+
+
+def test_away_from_home_it_goes_home_first_with_one_press(fast, monkeypatch):
+    monkeypatch.setattr(flower, "_holding", lambda: False)
+    from tasks import wave_greet
+    lowered = []
+    monkeypatch.setattr(wave_greet, "lower", lambda *a, **k: lowered.append(True))
+    w = World(NEAR, people=[0.0])
+    robot = FakeRobot(w, ["thank you"])
+    robot.j = motion.nearest(list(motion.poses()["wave_start"]), HOME)   # the hand up for the greeting
+    out = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert out["given"] == 1 and lowered == [True]
+    assert robot.said[0] == flower.PREPARE
+    k = robot.calls.index(("home",))
+    assert not any(c[0] == "open" for c in robot.calls[:k])            # homed before the first open
+
+
+def test_no_checked_way_home_is_refused_aloud(fast, monkeypatch):
+    monkeypatch.setattr(flower, "_holding", lambda: False)
+    from manipulation import arm_route
+    w = World(NEAR)
+    robot = FakeRobot(w)
+    robot.j = [v + 20.0 for v in HOME]
+
+    def refuse():
+        raise arm_route.RouteError(*arm_route.BLOCKED)
+    robot.home = refuse
+    with pytest.raises(skills.SkillError, match=flower.NOT_HOME):
+        flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert robot.said == [flower.PREPARE, flower.NOT_HOME_SAID]
     assert not any(c[0] == "open" for c in robot.calls)
 
 

@@ -268,6 +268,11 @@ NO_FRONT = "I can't turn my waist back to the front safely."
 NEAR_BODY = "My arm would come too near my own body, so I stopped."
 NO_CONTROLLER = "The arm controller is not answering."   # the same sentence as manipulation/skills.py
 NOT_HOME = "Please bring my arm to its home pose first."
+PREPARE = ("Let me get my arm ready first.", "먼저 팔을 준비하겠습니다.")
+NOT_HOME_SAID = ("I can't bring my arm to its start pose safely. Please bring it there first.",
+                 "팔을 시작 자세로 안전하게 옮길 수 없습니다. 먼저 팔을 시작 자세로 옮겨 주십시오.")
+HOLDING_SAID = ("My gripper is holding something, so I won't move my arm. Please take it out first.",
+                "그리퍼에 무언가를 잡고 있어서 팔을 움직이지 않겠습니다. 먼저 빼 주십시오.")
 SAFE_UP_MM = 120.0           # a run that ends on a fault with the tips lower than this over the table: up to here first
 SAFE_UP_MM_S = 15.0          # ... this slowly (a stalk may still lie between the fingers)
 ENDED_CONTROLLER = ("My arm controller stopped answering, so I stopped. My arm is up and safe.",
@@ -1104,6 +1109,15 @@ def home_way(here, plane):
         if ok:
             return [motion.nearest(list(j), list(here)) for j in way]
     raise arm_route.RouteError(*arm_route.BLOCKED)
+
+
+def _holding():
+    """tasks/fetch's word on the gripper: True holding, False empty, None when it can't be read."""
+    try:
+        from tasks import fetch
+        return bool(fetch.state().get("holding"))
+    except Exception:
+        return None
 
 
 def _transient(e):
@@ -2155,7 +2169,7 @@ class FlowerSkill:
         self._ready()
         self.fails = 0
         if not self._near_home():                          # before the first open: a held rose must not drop
-            raise skills.SkillError(NOT_HOME)
+            self._bring_home()
         _running.set()
         try:
             self.robot.begin()
@@ -2179,6 +2193,34 @@ class FlowerSkill:
         state["stopped"] = True
         log(f"stopped: given {state['given']}, picks {state['picks']}, drops {state['drops']}")
         return {"given": state["given"], "picks": state["picks"], "drops": state["drops"], "stopped": True}
+
+    def _bring_home(self):
+        """Flower pressed with the arm elsewhere: home (look) first, with the one press. Refused, said and
+        SkillError(NOT_HOME), when the gripper holds something (tasks/fetch's state) or no checked way exists. A hand
+        up for the greeting is handed over first: wave_greet.lower() ends its swings and brings it down by its own
+        checked way and stops holding it up; then Robot.home: arm_route's checked graph, the body guard on every hop,
+        else home_way's checked joint moves."""
+        if _holding() is not False:
+            log("away from home with something in the gripper (or it is not known): not moved")
+            self.robot.say(HOLDING_SAID)
+            raise skills.SkillError(NOT_HOME)
+        log("away from home: to the home pose first, by the checked way")
+        self.robot.say(PREPARE)
+        try:
+            from tasks import wave_greet
+            wave_greet.lower()                              # the greeting lets go of the arm (nothing if it is off)
+        except Exception as e:
+            log(f"wave_greet did not let go of the arm: {e!r}")
+        self.robot.begin()
+        try:
+            self.robot.home()
+        except skills.SkillError as e:
+            log(f"no checked way home: {e.args[0] if e.args else e!r}")
+            self.robot.say(NOT_HOME_SAID)
+            raise skills.SkillError(NOT_HOME) from e
+        if not self._near_home():
+            self.robot.say(NOT_HOME_SAID)
+            raise skills.SkillError(NOT_HOME)
 
     def _safe_end(self, e):
         """A run ending on a fault (not a STOP) never leaves the arm hanging low: the controller is read again (each
