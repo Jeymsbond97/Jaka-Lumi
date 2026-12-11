@@ -8,7 +8,7 @@ import time
 from tasks import wave_lines as w
 
 BANKS = ("INTRO", "GREET", "LONG", "DOOR", "ROOM", "BYE", "ASKED", "STOPPED")
-POLITE_END = re.compile(r"(?:니다|요|니까|시오|님|여러분)$")   # 합쇼체 / 해요체, or a polite address (손님, 고객님)
+POLITE_END = re.compile(r"(?:니다|요|니까|시오|님|여러분)$")   # 합쇼체 / 해요체, or a polite address (손님)
 CASUAL_END = re.compile(r"(?:야|해|어|아|지|냐|니|자|라|다)$")   # 반말 and the plain 해라체 ("좋다", "했어", "가자")
 
 
@@ -42,7 +42,7 @@ BARE = re.compile(r"^(?:어서 (?:오세요|오십시오|들어오세요|들어�
 
 
 def test_door_lines_address_the_guest():
-    """Never a bare "어서 오세요": every door line addresses the guest (손님, 고객님) and says more, a welcome to the
+    """Never a bare "어서 오세요": every door line addresses the guest (손님) and says more, a welcome to the
     place, the introduction, an offer to help or a time-of-day wish (owner, 2026-12-11)."""
     for _, ko in w.DOOR:
         assert re.search(r"손님|고객님", ko), ko
@@ -139,12 +139,12 @@ def test_no_repeat():
 
 def test_no_odd_lines():
     """Owner review, 2026-12-11: no "아직 계셨군요", no weight or body jokes, nobody watching; the other jokes stay.
-    The room offer asks to be called; the WAVE button's hello presumes no first visit."""
+    The room offer asks to be called; the WAVE button's hello presumes no first visit. The guest is 손님, never 고객님."""
     from tasks import hello_lines
     every = [l for n in dir(w) if n.isupper() and isinstance(getattr(w, n), list) for l in getattr(w, n)]
     for _, ko in every + hello_lines.HELLO:
         assert not any(x in ko for x in ("아직 계셨군요", "살이 빠진다면", "손님 팔이 더", "누가 저희를 보고",
-                                         "첫걸음", "첫 방문")), ko
+                                         "첫걸음", "첫 방문", "고객님")), ko   # 손님 only (owner, 2026-12-11)
     assert len(w.LONG) >= 20
     assert any(ko.endswith("제가 도와드릴 일이 있으면 불러 주십시오.") for _, ko in w.ROOM)
 

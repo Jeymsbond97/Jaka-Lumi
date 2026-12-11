@@ -1,5 +1,5 @@
-"""Self-check of the goodbye wave: the lines (tasks/bye_lines.py: count, no duplicates, 손님 / 고객님, 2-3 polite
-formal sentences, no repeat of the last RECENT), the longer wave while Lumi speaks (manipulation/wave.py `until`) and
+"""Self-check of the goodbye wave: the lines (tasks/bye_lines.py: count, no duplicates, to 손님,
+never 고객님 (owner, 2026-12-11), 2-3 polite formal sentences, no repeat of the last RECENT), the longer wave while Lumi speaks (manipulation/wave.py `until`) and
 POST /arm/wave_bye (api/server.py). Fakes only, nothing moves: python tests/test_wave_bye.py"""
 import random
 import re
@@ -16,7 +16,7 @@ from manipulation import wave
 from robot import motion
 from tasks import bye_lines as b
 
-POLITE_END = re.compile(r"(?:니다|니까|시오|님)$")   # 합쇼체, or ending on the address (손님, 고객님)
+POLITE_END = re.compile(r"(?:니다|니까|시오|님)$")   # 합쇼체, or ending on the address (손님)
 CASUAL_END = re.compile(r"(?:야|해|어|아|지|냐|니|자|라|다|요)$")   # 반말, 해라체 ("좋다", "가자"), 해요체 too
 TIME_WORDS = ("아침", "오전", "점심", "오후", "저녁", "밤")
 
@@ -32,7 +32,7 @@ def test_lines():
     assert all(len(p) == 2 and en == "" and re.search(r"[가-힣]", ko) for p in b.BYE for en, ko in [p])   # (EN, KO)
     assert sum("쿳션" in ko for _, ko in b.BYE) >= 5
     for _, ko in b.BYE:
-        assert "손님" in ko or "고객님" in ko, ko
+        assert "손님" in ko and "고객님" not in ko, ko
         s = sentences(ko)
         assert 2 <= len(s) <= 3, ko
         for t in s:

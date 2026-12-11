@@ -1,5 +1,5 @@
-"""Self-check of the WAVE button's hello: the lines (tasks/hello_lines.py: count, no duplicates, 손님 / 고객님, 2-3
-polite formal sentences, no time of day, no repeat of the last RECENT) and POST /arm/wave saying one of them while the
+"""Self-check of the WAVE button's hello: the lines (tasks/hello_lines.py: count, no duplicates, to 손님,
+never 고객님 (owner, 2026-12-11), 2-3 polite formal sentences, no time of day, no repeat of the last RECENT) and POST /arm/wave saying one of them while the
 hand swings, whatever the modes. Fakes only, nothing moves: python tests/test_wave_hello.py"""
 import random
 import re
@@ -21,8 +21,8 @@ def test_lines():
     assert len(h.HELLO) >= 40, len(h.HELLO)
     assert len({ko for _, ko in h.HELLO}) == len(h.HELLO)
     for en, ko in h.HELLO:
-        assert en == "" and ("손님" in ko or "고객님" in ko), ko
-        assert ko.startswith(("어서 오세요, 손님", "어서 오세요, 고객님", "어서 오십시오, 손님", "어서 오십시오, 고객님")) \
+        assert en == "" and ("손님" in ko and "고객님" not in ko), ko
+        assert ko.startswith(("어서 오세요, 손님", "어서 오십시오, 손님")) \
             and "어서 오" in ko, ko                                      # a first guest's welcome (owner, 2026-12-11)
         s = sentences(ko)
         assert 2 <= len(s) <= 3, ko

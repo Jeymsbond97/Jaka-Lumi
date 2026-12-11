@@ -2,7 +2,7 @@
 (owner, 2026-12-11): English only when the person has spoken English to Lumi (wave_greet._lang). The Korean is the
 polite formal register for guests (합쇼체, or 해요체 where it sounds natural), never casual; the English reads warm and
 professional. The lines fit a hello and a goodbye alike. ASKED is for the WAVE button (api/server.py /arm/wave).
-DOOR_* is the door welcome bank: every door line addresses the guest (손님, 고객님) and says more than a bare welcome. door_line() picks one, by the clock for the time of day, never one of the last
+DOOR_* is the door welcome bank: every door line addresses the guest (손님) and says more than a bare welcome. door_line() picks one, by the clock for the time of day, never one of the last
 DOOR_RECENT said."""
 import collections
 import random
@@ -79,7 +79,7 @@ LONG = [
 ]
 
 # ---------- the door welcome: someone comes in through the door (tasks/wave_greet.py DOOR), with only Welcome on too
-# a welcome to the place, or a thank-you for the visit: every door line addresses the guest (손님, 고객님) and says
+# a welcome to the place, or a thank-you for the visit: every door line addresses the guest (손님) and says
 # more than a bare "어서 오세요" (owner, 2026-12-11)
 DOOR_WELCOME = [
     ("Welcome, dear guest! Welcome to Cutshion.", "어서 오세요, 손님! 쿳션에 오신 것을 환영합니다."),
@@ -89,7 +89,7 @@ DOOR_WELCOME = [
     ("Welcome to Cutshion! We're glad you came.", "손님, 쿳션에 오신 것을 환영합니다! 와 주셔서 기쁩니다."),
     ("Welcome! Please come right in.", "어서 오십시오, 손님! 안으로 들어오세요."),
     ("Welcome! Thank you for coming today.", "어서 오세요, 손님! 오늘 방문해 주셔서 감사합니다."),
-    ("Welcome, our valued guest! Welcome to Cutshion.", "어서 오십시오, 고객님! 쿳션을 찾아 주셔서 감사합니다."),
+    ("Welcome, our valued guest! Welcome to Cutshion.", "어서 오십시오, 손님! 쿳션을 찾아 주셔서 감사합니다."),
     ("Hello, welcome to our office! Please come in.", "안녕하십니까, 손님! 저희 사무실에 오신 것을 환영합니다."),
     ("Welcome! Please feel free to look around.", "어서 오세요, 손님! 편하게 둘러보세요."),
     ("Thank you for stopping by! Welcome.", "손님, 들러 주셔서 감사합니다! 어서 오세요."),
@@ -113,12 +113,12 @@ DOOR_WELCOME = [
     ("Welcome! Thank you for taking the time to visit.", "어서 오십시오, 손님. 시간 내어 방문해 주셔서 감사합니다."),
     ("Hello and welcome! Nice to see you today.", "안녕하세요, 손님! 오늘 뵙게 되어 반갑습니다."),
     ("Welcome! You found us without trouble.", "어서 오세요, 손님! 잘 찾아오셨습니다."),
-    ("Welcome, dear guest! Thank you for choosing to visit.", "어서 오십시오, 고객님! 저희를 찾아 주셔서 감사합니다."),
+    ("Welcome, dear guest! Thank you for choosing to visit.", "어서 오십시오, 손님! 저희를 찾아 주셔서 감사합니다."),
     ("Hello! A big welcome from Lumi!", "안녕하세요, 손님! 루미가 반갑게 맞이합니다."),
     ("Welcome! It's always nice to have guests.", "어서 오세요, 손님! 손님이 오시니 참 좋습니다."),
     ("Welcome! Have a good visit.", "안녕하세요, 손님! 어서 오세요. 좋은 시간 되십시오."),
     ("Welcome! Please come in and take your time looking around.", "어서 오십시오, 손님. 들어오셔서 천천히 둘러보세요."),
-    ("Welcome, dear guest! I hope you have a pleasant visit.", "어서 오세요, 고객님! 즐겁고 편안한 방문 되시길 바랍니다."),
+    ("Welcome, dear guest! I hope you have a pleasant visit.", "어서 오세요, 손님! 즐겁고 편안한 방문 되시길 바랍니다."),
     ("Welcome to Cutshion! Please make yourself at home.", "손님, 쿳션에 오신 것을 환영합니다. 편하게 계십시오."),
     ("Hello! Thank you for coming all the way here.", "안녕하십니까, 손님! 여기까지 와 주셔서 감사합니다."),
     ("Welcome! It's an honour to have you with us.", "어서 오십시오, 손님! 귀한 걸음 해 주셔서 감사합니다."),
@@ -128,7 +128,7 @@ DOOR_WELCOME = [
     ("Hello! Welcome to our space.", "안녕하십니까, 손님! 저희 공간에 오신 것을 환영합니다."),
     ("Welcome! I hope today's visit goes well for you.", "어서 오십시오, 손님. 오늘 방문이 뜻깊은 시간이 되시길 바랍니다."),
     ("Welcome! Thank you for coming, it means a lot to us.", "어서 오세요, 손님! 찾아 주셔서 정말 감사합니다."),
-    ("Hello, welcome to Cutshion! We're glad to see you.", "안녕하세요, 고객님! 쿳션에 오신 것을 환영합니다."),
+    ("Hello, welcome to Cutshion! We're glad to see you.", "안녕하세요, 손님! 쿳션에 오신 것을 환영합니다."),
     ("Welcome! Please come in and relax.", "어서 오십시오, 손님! 들어오셔서 편히 쉬세요."),
     ("Welcome! It's wonderful to have you here today.", "어서 오세요, 손님! 오늘 이렇게 와 주셔서 기쁩니다."),
     ("Hello! Welcome, I'm happy you're here.", "안녕하세요, 손님! 이렇게 오셔서 반갑습니다."),
@@ -209,7 +209,7 @@ DOOR_HELP = [
     ("Hello, welcome! I'm Lumi. Is there anything I can do for you?",
      "안녕하십니까, 손님. 어서 오십시오! 저는 루미입니다. 도와드릴 일이 있으십니까?"),
     ("Welcome, come on in! What can I do for you?", "어서 들어오세요, 손님! 무엇을 도와드릴까요?"),
-    ("Hello, dear guest! How may I help you today?", "안녕하세요, 고객님! 오늘은 어떻게 도와드릴까요?"),
+    ("Hello, dear guest! How may I help you today?", "안녕하세요, 손님! 오늘은 어떻게 도와드릴까요?"),
     ("Welcome! If you have any questions, I'll gladly answer them.", "어서 오세요, 손님! 궁금하신 점이 있으시면 기꺼이 답해 드리겠습니다."),
     ("Welcome! I'm Lumi. Call me anytime you need help.", "어서 오십시오, 손님! 저는 루미입니다. 도움이 필요하시면 언제든 저를 불러 주십시오."),
 ]
