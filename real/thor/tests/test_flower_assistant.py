@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import no_robot                                     # noqa: F401,E402  any connection to the robot fails the test
 from assistant import lumi                          # noqa: E402
+from assistant import flower_voice as fv            # noqa: E402
 
 
 @pytest.fixture
@@ -57,26 +58,57 @@ def test_voice_stop_reaches_the_skill(api):
     assert ("/skills/stop", {}) in calls
 
 
-@pytest.mark.parametrize("word", ["멈춰", "그만", "스톱", "정지", "잠깐", "잠깐만요", "stop", "그만그만", "잠시만요",
-                                  "잠깐만 기다려", "멈춰 봐"])
+PAUSE_WORDS = ["잠깐", "잠깐만요", "잠시만요", "잠깐만 기다려"]
+
+
+def idle_lumi(word, said, stopped):
+    """A Lumi idle (no talk) that hears word once."""
+    import time as _t
+    s = types.SimpleNamespace(markers=["home"], lang="ko", mic=types.SimpleNamespace(
+        next=lambda t: types.SimpleNamespace(seconds=0.8, mono=b"", during_speech=False, t_start=_t.time())),
+        traveling=lambda: False, fetch_status=lambda: "idle", stop_all=lambda text="": stopped.append(word),
+        fetch_say=lambda en, ko: said.append(ko), keep_listening=lambda: None, followup_until=0.0)
+    s.stop_word = lambda text: lumi.Lumi.stop_word(s, text)
+    s.moving_now = lambda: lumi.Lumi.moving_now(s)
+    s.flower_paused_by = lambda text: lumi.Lumi.flower_paused_by(s, text)
+    s.flower_pause = lambda text: lumi.Lumi.flower_pause(s, text)
+    return s
+
+
+@pytest.mark.parametrize("word", ["멈춰", "그만", "스톱", "정지", "stop", "그만그만", "멈춰 봐", "잠깐 멈춰"] + PAUSE_WORDS)
 def test_stop_word_without_name_stops_the_flower(api, monkeypatch, word):
-    """Idle (no talk): anyone's stop word stops the rose hand-over at once, no wake word, no model."""
+    """Idle (no talk): anyone's stop word stops the rose hand-over at once, no wake word, no model. A pause word
+    ("잠깐", "잠시만요") pauses it instead and Lumi asks whether to go on; 멈춰 / 그만 / 스톱 / stop / 정지 stay a full STOP."""
     calls, st = api
     import time as _t
     monkeypatch.setattr(lumi.ears, "transcribe", lambda mono: word)
     import urllib.request
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a model asked")))
-    stopped = []
-    s = types.SimpleNamespace(markers=["home"], mic=types.SimpleNamespace(
-        next=lambda t: types.SimpleNamespace(seconds=0.8, mono=b"", during_speech=False, t_start=_t.time())),
-        traveling=lambda: False, fetch_status=lambda: "idle", stop_all=lambda text="": stopped.append(word))
-    s.stop_word = lambda text: lumi.Lumi.stop_word(s, text)
-    s.moving_now = lambda: lumi.Lumi.moving_now(s)
-    s.flower_paused_by = lambda text: lumi.Lumi.flower_paused_by(s, text)
+    said, stopped = [], []
+    s = idle_lumi(word, said, stopped)
     monkeypatch.setattr(lumi, "safe", lambda fn, *a, default=None, **k: default if fn is lumi.agv.status else fn(*a, **k))
     t0 = _t.perf_counter()
-    assert lumi.Lumi.check_wake(s) is True and stopped == [word]
+    assert lumi.Lumi.check_wake(s) is True
     assert _t.perf_counter() - t0 < 0.5
+    paused = [p for p, _ in calls if p == "/skills/flower/pause"]
+    if word in PAUSE_WORDS:
+        assert stopped == [] and paused and said == [fv.ASK["resume"][1]] and s.followup_until > _t.time(), (calls, said)
+    else:
+        assert stopped == [word] and not paused
+
+
+@pytest.mark.parametrize("answer", [None, {"ok": False, "paused": False}])
+def test_pause_word_stops_when_the_skill_cannot_pause(api, monkeypatch, answer):
+    """The pause call fails (no answer, or ok false): a full STOP, never moving on after a pause word."""
+    calls, st = api
+    monkeypatch.setattr(lumi.ears, "transcribe", lambda mono: "잠깐만요")
+    monkeypatch.setattr(lumi, "_api", lambda path, body=None, timeout=3.0: calls.append((path, body)) or (
+        dict(st) if path == "/skills/state" else answer))
+    monkeypatch.setattr(lumi, "safe", lambda fn, *a, default=None, **k: default if fn is lumi.agv.status else fn(*a, **k))
+    said, stopped = [], []
+    s = idle_lumi("잠깐만요", said, stopped)
+    assert lumi.Lumi.check_wake(s) is True
+    assert ("/skills/flower/pause", {}) in calls and stopped == ["잠깐만요"] and said == []
 
 
 def test_flower_talk_without_name_is_no_stop(api, monkeypatch):

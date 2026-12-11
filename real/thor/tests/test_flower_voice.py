@@ -12,7 +12,8 @@ from assistant import lumi
 from assistant import wake_gate
 from tests import flower_voice_cases as fc
 
-RUNNING_FOR = {"release": "offering", "put_back": "offering", "repick": "looking", "continue": "looking", "stop": "offering"}
+RUNNING_FOR = {"release": "offering", "put_back": "offering", "repick": "looking", "continue": "looking", "stop": "offering",
+               "pause": "offering"}
 
 
 def score(cases):
@@ -58,10 +59,15 @@ def main():
     # STOP: layer 1, never a model, at once
     def boom(*a):
         raise AssertionError("the LLM was asked for a stop word")
-    for words in fc.STOP + ["루미야 멈춰", "어 그만", "잠깐만요!", "STOP", "그만그만"]:
+    for words in fc.STOP + ["루미야 멈춰", "어 그만", "잠깐 멈춰", "STOP", "그만그만"]:
         t0 = time.perf_counter()
         r = fv.read(words, running=True, phase="picking", ask=boom)
         assert r.intent == "stop" and r.how == "stop" and time.perf_counter() - t0 < 0.01, (words, r)
+    for words in fc.PAUSE + ["루미야 잠깐만요!", "어 잠시만"]:                   # a pause: layer 1 too, not a full stop
+        t0 = time.perf_counter()
+        r = fv.read(words, running=True, phase="picking", ask=boom)
+        assert r.intent == "pause" and r.how == "pause" and time.perf_counter() - t0 < 0.01, (words, r)
+        assert not fv.is_stop(words) and fv.read(words, llm=False).intent is None, words   # no rose running: nothing
     assert fv.llm_read("멈춰", ask=lambda *a: ("stop", 0.99)) == (None, 0.99)   # the model never gives STOP
 
     # the model's reading: only for words about the flower; under CONFIDENT asked, never done
@@ -164,8 +170,8 @@ def again_check(L):
 
 
 def pause_check(L):
-    """Pause words: a full STOP until the skill can pause (PAUSE_READY); then a pause, Lumi asks to go on, and "네" or
-    "계속" resumes. No pause from the API: a full stop. 멈춰 / 그만 stay a full STOP."""
+    """Pause words: a pause, Lumi asks to go on, and "네" or "계속" resumes. No pause from the API (or PAUSE_READY off): a
+    full stop. 멈춰 / 그만 / 스톱 / stop / 정지 stay a full STOP."""
     calls, said = [], []
     L.lang, L.fetch_say, L.stop_all = "ko", (lambda e, k: said.append(k)), (lambda text="": calls.append("STOP"))
     L.brain.history.clear()
@@ -173,27 +179,27 @@ def pause_check(L):
     lumi._api = lambda path, body=None, timeout=3.0: calls.append(path) or (
         {"skill": "flower", "status": "running", "flower": {"phase": "picking"}} if path == "/skills/state" else answer)
     lumi.flower_running = lambda: True
-    assert not fv.PAUSE_READY
-    for words in ("잠깐", "잠시만요", "잠깐만 기다려"):
-        calls.clear()
-        assert L.flower_voice(words) and calls == ["STOP"], (words, calls)       # no pause yet: STOP
-    fv.PAUSE_READY = True
+    assert fv.PAUSE_READY
+    fv.PAUSE_READY = False
     try:
-        for words, then in (("잠깐", "네"), ("잠시만요", "계속"), ("잠깐만 기다려", "계속해 주세요")):
+        for words in ("잠깐", "잠시만요", "잠깐만 기다려"):
             calls.clear()
-            said.clear()
-            assert L.flower_voice(words) and "/skills/flower/pause" in calls and "STOP" not in calls, (words, calls)
-            assert said == [fv.ASK["resume"][1]] and L.followup_until > time.time()
-            assert L.flower_voice(then) and "/skills/flower/resume" in calls, (then, calls)
-            assert said[-1] == fv.SAY["continue"][1]
-        for words in ("멈춰", "그만", "stop"):
-            calls.clear()
-            assert L.flower_voice(words) and calls == ["STOP"], words
-        answer = None                                                         # the API can't pause: a full stop
-        calls.clear()
-        assert L.flower_voice("잠깐만요") and "STOP" in calls
+            assert L.flower_voice(words) and calls == ["STOP"], (words, calls)   # no pause: STOP
     finally:
-        fv.PAUSE_READY = False
+        fv.PAUSE_READY = True
+    for words, then in (("잠깐", "네"), ("잠시만요", "계속"), ("잠깐만 기다려", "계속해 주세요")):
+        calls.clear()
+        said.clear()
+        assert L.flower_voice(words) and "/skills/flower/pause" in calls and "STOP" not in calls, (words, calls)
+        assert said == [fv.ASK["resume"][1]] and L.followup_until > time.time()
+        assert L.flower_voice(then) and "/skills/flower/resume" in calls, (then, calls)
+        assert said[-1] == fv.SAY["continue"][1]
+    for words in ("멈춰", "그만", "스톱", "stop", "정지"):
+        calls.clear()
+        assert L.flower_voice(words) and calls == ["STOP"], words
+    for answer in (None, {"ok": False, "paused": False}):                 # the API can't pause: a full stop
+        calls.clear()
+        assert L.flower_voice("잠깐만요") and "/skills/flower/pause" in calls and calls[-1] == "STOP", (answer, calls)
 
 
 def decline_check(L):

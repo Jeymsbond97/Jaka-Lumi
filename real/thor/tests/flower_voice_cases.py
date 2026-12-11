@@ -32,8 +32,9 @@ REP_NOUN = ["", "꽃 ", "장미 ", "아 ", "어 "]
 CONT = ["계속해", "계속하세요", "이어서 해 줘", "다시 시작해", "재개해 주세요", "마저 해", "계속 진행해 주십시오", "계속 해 주세요",
         "이어서 하세요", "계속해 줘", "다시 시작해 주실래요?", "계속이요", "계속 가", "재개", "마저 해 주세요"]
 CONT_NOUN = ["", "꽃 ", "장미 전달 ", "하던 거 ", "그거 "]
-STOP = ["멈춰", "그만", "스톱", "정지", "잠깐", "멈춰요", "그만해", "그만하세요", "멈추세요", "멈춰 주세요", "정지!", "스탑", "잠깐만",
-        "stop", "Stop!", "멈춰 멈춰", "그만!", "잠깐만요", "멈추십시오", "머엄춰"]
+STOP = ["멈춰", "그만", "스톱", "정지", "멈춰요", "그만해", "그만하세요", "멈추세요", "멈춰 주세요", "정지!", "스탑",
+        "stop", "Stop!", "멈춰 멈춰", "그만!", "멈추십시오", "머엄춰"]
+PAUSE = ["잠깐", "잠깐만", "잠깐만요", "잠시만", "잠시만요", "잠깐만 기다려", "기다려 주세요", "wait", "hold on", "wait a second"]
 EN = [("give me the flower", "start"), ("give me a rose", "start"), ("can I have the rose?", "start"), ("the flower, please", "start"),
       ("take the flower", "start"), ("put the flower down", "put_back"), ("put it back", "put_back"), ("again", "repick"),
       ("continue", "continue"), ("stop", "stop"), ("let go", "release"), ("release it", "release"), ("pick it up again", "repick"),
@@ -85,6 +86,7 @@ def cases(seed=11, per_intent=400):
     add("repick", [f"{l}{n}{r}{tl}" for l, n, r, tl in itertools.product(LEAD, REP_NOUN, REPICK, TAIL)])
     add("continue", [f"{l}{n}{r}{tl}" for l, n, r, tl in itertools.product(LEAD, CONT_NOUN, CONT, TAIL)])
     add("stop", [f"{l}{s}" for l, s in itertools.product(["", "루미야 ", "루미, ", "야 ", "어 "], STOP)])
+    add("pause", [f"{l}{s}" for l, s in itertools.product(["", "루미야 ", "루미, ", "야 ", "어 "], PAUSE)])
     for t, i in EN:
         out.setdefault(t, i)
         out.setdefault(f"Lumi, {t}", i)
@@ -109,7 +111,9 @@ REP2 = ["떨어뜨렸어요 다시 집어 주실래요?", "놓쳤다 다시 줘"
         "다시 가져다 주실래요?", "떨어졌다 다시", "아 떨궜어 다시 줘", "다시 집어 주시겠어요?", "또 주세요"]
 CONT2 = ["계속 해 주세요", "하던 거 마저 해", "이어서 해요", "계속 나눠 줘", "다시 시작하세요", "계속 진행하세요", "계속해 주십시오",
          "이어서 계속", "재개해", "마저 해 주실래요"]
-STOP2 = ["멈춰!", "그만그만", "스톱 스톱", "정지해", "잠깐만요!", "멈춰라", "그만해요", "STOP", "stop stop", "멈추세요!"]
+STOP2 = ["멈춰!", "그만그만", "스톱 스톱", "정지해", "멈춰 주세요!", "멈춰라", "그만해요", "STOP", "stop stop", "멈추세요!"]
+PAUSE2 = ["잠깐만요!", "잠깐 기다려", "잠시만 기다려 주세요", "Wait", "Hold on!", "잠깐 잠깐", "기다려요", "잠시만요!", "wait a moment",
+          "잠깐만 기다려요"]
 NEG2 = ["꽃 진짜 예쁘다", "장미 냄새 좋네요", "그 꽃 어디서 났어요?", "꽃 주지 마세요", "장미는 안 줘도 돼", "꽃 좋아하세요?",
         "이 장미 생화예요?", "꽃이 몇 송이예요?", "아까 받은 꽃 시들었어", "장미꽃 색깔 예쁘네"]
 
@@ -130,6 +134,7 @@ def cases2(seed=5, per_intent=300):
     add("repick", [f"{l}{n}{r}{t}" for l, n, r, t in itertools.product(LEAD, ["", "꽃 ", "장미 "], REP2, TAIL)])
     add("continue", [f"{l}{r}{t}" for l, r, t in itertools.product(LEAD, CONT2, TAIL)])
     add("stop", [f"{l}{s}" for l, s in itertools.product(["", "루미야 ", "어 "], STOP2)])
+    add("pause", [f"{l}{s}" for l, s in itertools.product(["", "루미야 ", "어 "], PAUSE2)])
     for t in NEG2:
         out.setdefault(f"루미야, {t}", None)
     return list(out.items())
@@ -150,11 +155,12 @@ def cases3():
     rep = ["다시 한 번 집어 줘", "떨어뜨렸어요", "꽃 떨어졌어요 다시 주세요", "놓쳤어요", "다시 줘요", "또 집어 주세요",
            "한 번만 더 줘", "다시 잡아 줄래요"]
     cont = ["계속하셔도 돼요", "계속 해 줄래", "이어서 해 주세요", "다시 시작하자", "계속 진행해", "하던 거 계속해요"]
-    stop = ["멈춰요!", "그만해!", "스톱!", "정지", "잠깐!", "Stop.", "멈춰 멈춰!", "그만 그만"]
+    stop = ["멈춰요!", "그만해!", "스톱!", "정지", "Stop.", "멈춰 멈춰!", "그만 그만"]
+    pause = ["잠깐!", "잠시만요", "잠깐만 기다려 주세요", "Hold on."]
     neg = ["꽃 냄새 맡아도 돼?", "장미 정말 예쁘네요", "그 꽃 어디서 샀어요?", "꽃 안 줘도 돼요", "장미 몇 송이 있어요?",
            "꽃 받으면 뭐 해?", "장미 주지 마세요", "꽃 색깔이 예쁘다"]
     for intent, pool in (("start", start), ("release", release), ("put_back", put), ("repick", rep), ("continue", cont),
-                         ("stop", stop), (None, neg)):
+                         ("stop", stop), ("pause", pause), (None, neg)):
         for l in lead:
             for t in pool:
                 out.setdefault(l + t, intent)

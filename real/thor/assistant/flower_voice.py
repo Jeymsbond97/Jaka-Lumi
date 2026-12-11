@@ -52,7 +52,7 @@ PAUSE_WORDS = (r"잠깐|잠깐만|잠깐만요|잠시만|잠시만요|잠시|(?:
                r"wait|wait a (?:sec|second|moment)|hold on")
 STOP = re.compile(rf"{_CALLED}(?:{STOP_WORDS}|{PAUSE_WORDS})(?:\W+(?:멈춰|그만|스톱|stop|정지|{PAUSE_WORDS}))*\W*$", re.I)
 PAUSE = re.compile(rf"{_CALLED}(?:{PAUSE_WORDS})(?:\W+(?:{PAUSE_WORDS}))*\W*$", re.I)
-PAUSE_READY = False   # the skill's POST /skills/flower/pause and /resume: until they exist, a pause word is a full STOP
+PAUSE_READY = True    # the skill's POST /skills/flower/pause and /resume; False: a pause word is a full STOP
 FLOWER = r"(?:꽃|꽂|꼿|꽃송이|꽃 ?한 ?송이|장미|장미꽃|장미 ?한 ?송이|장미 ?송이|짱미|쟝미|로즈|플라워|flower|rose)"
 THAT = r"(?:그거|그것|저거|저것|이거|이것|그 ?꽃|저 ?꽃|이 ?꽃|그 ?장미|저 ?장미|이 ?장미|하나)"
 _OBJ = rf"(?:{FLOWER}|{THAT})"
@@ -268,6 +268,8 @@ def read(text, running=False, phase="", context=False, llm=True, ask=None):
     (Lumi asked about it), so short words like "줘" count. llm=False: layers 1 and 2 only."""
     if is_stop(text):
         return Reading("stop", "stop", 1.0)
+    if running and is_pause(text):                       # Lumi.flower_voice pauses before it reads
+        return Reading("pause", "pause", 1.0)
     got = bank(text, running, phase)
     if got:
         return Reading(got, "bank", 1.0)
