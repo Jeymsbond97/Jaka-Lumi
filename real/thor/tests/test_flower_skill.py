@@ -558,7 +558,7 @@ def test_refusals_before_moving(monkeypatch):
 
 
 def test_state_shape():
-    assert set(flower.state) == {"phase", "given", "picks", "drops", "method", "stopped"}
+    assert set(flower.state) == {"phase", "given", "picks", "drops", "method", "stopped", "paused"}
 
 
 def test_rl_method_uses_the_policy_grasp(fast, monkeypatch):

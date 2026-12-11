@@ -508,7 +508,7 @@ FLOWER_ORDER = re.compile(
     r"(?:꽃|장미)\s*(?:을|를|좀|한 ?송이)?\s*(?:좀\s*)?(?:줘|주세요|주실래요|줄래|주십시오|건네|가져다\s*줘|줄\s*수\s*있)", re.I)
 NOT_ORDER = re.compile(r"\b(?:don'?t|do not|never|no need)\b|[가-힣]지\s*마|필요\s*없", re.I)
 
-state = {"phase": "looking", "given": 0, "picks": 0, "drops": 0, "method": "planned", "stopped": False}
+state = {"phase": "looking", "given": 0, "picks": 0, "drops": 0, "method": "planned", "stopped": False, "paused": False}
 # shown by /skills/state while the flower runs (docs/private/flower/OVERNIGHT.md: the app reads exactly this)
 
 _heard = queue.Queue()       # words heard by the assistant (lumi.py) while offering, put here through the API
