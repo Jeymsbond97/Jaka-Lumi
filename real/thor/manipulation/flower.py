@@ -39,6 +39,7 @@ ends); STOP (skills.cancel) ends it at once; FAST=False brings back the slow mod
 import json
 import math
 import queue
+import random
 import re
 import sys
 import threading
@@ -250,17 +251,181 @@ WRIST_LOOK_S = 20.0          # nothing seen: the arm goes round the wrist camera
 DRY_MM = 15.0                # `hover`: the tips stop this far above the stalk (the morning check, nothing closes)
 
 # ---------- words (English, Korean) ----------
-OFFER = ("Here is a rose for you.", "장미 여기 있습니다.")
-REMIND = ("Please take it by the stalk.", "줄기를 잡아 주십시오.")   # no thank-you words: the mic may hear Lumi
-WELCOME = ("You're welcome.", "도움이 되어 기쁩니다.")
-FELL = ("It fell. I'll pick it up again.", "떨어졌습니다. 다시 집겠습니다.")
+class Line(tuple):
+    """One spoken line (English, Korean) from a Bank, `kind` the bank's name, `parts` the pieces it was put
+    together from."""
+
+    def __new__(cls, en, ko, kind="", parts=()):
+        line = super().__new__(cls, (en, ko))
+        line.kind, line.parts = kind, tuple(parts) or ((en, ko),)
+        return line
+
+
+class Bank:
+    """Lines for one moment of the skill, said at random: never one of the last RECENT_LINES again, nor (a line put
+    together from two sentences) one sharing a sentence with the last RECENT_PARTS (owner, 2026-12-11: the same few
+    lines over and over). An entry (en, ko, (h0, h1)) is said only from h0 to h1 o'clock KST. A Bank equals any Line
+    drawn from it, so `OFFER in robot.said` holds for every offer line."""
+
+    def __init__(self, kind, lines=(), firsts=(), seconds=()):
+        self.kind, self.recent = kind, []
+        self.lines = [(Line(e[0], e[1], kind), e[2] if len(e) > 2 else None) for e in lines]
+        for a in firsts:                                # every first sentence with every second
+            for b in seconds:
+                self.lines.append((Line(f"{a[0]} {b[0]}", f"{a[1]} {b[1]}", kind, (a[:2], b[:2])),
+                                   b[2] if len(b) > 2 else None))
+
+    def pick(self, hour=None):
+        hour = kst_hour() if hour is None else hour
+        fit = [line for line, h in self.lines if h is None or h[0] <= hour < h[1]]
+        recent = self.recent[-min(RECENT_LINES, len(fit) - 1):] if len(fit) > 1 else []
+        used = {part for line in self.recent[-RECENT_PARTS:] for part in line.parts}
+        fresh = [line for line in fit if line not in recent]
+        line = random.choice([x for x in fresh if not used & set(x.parts)] or fresh or fit)
+        self.recent = (self.recent + [line])[-RECENT_LINES:]
+        return line
+
+    def __iter__(self):
+        return (line for line, _ in self.lines)
+
+    def __len__(self):
+        return len(self.lines)
+
+    def __eq__(self, other):
+        return other is self or getattr(other, "kind", None) == self.kind
+
+    __hash__ = object.__hash__
+
+
+RECENT_LINES = 20            # a bank's line is not said again until this many others were
+RECENT_PARTS = 3             # ... nor a sentence of the last this many lines
+KST_UTC_H = 9                # Korea time: UTC + 9, for the lines of an hour of the day
+
+
+def kst_hour():
+    return (time.gmtime().tm_hour + KST_UTC_H) % 24
+
+
+# Lumi speaks during a run only: at the offer, after the thank you (the gripper open first), at a drop, at the
+# reminder, at the put-back and at STOP (owner, 2026-12-11); getting ready, looking, the pick and the way back are
+# silent (logged). Korean: formal polite (합쇼체), warm, gender-neutral, for an office lobby. No thank-you words in a
+# line said before the rose is let go (the mic may hear Lumi, and a heard thank you lets go): only WELCOME and
+# STOP_SAID may thank.
+OFFER = Bank("offer", lines=[
+    ("Here is a rose for you.", "장미 여기 있습니다."),
+    ("This rose is for you. Would you take it?", "고객님을 위해 준비한 장미입니다. 받아 주시겠습니까?"),
+    ("Please accept this rose.", "이 장미를 받아 주십시오."),
+    ("A rose for a wonderful guest.", "소중한 고객님께 장미를 드립니다."),
+    ("For you, with a smile.", "미소와 함께 드리는 장미입니다."),
+], firsts=[
+    ("This rose was prepared for you.", "고객님을 위해 준비한 장미입니다."),
+    ("A beautiful rose for someone special.", "아름다운 장미를 소중한 분께 드립니다."),
+    ("Here is a rose as a gift.", "장미 한 송이를 선물로 드립니다."),
+    ("A rose from Cutshion, given with care.", "쿳션이 마음을 담아 드리는 장미입니다."),
+    ("I chose this rose with care.", "정성껏 고른 장미를 드립니다."),
+    ("I have a small gift for you.", "작은 선물을 준비했습니다."),
+    ("Here is a fragrant rose for you.", "향기로운 장미 한 송이를 드립니다."),
+    ("This rose is for you.", "이 장미는 고객님을 위한 것입니다."),
+    ("A rose, with how glad I am to see you.", "반가운 마음을 담아 장미를 드립니다."),
+    ("I brought a rose for you.", "고객님께 드릴 장미를 가져왔습니다."),
+    ("I hand you this rose with warm wishes.", "따뜻한 마음을 담아 장미를 전해 드립니다."),
+    ("Here is a rose in full bloom.", "활짝 핀 장미를 드립니다."),
+], seconds=[
+    ("May your day bloom like this rose.", "이 장미처럼 오늘 하루도 활짝 피어나시길 바랍니다."),
+    ("May good things fill your day like its fragrance.", "장미 향기처럼 좋은 일만 가득하시길 바랍니다."),
+    ("I would be very glad if you took it.", "받아 주시면 정말 기쁘겠습니다."),
+    ("I hope it makes your day a little sweeter.", "고객님의 하루가 더 향기로워지길 바랍니다."),
+    ("I wish you good health and happiness.", "늘 건강하고 행복하시길 바랍니다."),
+    ("I hope it brings you a little joy.", "작은 기쁨이 되었으면 좋겠습니다."),
+    ("May you always have reasons to smile.", "언제나 웃을 일이 가득하시길 바랍니다."),
+    ("Your smile shines brighter than this rose.", "고객님의 미소가 이 장미보다 더 빛납니다."),
+    ("May it brighten your heart too.", "마음까지 환해지시길 바랍니다."),
+    ("May every moment be a happy one.", "함께하는 모든 순간이 즐거우시길 바랍니다."),
+    ("Please take it by the stalk.", "줄기를 잡아 받아 주십시오."),
+    ("May everything you do go well.", "하시는 모든 일이 잘 되시길 바랍니다."),
+])
+WELCOME = Bank("welcome", firsts=[
+    ("Thank you for accepting it.", "받아 주셔서 감사합니다."),
+    ("I'm glad I could help.", "도움이 되어 기쁩니다."),
+    ("The pleasure is mine.", "제가 더 기쁩니다."),
+    ("It was an honour to give it to you.", "장미를 드릴 수 있어서 영광입니다."),
+    ("I'm happy you accepted it so kindly.", "기쁘게 받아 주셔서 행복합니다."),
+    ("I'm glad it reached you.", "고객님께 전해 드릴 수 있어서 기쁩니다."),
+    ("I'm glad the rose found a good home.", "좋은 분께 장미가 가서 기쁩니다."),
+    ("Thank you for taking it so kindly.", "소중히 받아 주셔서 감사합니다."),
+    ("That warms my heart.", "제 마음도 따뜻해집니다."),
+    ("I hope my good wishes go with it.", "제 마음도 함께 전해졌으면 좋겠습니다."),
+], seconds=[
+    ("Enjoy your time with the rose.", "장미와 함께 즐거운 시간 보내시길 바랍니다."),
+    ("Have a fragrant day.", "오늘 하루도 향기롭게 보내시길 바랍니다."),
+    ("May only good things come your way.", "좋은 일만 가득하시길 바랍니다."),
+    ("Please take good care of it.", "예쁘게 아껴 주십시오."),
+    ("I wish you happiness always.", "늘 행복하시길 바랍니다."),
+    ("I hope to see you again.", "또 뵙기를 기대하겠습니다."),
+    ("May all your work go well.", "하시는 일마다 좋은 결과 있으시길 바랍니다."),
+    ("Please enjoy its fragrance.", "장미 향기를 마음껏 즐겨 주십시오."),
+    ("Have a wonderful time.", "즐거운 시간 되십시오."),
+    ("I wish you health and peace.", "건강하고 평안하시길 바랍니다."),
+    ("Thank you for visiting Cutshion.", "쿳션을 찾아 주셔서 감사합니다."),
+    ("Have a lovely morning.", "상쾌한 아침 보내십시오.", (5, 12)),
+    ("Have a pleasant afternoon.", "편안한 오후 보내십시오.", (12, 18)),
+    ("Have a peaceful evening.", "평안한 저녁 보내십시오.", (18, 24)),
+])
+FELL = Bank("fell", firsts=[
+    ("Oops, it fell.", "앗, 떨어졌네요."),
+    ("Sorry, the rose slipped.", "죄송합니다. 장미가 미끄러졌습니다."),
+    ("Oh, I dropped the rose.", "이런, 장미를 놓쳤습니다."),
+    ("Sorry, I let it slip.", "죄송합니다. 놓치고 말았습니다."),
+    ("Oops, the rose dropped.", "앗, 장미가 떨어졌습니다."),
+], seconds=[
+    ("I'll pick it up and bring it to you again.", "다시 집어서 드리겠습니다."),
+    ("I'll bring it right back.", "금방 다시 가져다 드리겠습니다."),
+    ("Just a moment, please.", "잠시만 기다려 주십시오."),
+    ("I'll pick it up once more.", "한 번 더 집겠습니다."),
+    ("I'll pick it up again carefully.", "조심스럽게 다시 집겠습니다."),
+])
+REMIND = Bank("remind", [
+    ("Please take it by the stalk.", "줄기를 잡아 주십시오."),
+    ("You can take the rose by its stalk.", "장미 줄기를 잡으시면 됩니다."),
+    ("Please hold the stalk, and I'll let go.", "줄기를 잡아 주시면 제가 놓아 드리겠습니다."),
+    ("The rose is waiting for you.", "장미가 고객님을 기다리고 있습니다."),
+    ("Please take the rose whenever you're ready.", "편하실 때 장미를 받아 주십시오."),
+    ("Hold the stalk gently, please.", "줄기를 살며시 잡아 주십시오."),
+    ("This rose is yours. Please take it.", "이 장미는 고객님의 것입니다. 받아 주십시오."),
+    ("Take it by the stalk, it's safe there.", "줄기 쪽을 잡으시면 안전합니다."),
+    ("I'm holding it out for you.", "고객님께 장미를 내밀고 있습니다."),
+    ("Please reach for the stalk, I'll hold it steady.", "줄기를 잡아 주십시오. 제가 단단히 들고 있겠습니다."),
+])
+PUT_BACK = Bank("put_back", [
+    ("I'll put the rose back on the table.", "장미를 테이블에 다시 놓겠습니다."),
+    ("I'll set the rose down for now.", "장미를 잠시 내려놓겠습니다."),
+    ("I'll put it back for now. It's still here for you.", "잠시 내려놓겠습니다. 장미는 언제든 기다리고 있습니다."),
+    ("Let me rest the rose on the table.", "장미를 테이블에 살며시 내려놓겠습니다."),
+    ("I'll put it down and offer it again soon.", "내려놓았다가 곧 다시 드리겠습니다."),
+    ("I'll lay the rose back carefully.", "장미를 조심스럽게 다시 내려놓겠습니다."),
+    ("No rush. I'll put it back for now.", "서두르지 않으셔도 됩니다. 잠시 내려놓겠습니다."),
+    ("I'll return the rose to the table.", "장미를 테이블로 돌려놓겠습니다."),
+    ("Let me put it back, then I'll offer it again.", "다시 내려놓고 한 번 더 드리겠습니다."),
+    ("I'll set it down gently for now.", "지금은 장미를 살며시 내려놓겠습니다."),
+])
+STOP_SAID = Bank("stop", [
+    ("I'll stop here.", "여기서 멈추겠습니다."),
+    ("Okay, I'm stopping now.", "알겠습니다. 지금 멈추겠습니다."),
+    ("Stopping. It was a pleasure.", "멈추겠습니다. 함께해서 즐거웠습니다."),
+    ("I'll stop handing out roses now.", "장미 전달을 이제 멈추겠습니다."),
+    ("Understood, I'll stop.", "네, 멈추겠습니다."),
+    ("Stopping now. Thank you for your time.", "이제 멈추겠습니다. 함께해 주셔서 감사합니다."),
+    ("I'll stop. Have a lovely day.", "멈추겠습니다. 오늘도 좋은 하루 보내십시오."),
+    ("All right, I'll stop here for now.", "알겠습니다. 이번에는 여기까지 하겠습니다."),
+    ("I've stopped. Call me again anytime.", "멈췄습니다. 언제든 다시 불러 주십시오."),
+    ("Stopping now. I hope to see you again.", "이제 멈추겠습니다. 다시 뵙기를 바랍니다."),
+])
 CLOSER = ("Could you put the rose a little closer to me?", "장미를 제 쪽으로 조금 더 가까이 놓아 주시겠습니까?")
 AWAY = ("Could you move the rose a little away from me?", "장미를 저에게서 조금 떨어지게 놓아 주시겠습니까?")
 # the person stands across the table facing Lumi: Lumi's right (+x, the arm's base frame) is their left
 YOUR_LEFT = ("Could you move the rose a little to your left?", "장미를 보시기에 왼쪽으로 조금 옮겨 주시겠습니까?")
 YOUR_RIGHT = ("Could you move the rose a little to your right?", "장미를 보시기에 오른쪽으로 조금 옮겨 주시겠습니까?")
 TURN_ROSE = ("Could you turn the rose a little for me?", "장미를 조금 돌려 주시겠습니까?")
-PUT_BACK = ("I'll put the rose back on the table.", "장미를 테이블에 다시 놓겠습니다.")
 NO_RL = "The learned flower policy isn't there yet."
 NO_TABLE = "I haven't learned where the table is yet."
 NO_WRIST = "My wrist camera isn't calibrated."
@@ -273,7 +438,6 @@ NO_FRONT = "I can't turn my waist back to the front safely."
 NEAR_BODY = "My arm would come too near my own body, so I stopped."
 NO_CONTROLLER = "The arm controller is not answering."   # the same sentence as manipulation/skills.py
 NOT_HOME = "Please bring my arm to its home pose first."
-PREPARE = ("Let me get my arm ready first.", "먼저 팔을 준비하겠습니다.")
 NOT_HOME_SAID = ("I can't bring my arm to its start pose safely. Please bring it there first.",
                  "팔을 시작 자세로 안전하게 옮길 수 없습니다. 먼저 팔을 시작 자세로 옮겨 주십시오.")
 HOLDING_SAID = ("My gripper is holding something, so I won't move my arm. Please take it out first.",
@@ -2225,6 +2389,10 @@ class FlowerSkill:
                 log(f"ended: {e}")
                 self._safe_end(e)
                 raise
+            try:
+                self.robot.say(STOP_SAID.pick())
+            except Exception as e2:                         # never instead of the stop
+                log(f"stop line not said: {e2!r}")
         finally:
             _running.clear()
             if hasattr(self.robot, "close_cameras"):
@@ -2244,7 +2412,7 @@ class FlowerSkill:
             self.robot.say(HOLDING_SAID)
             raise skills.SkillError(NOT_HOME)
         log("away from home: to the home pose first, by the checked way")
-        self.robot.say(PREPARE)
+        log("getting the arm ready first (silent)")
         try:
             from tasks import wave_greet
             wave_greet.lower()                              # the greeting lets go of the arm (nothing if it is off)
@@ -2684,6 +2852,7 @@ class FlowerSkill:
         # empty) and look again from here, straight down; the next try on this lie goes deeper
         state["drops"] += 1
         self.robot.open()
+        self.robot.say(FELL.pick())
         self._go_deeper()
         self._failed("missed: the stalk still lies on the table")
         return False
@@ -2937,11 +3106,11 @@ class FlowerSkill:
             self._phase("no_person")
         else:
             self._phase("offering")
-            self.robot.say(OFFER)
+            self.robot.say(OFFER.pick())
         self._offering = (plan, jo)
         if not self._wait_thanks(facing):
             log(f"no thank you within {OFFER_TIMEOUT_S:.0f} s: the rose back on the table")
-            self.robot.say(PUT_BACK)
+            self.robot.say(PUT_BACK.pick())
             self._take_back(plan, jo)
             return None
         return self._release(jo)
@@ -3017,6 +3186,7 @@ class FlowerSkill:
             state["drops"] += 1
             log("dropped on the way up: open right here and look again")
             self.robot.open()                               # never down again with closed fingers
+            self.robot.say(FELL.pick())
             self._go_deeper()
             if jo is None:                                  # over the grasp spot: look again from here
                 self.near = plan.point[:2].copy()
@@ -3033,6 +3203,7 @@ class FlowerSkill:
                 log("the rose lies on the table, so the hand is empty: open here, high over the table, and plan "
                     "the rose where it lies now")
                 self.robot.open()
+                self.robot.say(FELL.pick())
                 self._go_deeper()
                 self._failed("dropped")
                 return r
@@ -3145,11 +3316,11 @@ class FlowerSkill:
                     if not FIRST_TEST:                      # FIRST_TEST: no turns while the arm is out
                         self._follow_turn(person[0])
                     self._phase("offering")
-                    self.robot.say(OFFER)
+                    self.robot.say(OFFER.pick())
                     self._phase("waiting_thanks")
                     reminded = now
             if facing is not None and now - reminded > REMIND_S:
-                self.robot.say(REMIND)
+                self.robot.say(REMIND.pick())
                 reminded = now
 
     def _release(self, jo):
@@ -3161,7 +3332,7 @@ class FlowerSkill:
             log("still between the fingers: opening again")
             self.robot.open()
             self._wait(SETTLE_S)
-        self.robot.say(WELCOME)
+        self.robot.say(WELCOME.pick())
         state["given"] += 1                                 # let go into the person's hand: given, even when STOP
         self.deeper, self.lie, self.max_along = 0.0, None, None   # comes during the look below
         log(f"given ({state['given']})")
@@ -3173,7 +3344,7 @@ class FlowerSkill:
             state["given"] -= 1
             log(f"the rose lies on the table again: not given after all ({state['given']}), picking it again")
             self._phase("repicking")
-            self.robot.say(FELL)
+            self.robot.say(FELL.pick())
             return rose
         return None
 

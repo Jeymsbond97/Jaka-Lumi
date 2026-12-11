@@ -755,7 +755,7 @@ def test_away_from_home_it_goes_home_first_with_one_press(fast, monkeypatch):
     robot.j = motion.nearest(list(motion.poses()["wave_start"]), HOME)   # the hand up for the greeting
     out = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
     assert out["given"] == 1 and lowered == [True]
-    assert robot.said[0] == flower.PREPARE
+    assert robot.said[0] == flower.OFFER                 # getting ready is silent (owner, 2026-12-11)
     k = robot.calls.index(("home",))
     assert not any(c[0] == "open" for c in robot.calls[:k])            # homed before the first open
 
@@ -772,7 +772,7 @@ def test_no_checked_way_home_is_refused_aloud(fast, monkeypatch):
     robot.home = refuse
     with pytest.raises(skills.SkillError, match=flower.NOT_HOME):
         flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
-    assert robot.said == [flower.PREPARE, flower.NOT_HOME_SAID]
+    assert robot.said == [flower.NOT_HOME_SAID]
     assert not any(c[0] == "open" for c in robot.calls)
 
 
@@ -1944,6 +1944,7 @@ def test_a_run_switches_to_english_on_an_english_sentence(fast):
 def test_the_korean_lines_are_formal():
     lines = [v[1] for k, v in vars(flower).items() if k.isupper() and isinstance(v, tuple) and len(v) == 2
              and all(isinstance(x, str) for x in v) and re.search(r"[가-힣]", v[1])]
+    lines += [line[1] for bank in _banks() for line in bank]
     assert lines and not [t for t in lines if re.search(r"(?:요|게요|네요)[.?!]?$", t.strip())]
 
 
@@ -2010,3 +2011,80 @@ def test_a_corrected_align_out_of_reach_is_viewed_lower(fast, monkeypatch):
 def test_a_straight_move_out_of_reach_looks_again(fast, monkeypatch):
     out, robot = _reach_run(monkeypatch, times=1, ask=False)   # the controller refuses the move itself, once
     assert robot.refused == 1 and out["given"] == 1      # back up, looked again, picked, given: not ended
+
+
+def _banks():
+    return [v for v in vars(flower).values() if isinstance(v, flower.Bank)]
+
+
+def _sentences(ko):
+    return [x for x in re.split(r"(?<=[.?!])\s+", ko.strip()) if x]
+
+
+def test_many_warm_lines_for_each_moment():
+    sizes = {b.kind: len(b) for b in _banks()}
+    assert set(sizes) == {"offer", "welcome", "fell", "remind", "put_back", "stop"}
+    assert sizes["offer"] >= 100 and sizes["welcome"] >= 100 and sizes["fell"] >= 20
+    for bank in _banks():
+        lines = list(bank)
+        assert len({l[1] for l in lines}) == len(lines) and len({l[0] for l in lines}) == len(lines), bank.kind
+        for en, ko in lines:
+            assert re.search(r"[가-힣]", ko) and not re.search(r"[가-힣]", en)
+            for x in _sentences(ko):                      # 합쇼체 / 해요체, never 반말
+                assert re.search(r"(?:니다|니까|시오|요)[.?!]$", x), x
+            assert not re.search(r"컷션|커션|당신|오빠|언니|형님|누나|아가씨|여자|남자", ko), ko
+            assert "-" not in en + ko and "\u2014" not in en + ko
+    before_letting_go = ("offer", "fell", "remind", "put_back")
+    for bank in _banks():                                # Lumi's own words must not let go of the rose
+        if bank.kind in before_letting_go:
+            assert not [l for l in bank if flower.is_thanks(l[0]) or flower.is_thanks(l[1])], bank.kind
+
+
+def test_a_line_is_not_said_again_soon():
+    for bank in _banks():
+        said = [bank.pick(hour=14) for _ in range(300)]
+        keep = min(flower.RECENT_LINES, len(bank) - 1)
+        for i in range(1, len(said)):
+            assert said[i] not in said[max(0, i - keep):i], bank.kind
+    offers = [flower.OFFER.pick(hour=14) for _ in range(50)]
+    for a, b in zip(offers, offers[1:]):                 # nor a sentence of the line before
+        assert not set(a.parts) & set(b.parts)
+
+
+def test_hour_lines_only_at_their_hour():
+    morning = {l for l in flower.WELCOME if "아침" in l[1]}
+    evening = {l for l in flower.WELCOME if "저녁" in l[1]}
+    assert morning and evening
+    at_night = {flower.WELCOME.pick(hour=2) for _ in range(400)}
+    at_nine = {flower.WELCOME.pick(hour=9) for _ in range(400)}
+    assert not at_night & (morning | evening) and at_nine & morning and not at_nine & evening
+    timed = re.compile(r"아침|오후|저녁|밤|새벽|morning|afternoon|evening|night")
+    for bank in _banks():
+        for line, h in bank.lines:
+            assert h is not None or not timed.search(line[0] + line[1]), line
+
+
+class _SpeechRobot(FakeRobot):
+    def say(self, line):
+        super().say(line)
+        self.calls.append(("say", getattr(line, "kind", None), flower.state["phase"]))
+
+
+def test_speech_only_at_the_offer_after_the_thanks_and_at_stop(fast, monkeypatch):
+    monkeypatch.setattr(flower, "_holding", lambda: False)
+    w = World(NEAR, people=[0.0])
+    robot = _SpeechRobot(w, ["thank you"], stop_after=("close", 2))
+    robot.j = motion.nearest(list(motion.poses()["wave_start"]), HOME)   # getting the arm ready first: silent
+    monkeypatch.setattr(__import__("tasks.wave_greet", fromlist=["x"]), "lower", lambda *a, **k: None)
+    out = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    says = [c for c in robot.calls if c[0] == "say"]
+    assert out["given"] == 1 and [k for _, k, _ in says] == ["offer", "welcome", "stop"]
+    assert not [c for c in says if c[2] in ("looking", "picking", "repicking", "turning") and c[1] != "stop"]
+    k = robot.calls.index(says[1])
+    assert any(c[0] == "open" for c in robot.calls[k - 3:k])   # opened first, then the closing line
+
+
+def test_a_drop_is_said_kindly(fast):
+    w = World(NEAR, people=[0.0], drop_on_lift=1)
+    out, robot = run_skill(w, heard=["thank you"], stop_after=("close", 3))
+    assert flower.FELL in robot.said and out["given"] == 1
