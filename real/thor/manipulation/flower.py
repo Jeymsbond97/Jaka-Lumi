@@ -245,17 +245,17 @@ WRIST_LOOK_S = 20.0          # nothing seen: the arm goes round the wrist camera
 DRY_MM = 15.0                # `hover`: the tips stop this far above the stalk (the morning check, nothing closes)
 
 # ---------- words (English, Korean) ----------
-OFFER = ("Here is a rose for you.", "장미 받으세요.")
-REMIND = ("Please take it by the stalk.", "줄기를 잡아 주세요.")   # no thank-you words: the mic may hear Lumi
-WELCOME = ("You're welcome.", "천만에요.")
-FELL = ("It fell. I'll pick it up again.", "떨어졌네요. 다시 집을게요.")
-CLOSER = ("Could you put the rose a little closer to me?", "장미를 제 쪽으로 조금 더 가까이 놓아 주시겠어요?")
-AWAY = ("Could you move the rose a little away from me?", "장미를 저에게서 조금 떨어지게 놓아 주시겠어요?")
+OFFER = ("Here is a rose for you.", "장미 여기 있습니다.")
+REMIND = ("Please take it by the stalk.", "줄기를 잡아 주십시오.")   # no thank-you words: the mic may hear Lumi
+WELCOME = ("You're welcome.", "도움이 되어 기쁩니다.")
+FELL = ("It fell. I'll pick it up again.", "떨어졌습니다. 다시 집겠습니다.")
+CLOSER = ("Could you put the rose a little closer to me?", "장미를 제 쪽으로 조금 더 가까이 놓아 주시겠습니까?")
+AWAY = ("Could you move the rose a little away from me?", "장미를 저에게서 조금 떨어지게 놓아 주시겠습니까?")
 # the person stands across the table facing Lumi: Lumi's right (+x, the arm's base frame) is their left
-YOUR_LEFT = ("Could you move the rose a little to your left?", "장미를 보시기에 왼쪽으로 조금 옮겨 주시겠어요?")
-YOUR_RIGHT = ("Could you move the rose a little to your right?", "장미를 보시기에 오른쪽으로 조금 옮겨 주시겠어요?")
-TURN_ROSE = ("Could you turn the rose a little for me?", "장미를 조금 돌려 주시겠어요?")
-PUT_BACK = ("I'll put the rose back on the table.", "장미를 테이블에 다시 놓을게요.")
+YOUR_LEFT = ("Could you move the rose a little to your left?", "장미를 보시기에 왼쪽으로 조금 옮겨 주시겠습니까?")
+YOUR_RIGHT = ("Could you move the rose a little to your right?", "장미를 보시기에 오른쪽으로 조금 옮겨 주시겠습니까?")
+TURN_ROSE = ("Could you turn the rose a little for me?", "장미를 조금 돌려 주시겠습니까?")
+PUT_BACK = ("I'll put the rose back on the table.", "장미를 테이블에 다시 놓겠습니다.")
 NO_RL = "The learned flower policy isn't there yet."
 NO_TABLE = "I haven't learned where the table is yet."
 NO_WRIST = "My wrist camera isn't calibrated."
@@ -275,8 +275,7 @@ HOLDING_SAID = ("My gripper is holding something, so I won't move my arm. Please
                 "그리퍼에 무언가를 잡고 있어서 팔을 움직이지 않겠습니다. 먼저 빼 주십시오.")
 SAFE_UP_MM = 120.0           # a run that ends on a fault with the tips lower than this over the table: up to here first
 SAFE_UP_MM_S = 15.0          # ... this slowly (a stalk may still lie between the fingers)
-ENDED_CONTROLLER = ("My arm controller stopped answering, so I stopped. My arm is up and safe.",
-                    "팔 제어기가 응답하지 않아서 멈췄습니다. 팔은 안전하게 들어 올렸습니다.")
+ENDED_CONTROLLER = ("My arm controller stopped answering, so I stopped.", "팔 제어기가 응답하지 않아서 멈췄습니다.")
 ENDED_FAULT = ("Something went wrong, so I stopped handing out roses.", "문제가 생겨서 장미 전달을 멈췄습니다.")
 TOO_MANY_FAILS = "I missed the rose three times in a row, so I stopped."
 NO_TOUCHES = "Please teach me the table again with three touches."
@@ -285,6 +284,23 @@ NO_PUT_BACK = "I can't put the rose back safely, so I stopped."
 # every reason the skill itself refuses or ends with (fixed sentences: the app translates them, OVERNIGHT.md
 # "Flower reasons"); STOP ends it with status done, stopped true
 REASONS = (NOT_HOME, TOO_MANY_FAILS, NO_TOUCHES, NO_HOVER, NO_PUT_BACK, NO_SURE, NO_TABLE, NO_WRIST, NO_HEAD, NO_RL, NO_RL_GRASP, BAD_METHOD, NO_GRIPPER, NO_FRONT, NO_CONTROLLER)
+
+# the language spoken (owner, 2026-12-11, for the whole robot): Korean (formal) by default; English only after a real
+# English sentence from the person, EN_SWITCH_WORDS words or more and no filler, as assistant/lumi.py heard_lang
+EN_SWITCH_WORDS = 3
+FILLER = re.compile(r"\W*(?:(?:okay|ok|oh|uh|um|wow|whoa|yeah|yep|yes|no|nope|hmm|huh|ah|eh|mm|right|alright|well|so|"
+                    r"come|go|this evening|네|예|응|어|음|와|오|아|흠)\W*){1,2}", re.I)   # assistant/lumi.py's FILLER
+
+
+def heard_lang(text, now="ko"):
+    """The language to speak after hearing `text` while in `now`: Korean when it is Korean (Hangul), English only
+    for an English sentence of EN_SWITCH_WORDS words or more that is no filler; else `now` stays."""
+    if re.search(r"[가-힣]", text):
+        return "ko"
+    if len(re.findall(r"[A-Za-z']+", text)) >= EN_SWITCH_WORDS and not FILLER.fullmatch(text):
+        return "en"
+    return now
+
 
 # heard while offering: a thank you, English or Korean only (owner, 2026-12-09); "no thanks" is no thank you
 THANKS = re.compile(r"\bthank(?:s| you)\b|\bthanx\b|\bthx\b|고마워|고맙|감사|땡큐", re.I)
@@ -2114,7 +2130,10 @@ class FlowerSkill:
     def __init__(self, method="planned", lang="en", robot=None, eyes=None, listen=None):
         if method not in ("planned", "rl"):
             raise skills.SkillError(BAD_METHOD)
-        self.method, self.robot = method, robot or Robot(lang, listen)
+        if lang != "ko":                                    # the app's language is only a hint: Korean by default
+            log(f"the app asked for {lang!r}: speaking Korean until someone says an English sentence")
+        self.method, self.robot = method, robot or Robot("ko", listen)
+        self.robot.lang = "ko"
         self.eyes = eyes or Eyes()
         self.policy = None
         self.plane = None
@@ -3052,6 +3071,10 @@ class FlowerSkill:
             skills._go_on()
             if text:
                 log(f"heard while offering: {text!r}")
+                lang = heard_lang(text, getattr(self.robot, "lang", "ko"))
+                if lang != getattr(self.robot, "lang", "ko"):
+                    log(f"speaking {'English' if lang == 'en' else 'Korean'} now")
+                    self.robot.lang = lang
                 if is_thanks(text):
                     return True
             now = time.time()

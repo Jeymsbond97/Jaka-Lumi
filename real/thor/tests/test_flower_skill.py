@@ -1908,3 +1908,38 @@ def test_the_lens_turns_while_the_arm_moves(monkeypatch):
     table = wrist_cam.focus_value("table")
     assert _Cam.log[1:] == [("lens", table), ("drop",)]   # no focus wait at the picture: only the old frames dropped
     assert slept == []
+
+
+# ---------- owner, 2026-12-11: Korean by default, English only after a real English sentence ----------
+def test_korean_by_default_even_when_the_app_says_english():
+    assert flower.FlowerSkill("planned", "en").robot.lang == "ko"          # the app's "en" is only a hint
+    robot = flower.Robot("en")
+    flower.FlowerSkill("planned", "en", robot=robot)
+    assert robot.lang == "ko"
+
+
+def test_english_only_after_an_english_sentence():
+    assert flower.heard_lang("Okay.", "ko") == "ko"
+    assert flower.heard_lang("Thank you.", "ko") == "ko"           # two words: a thank you, but no switch
+    assert flower.heard_lang("Oh wow.", "ko") == "ko"
+    assert flower.heard_lang("Thank you so much.", "ko") == "en"
+    assert flower.heard_lang("감사합니다.", "en") == "ko"
+    assert flower.heard_lang("Yes.", "en") == "en"
+
+
+def test_a_run_switches_to_english_on_an_english_sentence(fast):
+    w = World(NEAR, people=[0.0])
+    robot = FakeRobot(w, ["Thank you very much."])
+    robot.lang = "en"
+    flower.FlowerSkill("planned", "en", robot=robot, eyes=FakeEyes(w)).run()
+    assert robot.lang == "en"                            # switched by the sentence, not by the app
+    w = World(NEAR, people=[0.0])
+    robot = FakeRobot(w, ["Thank you."])
+    flower.FlowerSkill("planned", "en", robot=robot, eyes=FakeEyes(w)).run()
+    assert robot.lang == "ko" and flower.is_thanks("Thank you.") and flower.is_thanks("감사합니다")
+
+
+def test_the_korean_lines_are_formal():
+    lines = [v[1] for k, v in vars(flower).items() if k.isupper() and isinstance(v, tuple) and len(v) == 2
+             and all(isinstance(x, str) for x in v) and re.search(r"[가-힣]", v[1])]
+    assert lines and not [t for t in lines if re.search(r"(?:요|게요|네요)[.?!]?$", t.strip())]
