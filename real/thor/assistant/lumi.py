@@ -8,11 +8,14 @@
 
 Behaviour
 - Every person the camera sees gets a track (an ID followed from frame to frame).
-- Lumi speaks only when called: a wake word ("Lumi", "Hi Lumi", "Hi", "How are you", "루미야", "안녕하세요", "하이")
-  or a wave (a hand up, facing it) from someone in the greeting zone. Someone who only stands there or walks past is
-  not greeted, and nobody is greeted during a task or a drive. Greeted: the head turns to them, "Hi, I'm Lumi..."
-  (a greeting never moves the arm). The talk then goes on without the wake word until a goodbye or TALK_IDLE_S of
-  silence (ended without a word); then a call is needed again.
+- Lumi speaks only when called by name ("Lumi", "Hey Lumi", "루미야", "헤이 루미", "루미 씨": assistant/wake_gate.py)
+  or by a wave (a hand up, facing it) from someone in the greeting zone. A greeting alone ("안녕하세요", "Hi") and Lumi
+  named in the third person ("루미 귀엽다") are no call: guests in the lobby talk among themselves (owner, 2026-12-11).
+  Someone who only stands there or walks past is not greeted, and nobody is greeted during a task or a drive.
+  Greeted: the head turns to them, "Hi, I'm Lumi..." (a greeting never moves the arm). Every later sentence needs the
+  name again, except the reply to Lumi's own question within FOLLOWUP_S (a call alone: the request within
+  FOLLOWUP_S) and the words of someone Lumi does a task with (following, a fetch, a mission, the hand held out).
+  Words without a call are logged "ignored (no wake word): ..." and get no reply. A stop word needs no name.
 - An answer is never cut for someone new: a call while Lumi talks is answered after it, turned to the caller.
 - When the person disappears from the camera (LOST_S), listening and speaking stop at once.
 - Voice commands (English / Korean): go to <marker>, go home, look left/right/up/down/center, wave, stop. The arm
@@ -98,6 +101,7 @@ from assistant import web
 from assistant import fetch_dialog
 from assistant import seeing
 from assistant import memory
+from assistant import wake_gate
 from assistant.brain import Brain
 from tasks import wave_greet
 
@@ -589,6 +593,9 @@ CLOSING_WAIT_S = 8.0               # s of silence after "okay" / "thank you" / "
 ANSWER_ECHO_S = 10.0               # s of Lumi's speech a dialog answer is checked against for echo: only the question
                                    # (the wake reply "Yes?" 20 s earlier swallowed the answer "Yes. Yes.", 2026-10-21)
 VOICE_SESSION_S = 15.0             # s a conversation started by voice (nobody in view) waits for the next words
+FOLLOWUP_S = 8.0                   # s after Lumi's answer asked something (or a call alone) in which the person may
+                                   # begin to speak without the name; later words need a call again (owner, 2026-12-11:
+                                   # guests talking among themselves were answered; estimate, to tune live)
 SPEAKER_MATCH_DEG = 25.0           # a voice direction belongs to the visible person within this angle
 FOCUS_EVERY_S = 0.5                # s between checks that the head is still on the person Lumi talks with
 FOCUS_DEG = 8.0                    # deg that person may move off the head's direction before the head follows
@@ -1248,6 +1255,8 @@ class Lumi:
         self.asked_go_on = False         # "Can I go on with my task?" was asked
         self.stopped_mission = None      # (task, steps left, time) a stop word ended: "Lumi, keep going" (resume_stopped)
         self.voice_until = 0.0           # a conversation started by voice with nobody in view lasts until then
+        self.followup_until = 0.0        # words begun before this need no name: Lumi just asked them something
+        self.followup_turn = False       # this turn's words came without the name (the reply to Lumi's question)
         self.quiet_until = 0.0           # after "be quiet": no greetings until then
         self._yaw, self._yaw_time = 0.0, 0.0
         self.pending_text = None         # a question the visitor asked while Lumi was talking (barge-in)
@@ -2969,6 +2978,10 @@ class Lumi:
         if brain_mod.is_closing(text):
             log(f"  interrupted: {text!r} - stop talking, listen")
             return True
+        if (len(text.split()) >= 2 or brain_mod.WAKE_WORD_RE.search(text)) and not \
+                (wake_gate.called(text) or self.no_call_needed(text)):   # guests' talk over Lumi's answer
+            log(f"  ignored (no wake word): {text} - said while I talked")
+            return False
         if len(text.split()) >= 2 or brain_mod.WAKE_WORD_RE.search(text):
             log(f"  interrupted by a new question: {text!r} (sound match {mouth.last_echo and round(mouth.last_echo, 2)})")
             self.pending_text = text
@@ -3038,10 +3051,12 @@ class Lumi:
             log(f"WELCOME BACK person #{track.id} after {gone:.0f} s, at {track.distance} m, {track.angle:+.0f} deg")
             self.turn_head(HEAD_SIGN * track.angle)
             mouth.say(WELCOME_BACK[self.lang])
+            self.followup_until = time.time() + FOLLOWUP_S   # "How can I help you?": the answer needs no name
             return
         log(f"GREET person #{track.id} at {track.distance} m, {track.angle:+.0f} deg")
         self.turn_head(HEAD_SIGN * track.angle)          # speech only: a greeting never moves the arm
         mouth.say(GREETING_EN if self.lang == "en" else GREETING)   # cached at start: plays at once
+        self.followup_until = time.time() + FOLLOWUP_S
 
     def waver(self):
         """The person in the greeting zone not greeted yet who waves at Lumi (a hand up, facing it) in two looks
@@ -3097,6 +3112,17 @@ class Lumi:
         if text and (why := self.not_to_me(text)):
             log(f"  ignored {text!r}: {why}")
             text = None
+        self.followup_turn = False
+        if text and not self.no_call_needed(text):
+            d = self.to_me(text, u)
+            if d.kind == "ignore":
+                log(f"  ignored (no wake word): {text}" + ("" if d.why == "no wake word" else f" - {d.why}"))
+                text = None
+            elif d.kind == "followup":
+                log(f"  the reply to my question (no name needed): {text!r}")
+                self.followup_turn = True
+            else:
+                text = d.rest or ("루미야?" if re.search(r"[가-힣]", text) else "Lumi?")   # the name alone: "네?" (NAME_ONLY)
         if not text and self.closing_pending and time.time() - self.closing_pending > CLOSING_WAIT_S:
             from tasks import follow                       # following: "okay" was to the follow, no goodbye
             here = (self.current is not None or self.vision is None or self.vision.anyone_near()) and not follow.running()
@@ -3133,6 +3159,25 @@ class Lumi:
         if len(text.split()) <= SHORT_WORDS and not ears.heard_clearly() and not own_command(text, last):
             return "short and unclear"
         return None
+
+    def no_call_needed(self, text):
+        """Words taken without the name: a stop word (anyone's, safety), and the words of someone Lumi does a task with
+        (following them, a fetch or a mission running or holding, the hand held out to them, the rose offered)."""
+        if stop_order(text, self.markers):
+            return True
+        from tasks import follow
+        if follow.running() or self.fetch_status() in ("running", "holding") or self.mission_running() or \
+                getattr(self, "reached_at", 0.0):
+            return True
+        if flower_running():
+            from manipulation import flower
+            return bool(flower.is_thanks(text))
+        return False
+
+    def to_me(self, text, u=None):
+        """wake_gate.decide for words heard: the follow-up window is open when they began before followup_until."""
+        start = getattr(u, "t_start", None) or time.time()
+        return wake_gate.decide(text, followup=start <= getattr(self, "followup_until", 0.0))
 
     def heard_lang(self, text):
         """The language to talk in after `text`: Korean is the default; English only after a real English sentence
@@ -3553,9 +3598,24 @@ class Lumi:
         """_answer, and what was said by code in that turn (a refusal, a fixed reply, a place not on the map) kept in
         the talk like the model's answers: "why?" / "really?" / "왜요?" next goes on from it."""
         h, n, t0 = self.brain.history, len(self.brain.history), time.time()
-        self._answer(text, part)
+        followup = getattr(self, "followup_turn", False)
+        try:
+            self._answer(text, part)
+        finally:
+            self.followup_turn = False
+        said = mouth.recent_speech(time.time() - t0)
         if h is self.brain.history and len(h) == n:        # nothing kept by the turn, and the talk did not end
-            keep_said(self.brain, text, mouth.recent_speech(time.time() - t0))
+            keep_said(self.brain, text, said)
+        self.followup_window(said, followup)
+
+    def followup_window(self, said, followup=False):
+        """After Lumi's words: their next words need no name for FOLLOWUP_S only when the words asked them something
+        ("어디서 오셨어요?", "네, 말씀하세요."); a "say it again" to words taken without the name does not open it again
+        (guests' talk would keep Lumi asking)."""
+        if said and wake_gate.asks(said) and not (followup and wake_gate.asks_again(said)):
+            self.followup_until = time.time() + FOLLOWUP_S
+        else:
+            self.followup_until = 0.0
 
     def _answer(self, text, part=False):
         """Stream the LLM reply: act on the action line, speak sentence by sentence.
@@ -3578,6 +3638,9 @@ class Lumi:
             self.lang = mouth.lang_of(text)                # "Can you sing song?" tagged Korean: the words decide
             brain_mod.FORCED_LANG["lang"] = self.lang
             log(f"  heard as {self.lang} (whisper said {ears.last_stt.get('language')})")
+        elif not ears.understood() and getattr(self, "followup_turn", False):   # no name, not clear: guests' talk
+            log(f"  ignored (no wake word): {text} - not clear, said without my name")
+            return
         elif not ears.understood():                        # garbled or another language: ask, do not guess
             log("  not understood - asking again")
             mouth.say("Sorry, I didn't catch that. Could you say it again?" if self.lang == "en"
@@ -3730,6 +3793,10 @@ class Lumi:
                                          battery.fact_for(text))
         head_ = next(gen)
         log(f"  action {head_['action']} {head_['target']} ({time.time() - t:.1f} s)")
+        if head_["action"] == "unclear" and getattr(self, "followup_turn", False):
+            gen.close()                                    # said without the name and meaning nothing to Lumi:
+            log(f"  ignored (no wake word): {text} - unclear, said without my name")   # guests' talk, no "say again"
+            return
         if self.base_off(head_["action"], head_["target"]) or \
                 needs_arm(head_["action"], head_["target"]) and self.arm_off():   # the model's "Okay" is not said
             gen.close()
@@ -3863,14 +3930,19 @@ class Lumi:
             if text and WAKE.search(text):
                 log(f"  heard {text!r} while I talked: not taken as a call (it could be my own voice)")
             return False
-        m = WAKE.search(text or "")
-        if not m and HELLO_ONLY.match(text or ""):          # a plain "Hi!" / "Hey" said on its own
-            m = HELLO_ONLY.match(text)
-        if not m:
+        d = self.to_me(text or "", u)                       # called by name (a greeting alone is no call, owner
+        if d.kind == "ignore":                              # 2026-12-11: guests greet each other in the lobby)
             if text:
-                log(f"  heard {text!r} (no wake word)")
+                log(f"  ignored (no wake word): {text}" + ("" if d.why == "no wake word" else f" - {d.why}"))
             return False
-        rest = re.sub(r"^(?:야|아)(?![가-힣])", "", text[m.end():]).strip(" ,.!?")   # "루미야, 뭐 보여?"
+        if d.kind == "followup":                            # the reply to Lumi's question, its talk already over
+            log(f"  the reply to my question (no name needed): {text!r}")
+            self.voice_until = time.time() + VOICE_SESSION_S
+            self.last_activity, self.prompts = time.time(), 0
+            self.followup_turn = True
+            self.answer(text)
+            return True
+        rest = d.rest
         lang = self.heard_lang(rest) if rest else self.lang   # a bare "Lumi." is no English sentence: Korean stays
         self.lang = lang
         cal = doa.load_calib()
@@ -3888,13 +3960,14 @@ class Lumi:
         self.quiet_until = 0.0
         self.brain.reset()
         self.closing_pending = None
-        command = rest if len(rest) > 2 else text if re.search(r"how are you", text, re.I) else ""   # answered
+        command = rest if len(rest) > 2 else ""            # "Hi Lumi, how are you?": answered
         look = threading.Thread(target=self.look_at_speaker, daemon=True)   # as "look at me": the cameras, the
         look.start()                                          # voice's side, behind; turns while it answers
         if not command:                                       # just "Hi Lumi": a short answer, then listen
             reply = random.choice(WAKE_REPLY[lang])
             log(f"  wake reply: {reply!r}")
             mouth.say(reply)
+            self.followup_until = time.time() + FOLLOWUP_S   # the request may follow the call within FOLLOWUP_S
         look.join()
         self.voice_until = time.time() + VOICE_SESSION_S
         self.last_activity, self.prompts = time.time(), 0
@@ -4811,9 +4884,10 @@ def said_goodbye(text):
 
 
 def call_only(text):
-    """"Hi Lumi", "루미야", "안녕하세요", "How are you?": a call, nothing asked yet."""
+    """"Hi Lumi", "루미야", "헤이 루미, 안녕하세요": a call by name, nothing asked yet."""
     t = text or ""
-    return bool(WAKE.search(t) or HELLO_ONLY.match(t)) and bool(CALL_REST.match(WAKE.sub(" ", t)))
+    d = wake_gate.decide(t)                            # by name: "안녕하세요" alone is no call (owner, 2026-12-11)
+    return d.kind == "wake" and bool(CALL_REST.match(d.rest))
 
 
 def hands_up(frames):

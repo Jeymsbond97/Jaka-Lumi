@@ -100,7 +100,9 @@ def _rest(t, s, e):
                     "", before, flags=re.I).strip(PUNCT)
     out = f"{before}, {after}" if before and after else before or after
     names = rf"(?:{EN_NAME}|{KO_ANY}\s?{VOC}?)"
-    return re.sub(rf"(?:^|(?<=\s)|(?<={_P})){names}(?=\s*{_P}|\s*$)", "", out, flags=re.I).strip(PUNCT)   # "Lumi. Lumi."
+    out = re.sub(rf"(?:^|(?<=\s)|(?<={_P})){names}(?=\s*{_P}|\s*$)", "", out, flags=re.I).strip(PUNCT)   # "Lumi. Lumi."
+    end = re.search(r"[?!]+(?=\W*$)", t)                   # "Lumi, where is it?": still a question
+    return f"{out}{end.group(0)[0]}" if out and end else out
 
 
 def find_call(text):

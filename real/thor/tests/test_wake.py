@@ -1,6 +1,6 @@
 """Self-check of when Lumi speaks (owner's rules and live test 2026-10-23 16:30-17:10, logs/lumi.log): only when
-called (wake word or a wave), never to someone who only stands there or walks past, never during a task; a talk
-goes on without the wake word until it ends, then a call is needed again; an answer is never cut to greet someone,
+called (by name or a wave), never to someone who only stands there or walks past, never during a task; in a talk
+every sentence needs the name again, except the reply to Lumi's own question within FOLLOWUP_S (owner, 2026-12-11); an answer is never cut to greet someone,
 the call is answered after it; "I am standing or sitting" is no name. Fake mic, camera, speech; nothing reaches the
 robot: python tests/test_wake.py"""
 import threading
@@ -124,28 +124,31 @@ def fresh(*tracks, utts=()):
 said = lambda: [d[1] for d in done if isinstance(d, tuple) and d[0] == "say"]   # noqa: E731
 
 # ---- the calls that wake Lumi (EN + KO + whisper slips) and what does not ----
-for call in ("Lumi.", "Hi Lumi.", "Hi.", "Hello Lumi!", "Hello.", "Hey Lumi", "How are you?", "Hi, how are you?",
-             "루미야.", "루미.", "안녕.", "안녕하세요.", "하이.", "하이 루미!", "Hi, Loomi.", "Hello, Rumi.", "Hai.",
-             "Lummy?", "누미야", "안녕하십니까.", "Wake up.", "Wake up, Lumi!", "Hey Lumi.", "Lumi, wake up.",
-             "헤이 루미", "루미야 일어나", "루미 일어나세요.", "일어나세요.", "깨어나 루미야"):
+for call in ("Lumi.", "Hi Lumi.", "Hello Lumi!", "Hey Lumi", "루미야.", "루미.", "하이 루미!", "Hi, Loomi.", "Hello, Rumi.",
+             "Lummy?", "누미야", "Wake up, Lumi!", "Hey Lumi.", "Lumi, wake up.", "헤이 루미", "루미야 일어나",
+             "루미 일어나세요.", "깨어나 루미야", "루미 씨", "헤이 루미, 안녕하세요"):
     L = fresh()
     L.mic = Mic(U(call))
     assert L.check_wake() and "look" in done, call       # turns to the caller (as "look at me") before answering
     assert lumi.call_only(call), call
-for heard in ("Let's make music.", "What is that?", "We make it.", "Let's.", "It looks fun.", "Okay.", ""):
-    L = fresh()
-    L.mic = Mic(U(heard))
-    assert not L.check_wake(), heard                   # 16:57:00, 17:05:03 live: "(no wake word)"
+    assert L.followup_until > time.time(), call         # the request may follow the call within FOLLOWUP_S
+for heard in ("Let's make music.", "What is that?", "We make it.", "Let's.", "It looks fun.", "Okay.", "",
+              "Hi.", "Hello.", "How are you?", "Hi, how are you?", "안녕.", "안녕하세요.", "하이.", "Hai.", "안녕하십니까.",
+              "Wake up.", "일어나세요.", "루미 귀엽다", "저 로봇 루미래", "Lumi가 인사드립니다"):
+    L = fresh()                                        # a greeting alone or Lumi named in the third person: guests
+    L.mic = Mic(U(heard))                              # among themselves (logs/lumi.log 2026-12-11), no call
+    assert not L.check_wake() and not done, heard      # 16:57:00, 17:05:03 live: "(no wake word)"
+    assert not lumi.call_only(heard), heard
 assert not lumi.call_only("Lumi, what time is it?") and not lumi.call_only("루미야 노래 불러줘")
 for call in ("Lumi.", "Lumi?", "Hey, Lumi!", "루미야.", "루미야?", "루미!", "헤이 루미", "하이 루미야", "누미야"):   # in a talk:
     assert lumi.NAME_ONLY.match(call), call                                    # "Yes?" / "네?" at once, no LLM
 for heard in ("How are you?", "Hi.", "안녕하세요.", "루미야 노래 불러줘", "Lumi, wake up."):
     assert not lumi.NAME_ONLY.match(heard), heard
 assert not lumi.WAKE.search("I wake up at 7 every day") and not lumi.WAKE.search("일어나서 밥 먹었어")   # no call
-L = fresh()                                            # "How are you?" is answered, not "Yes? How can I help?"
-L.mic = Mic(U("How are you?"))
+L = fresh()                                            # "Hi Lumi, how are you?" is answered, not "Yes? How can I help?"
+L.mic = Mic(U("Hi Lumi, how are you?"))
 L.check_wake()
-assert ("answer", "How are you?") in done and not set(lumi.WAKE_REPLY["en"]) & set(said()), done
+assert ("answer", "how are you?") in done and not set(lumi.WAKE_REPLY["en"]) & set(said()), done
 L = fresh()                                            # "Hi Lumi, go home": done at once
 L.mic = Mic(U("Hi Lumi, go home."))
 L.check_wake()
@@ -199,7 +202,7 @@ a.greeted, L.current = True, a
 assert not L.interrupted() and not L.speak_abort.__self__.interrupted()
 
 # ---- 17:05:24 "루미야." while Lumi answered "Give me.": the answer went on, the call answered after it ----
-for call in ("루미야.", "Hi Lumi.", "안녕하세요.", "Hello, Lumi!"):
+for call in ("루미야.", "Hi Lumi.", "헤이 루미", "Hello, Lumi!"):
     L = fresh(a := Track(23, 0))
     a.greeted, L.current = True, a
     L.mic = Mic(U(call, during_speech=True))
@@ -210,19 +213,43 @@ L = fresh(a := Track(23, 0))                           # a real question from th
 a.greeted, L.current = True, a
 L.mic = Mic(U("Lumi, what is in my hand?", during_speech=True))
 assert L.barge_in() is True
+L = fresh(a := Track(23, 0))                           # guests' talk over Lumi's answer: no interruption, no reply
+a.greeted, L.current = True, a
+L.mic = Mic(U("그래가지고 안 되는 텐데", during_speech=True))
+assert L.barge_in() is False and L.pending_text is None
 L = fresh(a := Track(23, 0))                           # and a stop word from anyone stops at once
 a.greeted, L.current = True, a
 L.act = lambda action, target: done.append(("act", action))
 L.mic = Mic(U("Stop.", during_speech=True))
 assert L.barge_in() is True and ("act", "stop") in done
 
-# ---- the talk goes on without the wake word; silence ends it quietly; then a call is needed again ----
+# ---- in a talk the name is needed again, except the reply to Lumi's own question within FOLLOWUP_S ----
 L = fresh(a := Track(14, 60))
 a.greeted, L.current = True, a
 lumi.ears.listen = lambda **k: ("What is behind me?", None)
 L.follow_filter = lambda text, u: False
+L.followup_until = time.time() + lumi.FOLLOWUP_S       # Lumi just asked them something
 L.step()
-assert ("answer", "What is behind me?") in done        # no wake word needed in an open talk
+assert ("answer", "What is behind me?") in done        # the reply to its question: no name needed
+for heard in ("What is behind me?", "그래가지고 안 되는 텐데", "안녕하세요.", "루미 귀엽다"):
+    done.clear()
+    lumi.ears.listen = lambda **k: (heard, None)
+    L.followup_until = 0.0                             # its last answer asked nothing, or it was long ago
+    L.step()
+    assert not any(d[0] == "answer" for d in done if isinstance(d, tuple)), (heard, done)   # guests' talk: silent
+for heard, want in (("루미야, 뒤에 뭐 있어?", "뒤에 뭐 있어?"), ("What is behind me, Lumi?", "What is behind me?"),
+                    ("루미야.", "루미야?"), ("Stop.", "Stop.")):
+    done.clear()                                       # by name (the call cut off), a call alone, a stop word
+    lumi.ears.listen = lambda **k: (heard, None)
+    L.step()
+    assert ("answer", want) in done, (heard, done)
+fetch.state = lambda: {"status": "running"}            # a task with them runs: their words as before
+done.clear()
+lumi.ears.listen = lambda **k: ("put it on the table", None)
+L.step()
+assert ("answer", "put it on the table") in done, done
+fetch.state = lambda: {"status": "idle"}
+done.clear()
 lumi.ears.listen = lambda **k: (None, None)
 L.last_activity = time.time() - lumi.TALK_IDLE_S - 1
 done.clear()
@@ -234,7 +261,19 @@ assert not any(d[0] == "answer" for d in done if isinstance(d, tuple)), done   #
 assert L.vision.to_greet() is None                     # still in view, not greeted again by standing there
 L.mic = Mic(U("루미야, 뭐 보여?"))
 L.step()
-assert ("answer", "뭐 보여") in done, done
+assert ("answer", "뭐 보여?") in done, done
+
+# the window opens only when Lumi's words asked something; a "say it again" to words without the name does not reopen it
+L = fresh()
+for words, followup, opens in (("쿳션은 서울에 있는 로봇 회사예요. 더 궁금하신 점이 있으세요?", False, True),
+                              ("네, 말씀하세요.", False, True), ("저는 두 살이에요.", False, False), ("", False, False),
+                              ("죄송해요, 잘 못 알아들었어요. 다시 한번 말씀해 주시겠어요?", False, True),
+                              ("죄송해요, 잘 못 알아들었어요. 다시 한번 말씀해 주시겠어요?", True, False),
+                              ("어디서 오셨어요?", True, True)):
+    L.followup_until = time.time() + 99 if not opens else 0.0
+    L.followup_window(words, followup)
+    assert (L.followup_until > time.time()) == opens, (words, followup)
+    assert L.followup_until <= time.time() + lumi.FOLLOWUP_S + 0.1
 
 # the person talked with, still tracked but past STAY_MAX (come here took a far one): gone, never "seen again" as
 # itself (that looped ~33000 times a s, the assistant went deaf, 2026-10-28 18:06)

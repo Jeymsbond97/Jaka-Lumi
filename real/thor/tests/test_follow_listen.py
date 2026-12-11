@@ -114,10 +114,10 @@ for by_clip in (True, False):
     lumi.ears.listen = lambda **k: ("How far am I from you?", type("Clip", (), {"source": "clip", "mics": None,
                                                                               "seconds": 1.2, "during_speech": False})())
     assert L.talk_turn() and heard == (["How far am I from you?"] if by_clip else []), (by_clip, heard)
-# not following: today's rule, anyone is heard and looked at
+# not following: anyone who calls Lumi by name is heard and looked at (without the name: ignored, owner 2026-12-11)
 run["on"] = False
-L = fresh("What time is it?", -70.0)
-assert L.talk_turn() and heard == ["What time is it?"] and L.current is L.vision.stranger, (heard, L.current)
+L = fresh("Lumi, what time is it?", -70.0)
+assert L.talk_turn() and heard == ["what time is it?"] and L.current is L.vision.stranger, (heard, L.current)
 # "look at me" / "이쪽 봐": the cameras first: the person seen (-60), whatever the voice says
 lumi.head.turn = lambda yaw, pitch=None, **k: done.append(("head turn", round(yaw)))
 lumi.LOOK_ME_SETTLE_S = 0.0
@@ -131,12 +131,12 @@ def looked(L, want):
 
 
 for deg, want in ((40.0, [-60]), (-70.0, [-60])):
-    L = fresh("이쪽 봐 줘", deg)
+    L = fresh("루미야, 이쪽 봐 줘", deg)
     L.answer = lambda text: lumi.Lumi.act(L, "look", "me")
     L.base_off, L.mission_running = (lambda *a, **k: False), (lambda: False)
     assert L.talk_turn() and looked(L, [("head turn", w) for w in want]), (deg, done)
 lumi.doa.load_calib = lambda: {"fitted": False}           # no sound direction: the person seen
-L = fresh("look at me", 10.0)
+L = fresh("Lumi, look at me", 10.0)
 L.answer = lambda text: lumi.Lumi.act(L, "look", "me")
 L.base_off, L.mission_running = (lambda *a, **k: False), (lambda: False)
 assert L.talk_turn() and looked(L, [("head turn", -60)]), done

@@ -59,7 +59,7 @@ LOGGED = [
 ]
 for words, rest in CALLS:
     d = g.decide(words)
-    assert d.kind == "wake" and d.rest == rest, (words, d)
+    assert d.kind == "wake" and d.rest.rstrip("?!") == rest, (words, d)   # the ? / ! kept
 for words in NOT_CALLS + LOGGED:
     d = g.decide(words)
     assert d.kind == "ignore", (words, d)

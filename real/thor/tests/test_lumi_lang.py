@@ -103,7 +103,8 @@ def test_fillers_get_no_reply():
     L.pending_text, L.warm_llm, L.interrupted = None, lambda: None, lambda: False
     L.follow_filter, L.who_spoke, L.answer, L.mission_hold = (lambda t, u: False), (lambda u, t: None), \
         answered.append, None
-    for text, want in (("Wow.", []), ("Okay.", []), ("Where is the meeting room?", ["Where is the meeting room?"])):
+    for text, want in (("Wow.", []), ("Okay.", []), ("Where is the meeting room?", []),   # no name: a guest's words
+                       ("Lumi, where is the meeting room?", ["where is the meeting room?"])):      # (owner, 2026-12-11)
         answered.clear()
         lumi.ears.listen = lambda **k: (text, None)
         stt(text)
