@@ -1792,3 +1792,41 @@ def test_offer_points_stay_within_reach_and_height():
     p = c[:2] + np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]) @ (np.array([0.0, 1100.0]) - c[:2])
     (x, y, _), _ = flower.person_offer_tips({"chest_mm": [*p, 300.0]}, turned=30.0)[0]
     assert abs(math.degrees(math.atan2(-x, y))) < 1.0    # straight ahead after the turn
+
+
+# ---------- owner, 2026-12-11 13:06: the controller dropped during a descent and the arm hung over the stalk ----------
+def test_a_dropped_straight_move_is_finished(monkeypatch):
+    target = list(kinematics.pose(HOME))
+    target[2] -= 30.0
+    now = {"tcp": list(kinematics.pose(HOME)), "sent": 0}
+
+    def move_linear(target, mm_s):
+        now["sent"] += 1
+        if now["sent"] == 1:
+            now["tcp"] = list(target)                    # it got there, but the call's last read dropped
+            raise ConnectionError("arm controller closed the connection (get_tcp_pos)")
+    monkeypatch.setattr(motion, "move_linear", move_linear)
+    monkeypatch.setattr(motion, "tcp", lambda: list(now["tcp"]))
+    monkeypatch.setattr(motion, "joints", lambda: kinematics.ik(now["tcp"], HOME))
+    monkeypatch.setattr(flower.time, "sleep", lambda s: None)
+    flower.Robot().move_line(target, 8.0)                # old code: 'list' object has no attribute 'u'
+    assert now["sent"] == 1
+
+
+def test_a_run_ending_on_a_dropped_controller_lifts_the_hand_and_says_why(fast, monkeypatch):
+    w = World(NEAR, people=[0.0])
+    line = FakeRobot.move_line
+
+    def drops(self, pose, mm_s=None):
+        if mm_s == flower.DESCEND_MM_S and not self.w.held and flower.tips_of(pose)[2] < TABLE + 20:
+            line(self, pose, mm_s)                       # down onto the stalk, then the controller is gone
+            raise skills.SkillError(flower.NO_CONTROLLER)
+        return line(self, pose, mm_s)
+    monkeypatch.setattr(FakeRobot, "move_line", drops)
+    robot = FakeRobot(w)
+    skill = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w))
+    with pytest.raises(skills.SkillError):
+        skill.run()
+    assert robot.said[-1] == flower.ENDED_CONTROLLER
+    assert robot.calls[-1][0] == "line" and robot.calls[-1][2] == flower.SAFE_UP_MM_S
+    assert abs(flower.tips_of(robot.calls[-1][1])[2] - (TABLE + flower.SAFE_UP_MM)) < 1.0

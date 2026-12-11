@@ -232,7 +232,7 @@ HEAR_S = 6.0                 # s one listen for "thank you" lasts
 REMIND_S = 45.0              # s offering without a thank you before Lumi says how to take it (again)
 SETTLE_S = 0.5               # s after the fingers opened before looking between them
 GRIP_RETRIES = 3             # a gripper command lost by the controller is sent again
-READ_TRIES = 3               # a controller read that drops (it closes the JSON connection now and then) is asked again
+READ_TRIES = 6               # a controller read that drops (it closes the JSON connection now and then) is asked again
 READ_BACKOFF_S = 0.5         # ... after this, longer each time (every ask opens a new connection: a reconnect)
 MOVE_TRIES = 3               # a move whose call dropped: sent again only from a point on its checked way (at most so often)
 ON_WAY_DEG = 2.0             # joints this near the straight joint line start -> target count as on the checked way
@@ -268,6 +268,11 @@ NO_FRONT = "I can't turn my waist back to the front safely."
 NEAR_BODY = "My arm would come too near my own body, so I stopped."
 NO_CONTROLLER = "The arm controller is not answering."   # the same sentence as manipulation/skills.py
 NOT_HOME = "Please bring my arm to its home pose first."
+SAFE_UP_MM = 120.0           # a run that ends on a fault with the tips lower than this over the table: up to here first
+SAFE_UP_MM_S = 15.0          # ... this slowly (a stalk may still lie between the fingers)
+ENDED_CONTROLLER = ("My arm controller stopped answering, so I stopped. My arm is up and safe.",
+                    "팔 제어기가 응답하지 않아서 멈췄습니다. 팔은 안전하게 들어 올렸습니다.")
+ENDED_FAULT = ("Something went wrong, so I stopped handing out roses.", "문제가 생겨서 장미 전달을 멈췄습니다.")
 TOO_MANY_FAILS = "I missed the rose three times in a row, so I stopped."
 NO_TOUCHES = "Please teach me the table again with three touches."
 NO_HOVER = "Please run the hover check first."
@@ -1415,7 +1420,7 @@ def _hold_mm_s(plan):
     return 10.0 if _gentle(plan) else HOLD_MM_S
 
 
-def _turn_deg(plan, line):
+def _stalk_turn_deg(plan, line):
     """deg between the hand's stalk axis in `plan` and a stalk line (p, d) on the table."""
     u = np.asarray(plan.u, float)[:2]
     u = u / np.linalg.norm(u)
@@ -2148,6 +2153,7 @@ class FlowerSkill:
                 skills._cancel.is_set() and isinstance(e, (skills.SkillError, motion.MotionError)))
             if not stopped:
                 log(f"ended: {e}")
+                self._safe_end(e)
                 raise
         finally:
             _running.clear()
@@ -2156,6 +2162,26 @@ class FlowerSkill:
         state["stopped"] = True
         log(f"stopped: given {state['given']}, picks {state['picks']}, drops {state['drops']}")
         return {"given": state["given"], "picks": state["picks"], "drops": state["drops"], "stopped": True}
+
+    def _safe_end(self, e):
+        """A run ending on a fault (not a STOP) never leaves the arm hanging low: the controller is read again (each
+        read reconnects); with the tips lower than SAFE_UP_MM over the table they go straight up to it at SAFE_UP_MM_S
+        (the fingers as they are: a stalk between them stays held or lies on the table), checked as every move. Then
+        the reason is said. Nothing here raises: the fault itself is what the run ends with."""
+        try:
+            pose = self.robot.tcp()
+            t = tips_of(pose)
+            gap = float(t[2] - table_z(t[0], t[1], self.plane))
+            if gap < SAFE_UP_MM:
+                log(f"ended with the tips {gap:.0f} mm over the table: up to {SAFE_UP_MM:.0f} mm first")
+                R = calib.rpy_matrix(*pose[3:])
+                self.robot.move_line(pose_for(t + [0.0, 0.0, SAFE_UP_MM - gap], R), SAFE_UP_MM_S)
+        except Exception as e2:                             # still no controller, or the move refused: as it is
+            log(f"could not lift the arm after the fault: {e2!r}")
+        try:
+            self.robot.say(ENDED_CONTROLLER if NO_CONTROLLER in str(e) or _transient(e) else ENDED_FAULT)
+        except Exception as e2:
+            log(f"could not say why it stopped: {e2!r}")
 
     # ----- one round -----
     def cycle(self, rose=None):
@@ -2644,7 +2670,7 @@ class FlowerSkill:
         between the fingers. True when held (then at the last waypoint); False when missed (the hand at "lift")."""
         self.robot.open()                                   # never down onto the stalk with closed fingers
         off, line = self._off_across(plan)
-        one = ALIGN_ONE_VIEW and line is not None and off <= ALIGN_GATE_MM and _turn_deg(plan, line) <= ALIGN_ONE_VIEW_DEG
+        one = ALIGN_ONE_VIEW and line is not None and off <= ALIGN_GATE_MM and _stalk_turn_deg(plan, line) <= ALIGN_ONE_VIEW_DEG
         if one:
             self._fix(plan, line)
             log("wrist camera: within the gate from the first view, corrected on the way down to hover")
