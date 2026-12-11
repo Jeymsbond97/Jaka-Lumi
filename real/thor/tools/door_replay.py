@@ -8,9 +8,11 @@ door watch (_door_look, _door_note): who came in and who left, to compare with w
 
 labels.json in tests/data/door_clips/ (local, people's moves): {clip: {"events": [{"t": s into the clip, "kind": "in" /
 "out", "n": people}], "checked": [[t0, t1], ...] (the parts watched by eye: an event elsewhere is not counted either
-way)}}. Frames hold people: tests/data/door_clips/ stays local (.gitignore).
+way)}}. Frames hold people: tests/data/door_clips/ stays local (.gitignore). The clips are found in $LUMI_DOOR_CLIPS,
+else this checkout's tests/data/door_clips, else the main checkout's (~/Dev/lumi-wave), so a worktree finds them too.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -18,7 +20,19 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIPS = ROOT / "tests" / "data" / "door_clips"
+
+
+def _clips_dir():
+    """Where the clips are: $LUMI_DOOR_CLIPS, else the first of this checkout's and the main checkout's
+    tests/data/door_clips that exists (this checkout's when none does)."""
+    if os.environ.get("LUMI_DOOR_CLIPS"):
+        return Path(os.environ["LUMI_DOOR_CLIPS"]).expanduser()
+    here = ROOT / "tests" / "data" / "door_clips"
+    main = Path.home() / "Dev" / "lumi-wave" / "tests" / "data" / "door_clips"
+    return next((d for d in (here, main) if d.is_dir()), here)
+
+
+CLIPS = _clips_dir()
 LABELS = CLIPS / "labels.json"
 MATCH_S = 4.0                # s between an event and the labelled one it is
 
