@@ -29,13 +29,25 @@ def test_door_bank():
     assert len(set(w.DOOR)) == len(w.DOOR)                                  # no pair twice
     assert len({ko for _, ko in w.DOOR}) == len(w.DOOR)                      # no Korean line twice
     assert len({en for en, _ in w.DOOR}) == len(w.DOOR)                      # no English line twice
-    for kind in (w.DOOR_SHORT, w.DOOR_INTRO, w.DOOR_HELP, w.DOOR_MORNING, w.DOOR_LUNCH, w.DOOR_AFTERNOON,
+    for kind in (w.DOOR_WELCOME, w.DOOR_INTRO, w.DOOR_HELP, w.DOOR_MORNING, w.DOOR_LUNCH, w.DOOR_AFTERNOON,
                  w.DOOR_EVENING):
         assert len(kind) >= 5
     assert all("루미" in ko for _, ko in w.DOOR_INTRO)                        # the introduction names Lumi
     assert ("Hello, welcome! I'm Lumi, the assistant robot. How may I help you?",
-            "안녕하십니까, 어서 오십시오. 저는 어시스턴트 로봇 루미입니다. 무엇을 도와드릴까요?") in w.DOOR_HELP   # the owner's
-    assert ("Welcome, please come in!", "어서 오세요, 손님!") in w.DOOR_SHORT                                  # own words
+            "안녕하십니까, 손님. 어서 오십시오. 저는 어시스턴트 로봇 루미입니다. 무엇을 도와드릴까요?") in w.DOOR_HELP   # the owner's
+    assert ("Welcome, dear guest! Welcome to Cutshion.", "어서 오세요, 손님! 컷션에 오신 것을 환영합니다.") in w.DOOR_WELCOME
+
+
+BARE = re.compile(r"^(?:어서 (?:오세요|오십시오|들어오세요|들어오십시오)|안녕하세요|안녕하십니까|환영합니다|반갑습니다|좋은 아침입니다)$")
+
+
+def test_door_lines_address_the_guest():
+    """Never a bare "어서 오세요": every door line addresses the guest (손님, 고객님) and says more, a welcome to the
+    place, the introduction, an offer to help or a time-of-day wish (owner, 2026-12-11)."""
+    for _, ko in w.DOOR:
+        assert re.search(r"손님|고객님", ko), ko
+        more = [s for s in sentences(ko) if not BARE.match(re.sub(r",? ?(?:손님|고객님)$|^(?:손님|고객님),? ?", "", s))]
+        assert more and len(ko) > len("어서 오세요, 손님!") + 4, ko
 
 
 def test_room_bank():
@@ -74,11 +86,11 @@ def test_no_repeat():
     for i in range(len(said)):
         assert said[i] not in said[max(0, i - w.DOOR_RECENT):i], i
     assert len(set(said)) > 100                                              # the bank is really used
-    kinds = {"intro": 0, "help": 0, "short": 0}
+    kinds = {"intro": 0, "help": 0, "welcome": 0}
     for line in said:
-        for k, bank in (("intro", w.DOOR_INTRO), ("help", w.DOOR_HELP), ("short", w.DOOR_SHORT)):
+        for k, bank in (("intro", w.DOOR_INTRO), ("help", w.DOOR_HELP), ("welcome", w.DOOR_WELCOME)):
             kinds[k] += line in bank
-    assert kinds["short"] > kinds["intro"] > 0 and kinds["help"] > 0, kinds   # mostly short, sometimes more
+    assert kinds["welcome"] > kinds["intro"] > 0 and kinds["help"] > 0, kinds   # mostly a welcome, sometimes more
     room = [w.room_line(rng) for _ in range(100)]
     assert all(room[i] not in room[max(0, i - w.DOOR_RECENT // 2):i] for i in range(len(room)))
 
