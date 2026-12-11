@@ -3419,6 +3419,7 @@ class FlowerSkill:
     def _wait_thanks(self, facing):
         """Hold it out until a thank you (True) or OFFER_TIMEOUT_S (False); follow the person; STOP ends it (raises)."""
         reminded = checked = began = time.time()
+        offered = facing is not None                        # the OFFER line was said (hand_over): once per offer
         if facing is not None:
             self._phase("waiting_thanks")
         while True:
@@ -3453,9 +3454,13 @@ class FlowerSkill:
                     if not FIRST_TEST:                      # FIRST_TEST: no turns while the arm is out
                         self._follow_turn(person[0])
                     self._phase("offering")
-                    self.robot.say(OFFER.pick())
+                    if not offered:                         # the first person to face: the offer itself
+                        self.robot.say(OFFER.pick())
+                        offered, reminded = True, now
+                    elif now - reminded >= REMIND_S:        # a follow turn: one short reminder at most, per REMIND_S
+                        self.robot.say(REMIND.pick())       # (15:42-15:43: three offer lines in 27 s)
+                        reminded = now
                     self._phase("waiting_thanks")
-                    reminded = now
             if facing is not None and now - reminded > REMIND_S:
                 self.robot.say(REMIND.pick())
                 reminded = now

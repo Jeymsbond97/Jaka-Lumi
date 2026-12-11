@@ -2216,3 +2216,12 @@ def test_voice_repick_ends_the_wait_for_a_rose(monkeypatch):
     finally:
         flower._running.clear()
         flower._set_command(None)
+
+
+def test_follow_turns_do_not_repeat_the_offer(fast, monkeypatch):
+    monkeypatch.setattr(flower, "PERSON_EVERY_S", 0.0)
+    monkeypatch.setattr(flower, "REMIND_S", 1e6)
+    w = World(NEAR, people=[0.0, 30.0, 0.0, 30.0, 0.0, 30.0])    # the person keeps moving: a follow turn each look
+    out, robot = run_skill(w, heard=[None] * 8)
+    assert sum(1 for c in robot.calls if c[0] == "turn") >= 3
+    assert robot.said.count(flower.OFFER) == 1 and flower.REMIND not in robot.said
