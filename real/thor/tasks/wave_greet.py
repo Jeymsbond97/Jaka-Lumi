@@ -84,7 +84,15 @@ DOOR_SIDE_M = 0.3            # m past either end of the door that still counts a
 DOOR_ENTER_S = 4.0           # s at most from the doorway to DOOR_IN_M (someone who stays in the doorway is not in yet)
 DOOR_TRACK_M = 0.9           # m a person moves at most between two looks of one camera (the same person; estimate)
 DOOR_TRACK_S = 1.5           # s a person may be missed by a camera and still be the same one (estimate)
-DOOR_SAME_S = 3.0            # s after someone came in that others coming in are the same arrival: one hello for a
+DOOR_WALK_MPS = 2.5          # m/s a fast walker moves at most: their track's gate grows with the time between looks
+DOOR_GATE_MAX_M = 2.0        # m a track's gate grows to at most (a camera that missed them for a second)
+DOOR_REBORN_M = 1.2          # m from where a camera lost someone that a new person there is them again, ...
+DOOR_REBORN_S = 3.0          # ... within this (the door's frosted band or frame hid them; a re-found person inside
+                             # near the door is not someone coming in; someone lost behind the glass who shows up
+                             # inside is)
+DOOR_GLASS_M = 1.5           # m the glass front runs on past the door's second end (the lidar, 2026-12-11): who is
+                             # seen behind it is outside too
+DOOR_SAME_S = 3.0           # s after someone came in that others coming in are the same arrival: one hello for a
                              # group, and one for the two cameras seeing the same person (estimate)
 DOOR_FRESH_S = 6.0           # s an arrival waits for its hello (the swings for someone else take ~5 s), then it is late
 DOOR_CROSS_M = 0.3           # m outside the door line, within the door, that someone from the room (DOOR_IN_M inside
@@ -123,6 +131,7 @@ LINK_RETRY_S = 3.0           # s before trying again when the arm controller or 
 _seen = {c: {"t": 0.0, "wavers": []} for c in CAMERAS}   # wavers: [(bearing deg from the waist's front, + left;
                                                           # distance m)] in that camera, nearest first
 _door_tracks = {c: [] for c in CAMERAS}   # people each camera follows near the door (_door_look)
+_door_lost = {c: [] for c in CAMERAS}     # ... and those it lost lately (DOOR_REBORN_S)
 _room_tracks = {c: [] for c in CAMERAS}   # people each camera follows for the room greeting (_room_look)
 _door_in = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}   # the last arrival through the door
 _door_out = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}  # the last leave through the door
@@ -412,8 +421,9 @@ def _behind_door(spot):
 
 def _door_look(cam, spots, now):
     """One look of camera `cam` at the people near the door, `spots` [(bearing, distance, floor spot)]: each is
-    followed from look to look (the nearest spot within DOOR_TRACK_M). Someone first seen in the doorway or behind the
-    glass who is DOOR_IN_M inside within DOOR_ENTER_S of the doorway came in (_door_in, once per DOOR_SAME_S).
+    followed from look to look (_door_match; a camera that loses someone and finds them again within DOOR_REBORN_S
+    and DOOR_REBORN_M goes on with what they did). Someone seen outside behind the glass front, or first seen in the
+    doorway, who is DOOR_IN_M inside (from the doorway within DOOR_ENTER_S) came in (_door_in, once per DOOR_SAME_S).
     Someone first seen inside the room never does: people leaving, or walking past the door inside.
     Someone who was DOOR_IN_M inside (seen there first, or come in) and is seen DOOR_CROSS_M outside the line within
     the door leaves (_door_left), also when the camera loses them on the line (DOOR_LEAVE_M) at most DOOR_LEAVE_S after
@@ -423,41 +433,73 @@ def _door_look(cam, spots, now):
         return
     (ax, ay), (bx, by) = DOOR
     length = math.hypot(bx - ax, by - ay)
-    tracks = []
+    tracks, lost = [], [k for k in _door_lost[cam] if now - k["t"] < DOOR_REBORN_S]
     for k in _door_tracks[cam]:
         if now - k["t"] < DOOR_TRACK_S:
             tracks.append(k)
-        elif k["at_door"] and k["room_t"] and k.get("s", 1.0) <= DOOR_LEAVE_M and k["t"] - k["room_t"] <= DOOR_LEAVE_S:
+            continue
+        if k["at_door"] and k["room_t"] and k.get("s", 1.0) <= DOOR_LEAVE_M and k["t"] - k["room_t"] <= DOOR_LEAVE_S:
             _door_left(k, now)                   # last seen on the door line on the way out: the door hides them
-    free = list(tracks)
-    for bearing, d, spot in spots:
+        lost.append(k)
+    match = _door_match(tracks, [s[2] for s in spots], now)
+    for j, (bearing, d, spot) in enumerate(spots):
         s, along = _door_side(spot)
         at_door = s <= DOOR_OUT_M and -DOOR_SIDE_M <= along <= length + DOOR_SIDE_M
-        k = min(free, key=lambda k: math.dist(k["spot"], spot), default=None)
-        if k is None or math.dist(k["spot"], spot) > DOOR_TRACK_M:
-            tracks.append({"spot": spot, "t": now, "from_door": at_door, "door_t": now if at_door else 0.0,
-                           "in": False, "at_door": at_door, "bearing": bearing, "d": d, "s": s,
-                           "room_t": now if s >= DOOR_IN_M else 0.0})    # room_t: last DOOR_IN_M inside (0: never)
-            continue
-        free.remove(k)
+        k = match.get(j)
+        if k is None:                            # someone new here, or someone the camera lost a moment ago
+            k = {"spot": spot, "t": now, "v": (0.0, 0.0), "from_door": at_door, "door_t": now if at_door else 0.0,
+                 "out_t": 0.0, "in": False, "room_t": now if s >= DOOR_IN_M else 0.0}   # room_t: last DOOR_IN_M
+            old = min(lost, key=lambda o: math.dist(o["spot"], spot), default=None)  # inside (0: never)
+            if old is not None and math.dist(old["spot"], spot) <= DOOR_REBORN_M:
+                lost.remove(old)                 # the same person again: what they did so far still counts
+                k.update({n: old[n] for n in ("from_door", "door_t", "out_t", "in", "room_t")})
+            tracks.append(k)
+        else:
+            dt = max(1e-3, now - k["t"])
+            k["v"] = tuple(max(-DOOR_WALK_MPS, min(DOOR_WALK_MPS, 0.5 * v + 0.5 * (b - a) / dt))
+                           for v, a, b in zip(k["v"], k["spot"], spot))
         k.update(spot=spot, t=now, at_door=at_door, bearing=bearing, d=d, s=s)
         if s >= DOOR_IN_M:
             k["room_t"] = now
+        if s <= -DOOR_CROSS_M and -DOOR_SIDE_M <= along <= length + DOOR_GLASS_M and not k["room_t"]:
+            k.update(from_door=True, out_t=now, door_t=now)   # behind the glass front: outside, they come in later
         if at_door:
             k["door_t"] = now
             if k["room_t"] and s <= -DOOR_CROSS_M:  # out through the door: a goodbye; never for anyone inside
                 _door_left(k, now)
-        elif k["from_door"] and not k["in"] and s >= DOOR_IN_M and now - k["door_t"] <= DOOR_ENTER_S:
-            k["in"] = True
+        elif k["from_door"] and not k["in"] and s >= DOOR_IN_M and (k["out_t"] or now - k["door_t"] <= DOOR_ENTER_S):
+            k["in"] = True                       # seen outside, or in the doorway just now: they came in
             if now - _door_in["t"] > DOOR_SAME_S:
                 _door_in.update(t=now, bearing=bearing, d=d, said=False)
-    _door_tracks[cam] = tracks
+    _door_tracks[cam], _door_lost[cam] = tracks, lost
+
+
+def _door_match(tracks, spots, now):
+    """{index of a spot: the track it continues}: the nearest pairs first, each spot to where its track would be by
+    now (its pace) or where it was, within DOOR_TRACK_M or the way a fast walker goes meanwhile (DOOR_WALK_MPS,
+    DOOR_GATE_MAX_M at most): two people close together keep their own tracks, a fast walker seen 3 times a second
+    keeps theirs."""
+    pairs = []
+    for k in tracks:
+        dt = now - k["t"]
+        ahead = (k["spot"][0] + k["v"][0] * dt, k["spot"][1] + k["v"][1] * dt)
+        gate = min(DOOR_GATE_MAX_M, max(DOOR_TRACK_M, DOOR_WALK_MPS * dt))
+        for j, spot in enumerate(spots):
+            e = min(math.dist(ahead, spot), math.dist(k["spot"], spot))
+            if e <= gate:
+                pairs.append((e, j, id(k), k))
+    match, used = {}, set()
+    for e, j, i, k in sorted(pairs, key=lambda p: p[:3]):
+        if j not in match and i not in used:
+            match[j] = k
+            used.add(i)
+    return match
 
 
 def _door_left(k, now):
     """The person followed as `k` went out through the door: a goodbye is due (_door_out, once per DOOR_BYE_SAME_S: a
     group, the two cameras). From here on they are someone at the door: turning round, they come in anew."""
-    k.update({"from_door": True, "door_t": now, "in": False, "room_t": 0.0})
+    k.update({"from_door": True, "door_t": now, "out_t": now, "in": False, "room_t": 0.0})
     if now - _door_out["t"] > DOOR_BYE_SAME_S:
         _door_out.update(t=now, bearing=k["bearing"], d=k["d"], said=False)
 

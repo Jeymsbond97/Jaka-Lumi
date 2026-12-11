@@ -364,9 +364,11 @@ assert g._behind_door(door_spot(-1.5)) and not g._behind_door(door_spot(0.5))
 assert not g._behind_door((-1.5, 4.5))                                  # far left of the hinge: in the room
 
 
-def walk(path, t0, cam="head", dt=0.2):
-    """Someone seen at each spot of `path` (m inside the door's middle, or floor spots), a look every `dt`."""
-    g._door_tracks[cam] = []
+def walk(path, t0, cam="head", dt=0.2, reset=True):
+    """Someone seen at each spot of `path` (m inside the door's middle, or floor spots), a look every `dt`; the
+    camera's tracks forgotten first unless not `reset`."""
+    if reset:
+        g._door_tracks[cam], g._door_lost[cam] = [], []
     for i, p in enumerate(path):
         spot = door_spot(p) if isinstance(p, (int, float)) else p
         g._door_look(cam, [(0.0, math.hypot(*spot), spot)], t0 + i * dt)
@@ -391,8 +393,10 @@ t = walk([(-0.2, 2.0), (0.2, 2.0), (0.6, 2.0), (1.0, 2.0)], 5400.0)     # walkin
 assert not came_in(t)
 t = walk([0.0] * 30 + [0.4, 0.4, 0.4, 0.4] * 6 + [1.0, 1.2], 5500.0)    # stood in the doorway, then in: still in
 assert came_in(t)
-t = walk([-0.5, 0.0] + [0.7] * 30 + [1.0, 1.3], 5600.0)                 # left the doorway DOOR_ENTER_S ago: late
-assert not came_in(t)
+t = walk([0.2, 0.0] + [0.7] * 30 + [1.0, 1.3], 5600.0)                  # left the doorway DOOR_ENTER_S ago, never
+assert not came_in(t)                                                   # seen outside: late
+t = walk([-0.5, 0.0] + [0.7] * 30 + [1.0, 1.3], 5650.0)                 # seen outside, then waited inside: came in
+assert came_in(t)
 t = walk([-0.5, 0.0, 0.5, 1.0, 1.3], 5700.0)                            # two cameras, one person: one hello
 t = walk([-0.5, 0.0, 0.5, 1.0, 1.3], 5700.2, cam="torso")
 assert came_in(t) and not came_in(t)
@@ -402,6 +406,29 @@ g.DOOR = None
 t = walk([-1.0, -0.2, 0.6, 1.0, 1.3], 5900.0)                           # no door: nobody comes in
 assert not came_in(t) and not g._behind_door(door_spot(-1.5))
 g.DOOR = ((0.84, 3.63), (1.94, 1.61))
+# never miss anyone coming in (owner, 2026-12-11): a fast walker seen 2 times a second (1 m between looks); someone
+# who walks along the glass from the side and in; someone the frosted band hides for a moment who shows up inside
+t = walk([-1.6, -0.6, 0.4, 1.4], 5950.0, dt=0.45)
+assert came_in(t)
+ALONG = (0.478, -0.878)                                                 # along the door, from its first end
+side = [(MID[0] + a * ALONG[0] - 0.6 * NORMAL[0], MID[1] + a * ALONG[1] - 0.6 * NORMAL[1]) for a in (2.0, 1.5, 1.0, 0.5)]
+t = walk(side + [-0.2, 0.4, 1.0, 1.4], 5960.0)
+assert came_in(t)
+t = walk([-0.8, -0.4], 5970.0)
+g._door_look("head", [], t + g.DOOR_TRACK_S)                            # lost at the band ...
+t = walk([0.6, 1.0, 1.4], t + g.DOOR_TRACK_S + 0.1, reset=False)        # ... found again inside: they came in
+assert came_in(t)
+t = walk([1.5, 1.0, 0.6], 5980.0)                                       # someone inside lost near the door, found
+g._door_look("head", [], t + g.DOOR_TRACK_S)                            # again in the doorway, back in: not a
+t = walk([0.3, 0.8, 1.3], t + g.DOOR_TRACK_S + 0.1, reset=False)        # newcomer
+assert not came_in(t)
+g._door_tracks["head"] = []                                             # two side by side, 0.5 m apart: two tracks,
+ALONG_SPOT = (0.5 * ALONG[0], 0.5 * ALONG[1])                           # both come in
+for i, p in enumerate([-1.0, -0.6, -0.2, 0.2, 0.6, 1.0, 1.4]):
+    a, b = door_spot(p), door_spot(p)
+    g._door_look("head", [(0.0, 3.0, a), (0.0, 3.0, (b[0] + ALONG_SPOT[0], b[1] + ALONG_SPOT[1]))], 5990.0 + i * 0.3)
+assert len(g._door_tracks["head"]) == 2 and all(k["in"] for k in g._door_tracks["head"]), g._door_tracks["head"]
+assert came_in(5992.5)
 
 
 # who leaves through the door (owner, 2026-12-09; 2026-12-11: only who crosses the door line, never who walks about
