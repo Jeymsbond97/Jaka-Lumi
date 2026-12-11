@@ -153,10 +153,11 @@ LOOK_TRAVEL_PX = 0.3          # ... a degree of the largest joint turn from it w
 # saw the zone's far corners): flange pose (x, y, z mm, rx, ry, rz deg) and joints (deg), offline IK from `ready`'s
 # configuration, the zone's corners at least 61 px inside the picture. The zone's near edge (y 250) lies at row ~642,
 # where the finger tips hide its middle (u ~470-800). The route from `ready` is checked by manipulation/flower.py.
-LOOK_POSE = [124.02, 349.03, 25.72, -166.18, 14.01, -43.51]   # the pose of 12-10 20 mm further out (y): for the
-LOOK_JOINTS = [-238.2, -66.16, -67.73, -261.21, 98.54, -180.13]  # wrist calibration of 2026-12-11 12:27 (camera turned
-# again) 69 px margin; at y 329 it kept only 18 px of LOOK_MARGIN_PX's 40. plan_look's best (y 394, 74 px) sees the
-# near zone's far corner too coarsely (test_wrist_stalk_within_2mm: 2.8 mm)
+LOOK_POSE = [124.02, 329.03, 25.72, -166.18, 14.01, -43.51]
+LOOK_JOINTS = [-236.36, -62.77, -75.52, -259.17, 99.05, -175.52]
+# Kept for the wrist calibration of 2026-12-11 12:27 although its zone margin there is 18 px (LOOK_MARGIN_PX 40 is
+# for planning a new pose): its look estimates agreed with the align views within 1.5 mm (12:54-13:06, 8 picks).
+# The pose 20 mm further out (y 349, 13:56-13:58) put every look estimate 12-15 mm off the align view
 
 
 # ==================================================================================================== results

@@ -714,8 +714,9 @@ def test_look_pose_sees_the_zone():
         pytest.skip("no look pose")
     if not wrist_cam.CALIB.exists():
         pytest.skip("no data/wrist_cam_calib.json on this copy")
-    ok, margin = flower.look_camera_ok(flower.wrist_camera(flower.LOOK_POSE, wrist_cam.load_calib(wrist_cam.CALIB)), TABLE_Z)
-    assert ok and margin >= flower.LOOK_MARGIN_PX
+    ok, margin = flower.look_camera_ok(flower.wrist_camera(flower.LOOK_POSE, wrist_cam.load_calib(wrist_cam.CALIB)), TABLE_Z,
+                                       margin=15.0)
+    assert ok and margin >= 15.0        # the proven pose keeps 18 px with the calibration of 12-11 (LOOK_POSE's note)
     from robot import kinematics, motion
     motion.check(flower.LOOK_JOINTS)
     assert np.abs(np.subtract(kinematics.pose(flower.LOOK_JOINTS)[:3], flower.LOOK_POSE[:3])).max() < 1.0
@@ -775,3 +776,36 @@ def test_finger_tips_are_not_the_rose():
     m = flower.finger_mask(img, 0)
     assert m[700, 530] and m[700, 750] and not m[300, 640] and not m[700, 640]
     assert flower.finger_mask(img, 40)[700, 820] and not flower.finger_mask(np.full((720, 1280, 3), 210, np.uint8)).any()
+
+
+
+# (look picture, align view picture, grasp mm from the free end) of the picks of 2026-12-11 12:54-13:06 (git-ignored,
+# logs/flower_looks/): the align view found the stalk 0.2-1.5 mm from the look's plan
+LOOK_ALIGN_1211 = [("125431_966", "125445_663", 220), ("125549_534", "125601_026", 140), ("125659_812", "125709_374", 140),
+                   ("125818_523", "125827_620", 140), ("125933_537", "125941_997", 180), ("130131_316", "130139_978", 240),
+                   ("130507_876", "130519_136", 220), ("130623_660", "130631_263", 140)]
+
+
+def test_the_look_estimate_agrees_with_the_align_view():
+    """LOOK_POSE is the pose whose look estimates the align view confirmed: the stalk the look sees within 3 mm across
+    of the one the align view, 200 mm over the grasp point, sees (12:54-13:06: 0.2-1.5 mm). 13:56-13:58 the look pose
+    20 mm further out (y 349) was 12-15 mm off every time; a look pose is changed only with pictures that confirm it."""
+    from manipulation import flower as skill
+    folder = flower.ROOT / "logs" / "flower_looks"
+    if not wrist_cam.CALIB.exists() or not all((folder / f"20261211_{a}_look.jpg").exists() for a, _, _ in LOOK_ALIGN_1211):
+        pytest.skip("no look pictures of 2026-12-11 or no wrist calibration on this copy")
+    c, plane = wrist_cam.load_calib(wrist_cam.CALIB), skill.table_plane()
+    def grasp(pose, img):
+        est = flower.find_rose_wrist(img, pose, TABLE_Z, c)
+        u = (est.head_end - est.free_end)[:2]
+        u = u / np.linalg.norm(u)
+        return est.free_end[:2] + u * s_free, u
+    for look, align, s_free in LOOK_ALIGN_1211:
+        img = cv2.imread(str(folder / f"20261211_{look}_look.jpg"))
+        g0, u = grasp(LOOK_1210, img)                       # the plan made then: the align view was taken over it
+        pose = skill._grasp_way(g0, np.array([u[0], u[1], 0.0]), 0.0, plane)[1][0][1]
+        line = flower.find_stalk_wrist(cv2.imread(str(folder / f"20261211_{align}_stalk.jpg")), pose, TABLE_Z, c, hint=g0)
+        d = np.asarray(line.direction)[:2] / np.linalg.norm(np.asarray(line.direction)[:2])
+        g = grasp(flower.LOOK_POSE, img)[0]                 # the look estimate from the look pose the skill uses now
+        across = float((g - np.asarray(line.point)[:2]) @ np.array([-d[1], d[0]]))
+        assert abs(across) < 3.0, (look, across)
