@@ -72,6 +72,7 @@ def test_stop_word_without_name_stops_the_flower(api, monkeypatch, word):
         traveling=lambda: False, fetch_status=lambda: "idle", stop_all=lambda text="": stopped.append(word))
     s.stop_word = lambda text: lumi.Lumi.stop_word(s, text)
     s.moving_now = lambda: lumi.Lumi.moving_now(s)
+    s.flower_paused_by = lambda text: lumi.Lumi.flower_paused_by(s, text)
     monkeypatch.setattr(lumi, "safe", lambda fn, *a, default=None, **k: default if fn is lumi.agv.status else fn(*a, **k))
     t0 = _t.perf_counter()
     assert lumi.Lumi.check_wake(s) is True and stopped == [word]

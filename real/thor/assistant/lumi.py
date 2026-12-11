@@ -2562,6 +2562,8 @@ class Lumi:
             log(f"  flower voice: {text!r} -> stop")
             self.stop_all(text)
             return True
+        if running and fv.is_pause(text):                 # "잠깐", "잠시만요": a pause, "계속" / "네" goes on
+            return self.flower_pause(text)
         st = (_api("/skills/state") or {}) if running else {}
         phase = (st.get("flower") or {}).get("phase", "") if st.get("skill") == "flower" else ""
         asked, self.flower_asked = getattr(self, "flower_asked", None), None
@@ -2607,6 +2609,11 @@ class Lumi:
             ok = (_api("/skills/flower", {"method": "planned", "lang": self.lang}) or {}).get("ok")
             log(f"  flower voice: {intent}: {'started' if ok else 'the API refused or did not answer'}")
             say(intent if ok and intent != "continue" else "start" if ok else "cannot")
+        elif intent == "resume" or intent == "continue" and getattr(self, "flower_paused", False):
+            r = _api("/skills/flower/resume", {})
+            log(f"  flower voice: resume: {r if r is not None else 'the API did not answer'}")
+            self.flower_paused = False
+            say("continue") if r and r.get("ok") else self.flower_refused(r)
         elif intent in ("start", "continue"):
             say("already")
         elif intent == "release":
@@ -2624,6 +2631,22 @@ class Lumi:
                 self.flower_refused(r)
             elif intent == "repick":                      # put back: the skill says its own put-back line (one
                 say("repick")                             # voice); a voice repick it does in silence
+        self.keep_listening()
+        return True
+
+    def flower_pause(self, text):
+        """A pause word while the rose runs (flower_voice.PAUSE_READY): POST /skills/flower/pause, then Lumi asks
+        whether to go on ("네" / "계속" resumes, no name needed in the follow-up). No pause from the API: a full stop."""
+        from assistant import flower_voice as fv
+        r = _api("/skills/flower/pause", {}, timeout=1.0)
+        log(f"  flower voice: {text!r} -> pause: {r if r is not None else 'the API did not answer'}")
+        if not (r and r.get("ok")):
+            self.stop_all(text)                            # safety first: never moving on after a pause word
+            return True
+        self.flower_paused = True
+        self.flower_asked = ("resume", time.time())
+        self.fetch_say(*fv.ASK["resume"])
+        self.followup_until = time.time() + FOLLOWUP_S
         self.keep_listening()
         return True
 
@@ -3013,7 +3036,9 @@ class Lumi:
             return True
         if text and self.stop_word(text):                # anyone's "stop" / "멈춰", one word too: motion stops now,
             log(f"  interrupted by a stop word: {text!r}")   # answered next; before every echo filter (at worst Lumi
-            self.act("stop", "")                           # stops once for its own word)
+            if self.flower_paused_by(text):                # stops once for its own word)
+                return True
+            self.act("stop", "")
             self.pending_text = text
             return True
         if own:
@@ -3227,11 +3252,17 @@ class Lumi:
             return "short and unclear"
         return None
 
+    def flower_paused_by(self, text):
+        """A pause word while the rose runs and the skill can pause: paused (True), else False (the caller stops)."""
+        from assistant import flower_voice
+        return bool(flower_voice.is_pause(text) and flower_running() and self.flower_pause(text))
+
     def stop_word(self, text):
         """A stop word (anyone's, no name needed): stop_order, and while the flower hand-over moves the arm also the
         short ones flower_voice.STOP knows ("잠깐만요", "정지!", "그만그만"). Words only: no model."""
         from assistant import flower_voice
-        return bool(flower_voice.is_stop(text) and flower_running() or stop_order(text, self.markers))
+        return bool((flower_voice.is_stop(text) or flower_voice.is_pause(text)) and flower_running() or
+                    stop_order(text, self.markers))
 
     def no_call_needed(self, text):
         """Words taken without the name: a stop word (anyone's, safety), and the words of someone Lumi does a task with
@@ -4016,7 +4047,8 @@ class Lumi:
         text = ears.transcribe(u.mono)
         if text and self.stop_word(text) and self.moving_now():   # never dropped as Lumi's own voice
             log(f"  stop word while moving: {text!r} (no wake word needed)")   # "Stop." on a trip went on, 2026-10-23
-            self.stop_all()
+            if not self.flower_paused_by(text):
+                self.stop_all()
             return True
         talk = talk_allowed(getattr(self, "modes", None))
         if text and not during and said_goodbye(text) and not (talk and WAKE.search(text)) and ears.understood() and \

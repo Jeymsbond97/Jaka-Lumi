@@ -31,7 +31,8 @@ ASK = {"start": ("Shall I give you a rose?", "장미를 드릴까요?"),
        "release": ("Shall I let go of the rose?", "장미를 놓아 드릴까요?"),
        "put_back": ("Shall I put the rose back on the table?", "장미를 테이블에 다시 내려놓을까요?"),
        "repick": ("Shall I pick the rose up again?", "장미를 다시 집어 드릴까요?"),
-       "continue": ("Shall I go on handing out roses?", "장미 전달을 계속할까요?")}
+       "continue": ("Shall I go on handing out roses?", "장미 전달을 계속할까요?"),
+       "resume": ("I've paused. Shall I go on?", "잠시 멈췄습니다. 계속할까요?")}
 # what Lumi says when it does it (formal Korean, 하십시오체 like the flower skill's own lines)
 SAY = {"start": ("Sure, I'll get the rose for you.", "네, 장미를 가져다 드리겠습니다."),
        "release": ("Okay, I'm letting go.", "네, 장미를 놓아 드리겠습니다."),
