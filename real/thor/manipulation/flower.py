@@ -156,6 +156,8 @@ LOOK_SHIFTS = tuple((dx, dy) for dy in (0.0, -50.0, -100.0, -150.0, 50.0) for dx
                              # sits off the flange axis and looks slanted, vision/wrist_calib.py)
 LOOK_YAWS = tuple(range(0, 360, 30))      # deg the look's straight-down hand may be turned
 LOOK_MARGIN_PX = 10          # the corners of the part looked at at least this far inside the wrist picture
+ALIGN_LOWER_MM = (160.0, 120.0)   # the corrected align pose out of reach (13:58: no IK 200 mm over a grasp at y 361,
+                             # the arm reaches straight down only to y ~385 there): the align view this high instead
 ALIGN_MAX_MM = 25.0          # the wrist camera's stalk line further than this from the planned point: look again
 ALIGN_MAX_DEG = 25.0         # ... or turned more than this
 ALIGN_GATE_MM = 3.0          # no close unless the stalk line seen from the corrected pose is this near the grasp
@@ -1319,13 +1321,14 @@ def _offer(held, j_from, plane, why=None, tips=OFFER_TIPS):
     return best
 
 
-def _grasp_way(point, u, lean, plane, clear=0.0):
-    """Waypoints for a grasp at `point` (x, y) with the hand along `u`, leaned `lean`, the tips `clear` mm higher."""
+def _grasp_way(point, u, lean, plane, clear=0.0, align_mm=None):
+    """Waypoints for a grasp at `point` (x, y) with the hand along `u`, leaned `lean`, the tips `clear` mm higher
+    (`align_mm`: the align view this high over the grasp point, default ALIGN_MM)."""
     R = hand_down(u, lean)
     z = table_z(point[0], point[1], plane)
     low = TIP_CLEAR_MM + clear + FINGER_HALF_MM * math.sin(math.radians(abs(lean)))   # a leaned finger's lower corner
     p = np.array([point[0], point[1], z])
-    return R, [("align", pose_for(p + [0, 0, ALIGN_MM], R)), ("hover", pose_for(p + [0, 0, low + HOVER_MM], R)),
+    return R, [("align", pose_for(p + [0, 0, ALIGN_MM if align_mm is None else align_mm], R)), ("hover", pose_for(p + [0, 0, low + HOVER_MM], R)),
                ("grasp", pose_for(p + [0, 0, low], R)), ("lift", pose_for(p + [0, 0, low + LIFT_MM], R))]
 
 
@@ -1812,6 +1815,20 @@ class Robot:
         self._move(lambda: motion.move_linear(target=list(pose), mm_s=mm_s),   # mm_s as given: the slider does not
                    lambda here: _poses_near(self.tcp(), pose, 0.5, 0.5),         # scale it
                    lambda here: _on_line(p0, pose, self.tcp()), "straight move")
+
+    def reaches(self, pose):
+        """The controller's IK has an answer for `pose` from the joints now (motion.move_linear asks the same before
+        a straight move); True when it can't be asked (the move itself asks again)."""
+        try:
+            now = self.joints()
+            for _ in range(3):                               # it now and then answers "0" without the joints
+                r = motion.arm.cmd("kine_inverse", jointPosition=now, cartPosition=list(pose))
+                if "jointPosition" in r or r.get("errorCode") not in ("0", None):
+                    return "jointPosition" in r
+                time.sleep(0.2)
+        except Exception as e:
+            log(f"the controller's IK not asked: {e!r}")
+        return True
 
     def home(self):
         """Home along arm_route's checked graph at JOINT_SPEED (its own default is the 60 deg/s route speed); where
@@ -2559,16 +2576,37 @@ class FlowerSkill:
     def _replan(self, plan, foot, u3):
         """The plan's waypoints for the grasp point moved to `foot` (x, y), the hand along `u3`; _Relook when the
         moved grasp does not reach."""
-        R, way = _grasp_way(foot, u3, plan.lean, self.plane, plan.clear)
-        last = plan.way[-1]                                  # "raise" (to the offer) or "carry" (a regrasp)
-        way.append((last[0], pose_for([foot[0], foot[1], tips_of(last[1])[2]], R)))
         here = self.robot.joints()
-        rows = skills.ik_chain(way[1:], here)
-        if not line_ok(rows):
-            raise _Relook("the corrected grasp does not reach")
-        plan.point[:2], plan.u, plan.way = foot, u3, way
-        plan.joints.update({r[0]: r[2] for r in rows})
-        return plan
+        last = plan.way[-1]                                  # "raise" (to the offer) or "carry" (a regrasp)
+        for up in (ALIGN_MM, *ALIGN_LOWER_MM):               # the align view lower when it is out of reach there
+            R, way = _grasp_way(foot, u3, plan.lean, self.plane, plan.clear, align_mm=up)
+            way.append((last[0], pose_for([foot[0], foot[1], tips_of(last[1])[2]], R)))
+            if not self._reaches(way[0][1], here):
+                log(f"the corrected align pose {up:.0f} mm over the stalk is out of reach")
+                continue
+            rows = skills.ik_chain(way[1:], here)
+            if not line_ok(rows):
+                break                                        # the grasp itself: no lower align helps
+            plan.point[:2], plan.u, plan.way = foot, u3, way
+            plan.joints.update({r[0]: r[2] for r in rows})
+            return plan
+        raise _Relook("the corrected grasp does not reach")
+
+    def _reaches(self, pose, here):
+        """A straight move from the arm at `here` can end at `pose`: the offline IK, the limits, no J1 / J4 / J6 flip
+        (motion.move_linear's checks), and the controller's own IK where it can be asked."""
+        j = kinematics.ik(list(pose), here)
+        if j is None:
+            return False
+        j = motion.nearest(list(j), here)
+        try:
+            motion.check(j)
+        except motion.MotionError:
+            return False
+        if any(abs(j[i] - here[i]) > motion.MAX_FLIP for i in (0, 3, 5)):
+            return False
+        ask = getattr(self.robot, "reaches", None)
+        return True if ask is None else bool(ask(pose))
 
     def _centre_on_gap(self, plan, agree_mm=None):
         """At "hover" (HOVER_MM over the stalk, both finger tips and the stalk in one wrist picture, near the same
@@ -2627,15 +2665,20 @@ class FlowerSkill:
                 f"tips {plan.clear:.1f} mm higher")
         self._prefocus("table")
         self.robot.move_joints(plan.joints["align"])
+        reached = self.robot.tcp()                          # the align pose the arm is at: back here on a relook
         if self.deeper:
             self._phase("repicking")
         try:
             if self._pick_once(plan):
                 state["picks"] += 1
                 return True
-        except _Relook as e:
+        except (_Relook, motion.MotionError) as e:
+            if isinstance(e, motion.MotionError) and not str(e).startswith("no IK solution"):
+                raise
             log(f"{e}: looking again")
-            self.robot.move_line(plan.pose("align"))
+            self._back_to_align(plan, reached)
+            if isinstance(e, motion.MotionError):           # the controller refused a move (nothing moved)
+                self._failed("a straight move of the pick out of reach")
             return False
         # closed, lifted, the stalk seen still lying at the grasp spot: open right here (LIFT2_MM up, the hand is
         # empty) and look again from here, straight down; the next try on this lie goes deeper
@@ -2644,6 +2687,16 @@ class FlowerSkill:
         self._go_deeper()
         self._failed("missed: the stalk still lies on the table")
         return False
+
+    def _back_to_align(self, plan, reached):
+        """Straight up to the plan's align pose; when the controller can't reach it, to the one the pick began at."""
+        try:
+            self.robot.move_line(plan.pose("align"))
+        except motion.MotionError as e:
+            if not str(e).startswith("no IK solution"):
+                raise
+            log("the corrected align pose is out of reach: back to the first one")
+            self.robot.move_line(reached)
 
     def _go_deeper(self):
         """A closed grasp did not hold: the next one on the same lie DEEPER_MM lower (floor TIP_FLOOR_MM)."""

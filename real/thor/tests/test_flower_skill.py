@@ -1952,3 +1952,61 @@ def test_an_unthanked_rose_is_offered_again_without_end(fast, monkeypatch):
     w = World(NEAR, people=[0.0])
     out, robot = run_skill(w, heard=[None] * 50, stop_after=("close", 6))
     assert robot.said.count(flower.PUT_BACK) == 5 and out["stopped"] and out["given"] == 0   # only STOP ends it
+
+
+class _ReachRobot(FakeRobot):
+    """The controller has no IK answer for the align pose moved by the align view's correction (2026-12-11 13:58: out
+    of reach, the run ended); `times`: it refuses that many straight moves there, then reaches."""
+
+    def __init__(self, world, times=99, ask=True, **kw):
+        super().__init__(world, **kw)
+        self.first, self.left, self.ask, self.refused = None, times, ask, 0
+
+    def _refuses(self, pose):
+        t = flower.tips_of(pose)
+        return self.first is not None and self.left > 0 and \
+            abs(t[2] - flower.table_z(t[0], t[1], PLANE) - flower.ALIGN_MM) < 5.0 and \
+            np.linalg.norm(np.subtract(pose[:2], self.first[:2])) > 3.0
+
+    def reaches(self, pose):
+        return not self.ask or not self._refuses(pose)
+
+    def move_joints(self, j, speed=None, holding=False):
+        super().move_joints(j, speed, holding)
+        if flower.state["phase"] in ("picking", "repicking") and not self.w.held:
+            self.first = self.tcp()                      # at the align pose of the plan
+
+    def move_line(self, pose, mm_s=None):
+        if self._refuses(pose):
+            self.refused += 1
+            self.left -= 1
+            raise motion.MotionError(f"no IK solution for {[round(v, 1) for v in pose]}: call kine_inverse failed")
+        super().move_line(pose, mm_s)
+
+
+class _OffEyes(FakeEyes):
+    """The looks 12 mm off across the stalk (13:56-13:58); the align views see it where it lies."""
+
+    def rose_torso(self, frame, depth, plane):
+        r = super().rose_torso(frame, depth, plane)
+        return None if r is None else flower.Rose(r.free + [0.0, 12.0, 0.0], r.head + [0.0, 12.0, 0.0])
+
+
+def _reach_run(monkeypatch, **kw):
+    monkeypatch.setattr(flower, "ALIGN_ONE_VIEW", False)
+    w = World(NEAR, people=[0.0])
+    w.wrist_shift = (0.0, 12.0)
+    robot = _ReachRobot(w, heard=["감사합니다"], stop_after=("close", 2), **kw)
+    return flower.FlowerSkill("planned", robot=robot, eyes=_OffEyes(w)).run(), robot
+
+
+def test_a_corrected_align_out_of_reach_is_viewed_lower(fast, monkeypatch):
+    out, robot = _reach_run(monkeypatch)
+    assert out["given"] == 1 and robot.refused == 0      # not ended: the corrected view from lower down
+    assert any(c[0] == "line" and abs(flower.tips_of(c[1])[2] - TABLE - flower.ALIGN_LOWER_MM[0]) < 5.0
+               for c in robot.calls)
+
+
+def test_a_straight_move_out_of_reach_looks_again(fast, monkeypatch):
+    out, robot = _reach_run(monkeypatch, times=1, ask=False)   # the controller refuses the move itself, once
+    assert robot.refused == 1 and out["given"] == 1      # back up, looked again, picked, given: not ended
