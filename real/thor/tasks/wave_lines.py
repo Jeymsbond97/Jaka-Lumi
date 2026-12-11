@@ -26,7 +26,6 @@ INTRO = [
 # later waves of someone Lumi has already greeted
 GREET = [
     ("Hello again!", "다시 뵙네요, 반갑습니다!"),
-    ("Hello again! Nice to see you're still here.", "또 뵙습니다! 아직 계셨군요."),
     ("Hello! Have a wonderful day.", "안녕하세요! 좋은 하루 보내십시오."),
     ("Hello! Nice to see you.", "안녕하세요! 반갑습니다."),
     ("Hello! Yes, I can see you.", "네, 잘 보입니다! 안녕하세요!"),
@@ -64,13 +63,10 @@ LONG = [
     ("I think we're good friends now.", "이제 저희 꽤 친해진 것 같습니다."),
     ("Shall we call it a tie?", "이번엔 무승부로 할까요?"),
     ("My elbow is asking for a holiday.", "제 팔꿈치가 휴가를 달라고 합니다."),
-    ("If waving burned calories, I'd be very slim by now.", "손 흔들기로 살이 빠진다면 저는 벌써 날씬해졌을 거예요."),
     ("Careful, I'm a robot. I can do this for hours.", "조심하십시오, 저는 로봇이라 몇 시간이고 할 수 있습니다."),
-    ("Your arm is stronger than mine, and mine is made of metal!", "제 팔은 금속인데도 손님 팔이 더 튼튼하시네요!"),
     ("One more wave, and then a snack break.", "딱 한 번만 더 하고 간식 시간으로 하겠습니다."),
     ("Are we saying hello or goodbye? I've lost track.", "지금 인사하는 건가요, 작별하는 건가요? 깜빡했습니다."),
     ("Wave number one hundred! Just kidding, I'm not counting.", "백 번째 인사입니다! 농담이에요, 세고 있지는 않습니다."),
-    ("I hope nobody is watching us.", "혹시 누가 저희를 보고 있는 건 아니겠지요?"),
     ("This is the longest hello of my life.", "제 인생에서 가장 긴 인사입니다."),
     ("Don't you ever get tired?", "혹시 지치지 않으세요?"),
     ("My arm is asking for a little break.", "제 팔이 잠깐만 쉬게 해 달라고 합니다."),
@@ -333,7 +329,8 @@ ROOM = [
     ("Hello! I'm Lumi. Ask me anything you'd like to know.", "안녕하세요! 저는 루미입니다. 궁금하신 것은 무엇이든 물어봐 주세요."),
     ("Hello! I'm Lumi. How is your day going?", "안녕하세요! 루미입니다. 오늘 하루 어떠신가요?"),
     ("Hello! I'm Lumi. Please tell me how I can help.", "안녕하십니까! 루미입니다. 어떻게 도와드리면 될지 말씀해 주십시오."),
-    ("Hello! I'm Lumi. I'd be glad to help you.", "안녕하세요! 저는 루미입니다. 도와드릴 수 있으면 좋겠습니다."),
+    ("Hello! I'm Lumi. If there is anything I can do for you, please call me.",
+     "안녕하세요! 저는 루미입니다. 제가 도와드릴 일이 있으면 불러 주십시오."),
     ("Hello! Nice to see you. I'm the assistant robot Lumi.", "안녕하세요! 반갑습니다. 저는 어시스턴트 로봇 루미입니다."),
 ]
 _room_recent = collections.deque(maxlen=DOOR_RECENT // 2)

@@ -137,6 +137,18 @@ def test_no_repeat():
     assert all(room[i] not in room[max(0, i - w.DOOR_RECENT // 2):i] for i in range(len(room)))
 
 
+def test_no_odd_lines():
+    """Owner review, 2026-12-11: no "아직 계셨군요", no weight or body jokes, nobody watching; the other jokes stay.
+    The room offer asks to be called; the WAVE button's hello presumes no first visit."""
+    from tasks import hello_lines
+    every = [l for n in dir(w) if n.isupper() and isinstance(getattr(w, n), list) for l in getattr(w, n)]
+    for _, ko in every + hello_lines.HELLO:
+        assert not any(x in ko for x in ("아직 계셨군요", "살이 빠진다면", "손님 팔이 더", "누가 저희를 보고",
+                                         "첫걸음", "첫 방문")), ko
+    assert len(w.LONG) >= 20
+    assert any(ko.endswith("제가 도와드릴 일이 있으면 불러 주십시오.") for _, ko in w.ROOM)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
