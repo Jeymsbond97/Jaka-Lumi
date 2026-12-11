@@ -12,7 +12,7 @@ from tasks import door_lines
 OPEN = [
     ("Welcome, dear guest.", "어서 오십시오, 손님."),
     ("Welcome, dear guest. Welcome to Cutshion.", "어서 오십시오, 손님. 쿳션에 오신 것을 환영합니다."),
-    ("Welcome, dear guest. Thank you for coming to Cutshion.", "어서 오십시오, 손님. 쿳션을 찾아 주셔서 감사합니다."),
+    ("Welcome, dear guest. Thank you for coming to Cutshion.", "어서 오십시오, 손님. 쿳션에 와 주셔서 감사합니다."),
 ]
 HELLO = [("", ko) for (_, ko), _ in door_lines.greeting(OPEN, door_lines.HELP, 60, alone=True)
          if 2 <= sum(ko.count(c) for c in ".?!") <= 3]                   # 2-3 sentences (owner, 2026-12-11)

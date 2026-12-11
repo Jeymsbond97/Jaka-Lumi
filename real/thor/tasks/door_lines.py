@@ -45,7 +45,7 @@ OPEN = [   # the door: to one guest
     ("Dear guest, hello.", "손님, 안녕하십니까."),
     ("Please come in, dear guest.", "어서 들어오십시오, 손님."),
     ("Dear guest, it is nice to see you.", "손님, 반갑습니다."),
-    ("Welcome, dear guest. Thank you for coming.", "어서 오십시오, 손님. 찾아 주셔서 감사합니다."),
+    ("Welcome, dear guest. Thank you for coming.", "어서 오십시오, 손님. 방문해 주셔서 감사합니다."),
     ("Welcome, dear guest. Welcome to Cutshion.", "어서 오십시오, 손님. 쿳션에 오신 것을 환영합니다."),
 ]
 OPEN_ROOM = [   # someone already inside: no "어서 오십시오", no welcome to the place
@@ -111,11 +111,11 @@ TIMED = {
     ],
     "afternoon": [
         ("Dear guest, thank you for coming this afternoon.", "손님, 오후에 와 주셔서 감사합니다."),
-        ("Dear guest, thank you for visiting this afternoon.", "손님, 오후에 찾아 주셔서 감사합니다."),
+        ("Dear guest, thank you for visiting this afternoon.", "손님, 오후에 방문해 주셔서 감사합니다."),
     ],
     "evening": [
         ("Dear guest, thank you for coming this evening.", "손님, 저녁에 와 주셔서 감사합니다."),
-        ("Dear guest, thank you for visiting this evening.", "손님, 저녁 시간에 찾아 주셔서 감사합니다."),
+        ("Dear guest, thank you for visiting this evening.", "손님, 저녁 시간에 방문해 주셔서 감사합니다."),
     ],
 }
 TIMED["early"] = TIMED["morning"] + [   # before EARLY_END only (owner, 2026-12-11)
@@ -132,7 +132,7 @@ NEUTRAL_GREET = [
     ("Please come in.", "어서 들어오십시오."),
     ("Welcome, you are most welcome.", "어서 오십시오, 환영합니다."),
     ("Welcome to Cutshion.", "쿳션에 오신 것을 환영합니다."),
-    ("Hello, thank you for visiting.", "안녕하십니까, 찾아 주셔서 감사합니다."),
+    ("Hello, thank you for visiting.", "안녕하십니까, 방문해 주셔서 감사합니다."),
     ("Welcome, thank you for coming.", "어서 오십시오, 와 주셔서 감사합니다."),
 ]
 NEUTRAL_SHORT = [   # one more coming in just after a welcome (a late one of a group): a short word, no address
@@ -151,7 +151,7 @@ NEUTRAL_BYE = [
     ("Thank you for coming. Goodbye.", "와 주셔서 감사합니다. 안녕히 가십시오."),
     ("Goodbye, see you again.", "안녕히 가십시오, 또 뵙겠습니다."),
     ("Please go safely.", "살펴 가십시오."),
-    ("Thank you for visiting. Have a good day.", "찾아 주셔서 감사합니다. 좋은 하루 보내십시오."),
+    ("Thank you for visiting. Have a good day.", "방문해 주셔서 감사합니다. 좋은 하루 보내십시오."),
 ]
 
 # ---------- a group comes in (leaves): ONE shared line by n, one short help sentence at most (owner, 2026-12-11) ----
@@ -162,9 +162,9 @@ GROUP_GREET = [   # {who}: 두 분 / 세 분 / 여러분; one greeting word, an 
     ("Hello. You are most welcome, {who}.", "안녕하십니까. {who} 모두 환영합니다."),
     ("Welcome, {who}. Welcome to Cutshion.", "{who}, 어서 오십시오. 쿳션에 오신 것을 환영합니다."),
     ("Welcome, {who}. Thank you for coming together.", "{who}, 어서 오십시오. 함께 와 주셔서 감사합니다."),
-    ("Welcome. Thank you for visiting together, {who}.", "어서 오십시오. {who} 함께 찾아 주셔서 감사합니다."),
+    ("Welcome. Thank you for visiting together, {who}.", "어서 오십시오. {who} 함께 와 주셔서 감사합니다."),
     ("Hello, {who}. A heartfelt welcome.", "{who}, 안녕하십니까. 진심으로 환영합니다."),
-    ("Welcome, {who}. Thank you for visiting.", "{who}, 어서 오십시오. 찾아 주셔서 감사합니다."),
+    ("Welcome, {who}. Thank you for visiting.", "{who}, 어서 오십시오. 방문해 주셔서 감사합니다."),
     ("Hello, {who}. Welcome to Cutshion.", "{who}, 안녕하십니까. 쿳션에 오신 것을 환영합니다."),
     ("Welcome, {who}. I'm Lumi, the guide robot here.", "{who}, 어서 오십시오. 저는 이곳의 안내 로봇 루미입니다."),
     ("Hello, {who}. I'm Lumi, Cutshion's assistant robot.", "{who}, 안녕하십니까. 저는 쿳션의 어시스턴트 로봇 루미입니다."),
@@ -186,7 +186,7 @@ GROUP_HELP_QUIET = [
 ]
 GROUP_BYE_LINE = [
     ("Goodbye. Thank you for coming, {who}.", "안녕히 가십시오. {who} 모두 와 주셔서 감사합니다."),
-    ("Goodbye, {who}. Thank you for visiting.", "{who}, 안녕히 가십시오. 찾아 주셔서 감사합니다."),
+    ("Goodbye, {who}. Thank you for visiting.", "{who}, 안녕히 가십시오. 방문해 주셔서 감사합니다."),
     ("Goodbye, {who}. Thank you for your visit.", "{who} 모두 안녕히 가십시오. 방문해 주셔서 감사합니다."),
     ("Take care on your way, {who}. Thank you for coming.", "{who}, 조심히 들어가십시오. 와 주셔서 감사합니다."),
     ("Goodbye. Have a good day, {who}.", "안녕히 가십시오. {who} 모두 좋은 하루 보내십시오."),
@@ -194,7 +194,7 @@ GROUP_BYE_LINE = [
     ("Please go safely, {who}. Thank you.", "{who} 모두 살펴 가십시오. 감사합니다."),
     ("Thank you, {who}. Goodbye.", "{who}, 감사합니다. 안녕히 가십시오."),
     ("Goodbye. It was nice to see {who}.", "안녕히 가십시오. {who} 모두 만나 뵙게 되어 반가웠습니다."),
-    ("Goodbye, {who}. Please come and see us again.", "{who}, 안녕히 가십시오. 다음에 또 함께 찾아 주십시오."),
+    ("Goodbye, {who}. Please come and see us again.", "{who}, 안녕히 가십시오. 다음에 또 함께 와 주십시오."),
 ]
 GROUP_BYE_MORE = [
     ("Please take care on your way.", "조심히 들어가십시오."),
@@ -204,16 +204,16 @@ GROUP_BYE_MORE = [
 
 # ---------- one guest leaves: BYE_A + BYE_B ----------
 BYE_A = [
-    ("Goodbye, dear guest. Thank you for visiting Cutshion.", "안녕히 가십시오, 손님. 쿳션을 찾아 주셔서 감사합니다."),
+    ("Goodbye, dear guest. Thank you for visiting Cutshion.", "안녕히 가십시오, 손님. 쿳션에 와 주셔서 감사합니다."),
     ("Dear guest, thank you so much for coming.", "손님, 와 주셔서 정말 감사합니다."),
     ("Goodbye, dear guest. Thank you for your visit.", "안녕히 가십시오, 손님. 방문해 주셔서 감사합니다."),
-    ("Dear guest, thank you for taking the time to visit us.", "손님, 귀한 시간 내어 찾아 주셔서 감사합니다."),
+    ("Dear guest, thank you for taking the time to visit us.", "손님, 귀한 시간 내어 방문해 주셔서 감사합니다."),
     ("Goodbye, dear guest. It was a pleasure to have you here.", "안녕히 가십시오, 손님. 와 주셔서 반가웠습니다."),
     ("Dear guest, thank you for stopping by Cutshion.", "손님, 쿳션에 들러 주셔서 감사합니다."),
     ("Goodbye, dear guest. Thank you for your time.", "안녕히 가십시오, 손님. 시간 내 주셔서 감사합니다."),
     ("Dear guest, thank you for your interest in Cutshion.", "손님, 저희 쿳션에 관심을 가져 주셔서 감사합니다."),
     ("Dear guest, thank you sincerely for your visit.", "손님, 방문해 주셔서 진심으로 감사드립니다."),
-    ("Goodbye, dear guest. Thank you for coming in person.", "안녕히 가십시오, 손님. 직접 찾아 주셔서 감사합니다."),
+    ("Goodbye, dear guest. Thank you for coming in person.", "안녕히 가십시오, 손님. 직접 와 주셔서 감사합니다."),
     ("Dear guest, it was lovely to see you.", "손님, 만나 뵙게 되어 반가웠습니다."),
     ("Dear guest, thank you for being with us.", "손님, 함께해 주셔서 감사합니다."),
     ("Goodbye, dear guest. Thank you for coming today.", "안녕히 가십시오, 손님. 오늘 와 주셔서 감사합니다."),
@@ -224,7 +224,7 @@ BYE_B = [
     ("Please take care on your way.", "조심히 들어가십시오."),
     ("We look forward to seeing you again.", "다음에 또 뵙기를 기대하겠습니다."),
     ("Have a wonderful day.", "좋은 하루 보내십시오."),
-    ("Please come and see us again.", "다음에 또 찾아 주십시오."),
+    ("Please come and see us again.", "다음에 또 와 주십시오."),
     ("I hope you have a pleasant trip back.", "돌아가시는 길 편안하시길 바랍니다."),
     ("We will always be glad to welcome you again.", "언제든 다시 오시면 반갑게 맞이하겠습니다."),
     ("I wish you good health and happiness.", "늘 건강하시고 행복하시길 바랍니다."),
