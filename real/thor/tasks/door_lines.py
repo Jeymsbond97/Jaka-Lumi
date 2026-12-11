@@ -21,6 +21,8 @@ import random
 import time
 
 KST_S = 9 * 3600             # s; Korea's clock (no summer time), whatever the Thor's own time zone
+EARLY_END = 9.5              # KST hour (9:30) before which "아침 일찍" (early morning) may be said
+LATE_FROM = 19.0             # KST hour from which "늦은 저녁" (late evening) may be said
 TIMED_SHARE = 0.25           # how often a single welcome opens with the time of day (owner: only by the clock)
 RECENT = 20                  # lines of a bank said lately that are not said again (owner, 2026-12-11)
 PART_RECENT = 4              # parts said lately that are not used again in the next lines
@@ -33,7 +35,6 @@ OPEN = [
     ("Hello, dear guest, and welcome.", "안녕하십니까, 손님. 어서 오십시오."),
     ("Welcome to Cutshion, dear guest.", "손님, 쿳션에 오신 것을 환영합니다."),
     ("Welcome, dear customer. It is a pleasure to see you.", "어서 오세요, 고객님. 이렇게 뵙게 되어 반갑습니다."),
-    ("Welcome, dear guest. Thank you for coming all this way.", "어서 오십시오, 손님. 먼 길 와 주셔서 감사합니다."),
     ("Hello, dear customer. Welcome to Cutshion.", "안녕하십니까, 고객님. 쿳션에 오신 것을 환영합니다."),
     ("Please come in, dear guest.", "어서 들어오십시오, 손님."),
     ("Welcome, dear guest. We are so glad you came.", "어서 오세요, 손님. 와 주셔서 정말 반갑습니다."),
@@ -61,7 +62,6 @@ INTRO = [
     ("I'm the assistant robot Lumi, and I'm glad to meet you.", "저는 어시스턴트 로봇 루미이며, 만나 뵙게 되어 반갑습니다."),
     ("I'm Lumi, and I'll be your guide here.", "저는 이곳 안내를 맡은 로봇 루미입니다."),
     ("I'm Lumi, the assistant robot working at Cutshion.", "저는 쿳션에서 일하는 어시스턴트 로봇 루미입니다."),
-    ("Allow me to introduce myself. I'm the assistant robot Lumi.", "처음 뵙겠습니다. 저는 어시스턴트 로봇 루미라고 합니다."),
     ("I'm Lumi, the robot who looks after visitors here.", "저는 이곳에서 방문객을 도와드리는 로봇 루미입니다."),
     ("I'm Lumi, Cutshion's robot, and I'm happy to welcome you.", "저는 쿳션의 로봇 루미이며, 이렇게 맞이하게 되어 기쁩니다."),
 ]
@@ -71,12 +71,11 @@ HELP = [
     ("If there is anything I can do for you, please let me know.", "제가 도와드릴 일이 있으면 편하게 말씀해 주십시오."),
     ("If you have any questions, please feel free to ask me.", "궁금하신 점이 있으시면 언제든지 물어봐 주십시오."),
     ("Just call my name whenever you need help.", "도움이 필요하시면 언제든 제 이름을 불러 주십시오."),
-    ("If you need directions, I'll gladly show you the way.", "길 안내가 필요하시면 기꺼이 안내해 드리겠습니다."),
     ("Please tell me whenever there is something you need.", "필요하신 것이 있으시면 언제든 말씀해 주세요."),
     ("I'm happy to help, so please tell me whenever you need anything.",
      "무엇이든 기꺼이 도와드릴 테니 필요하실 때 말씀해 주십시오."),
     ("You can talk to me in Korean or English whenever you need help.", "도움이 필요하시면 한국어나 영어로 편하게 말씀해 주십시오."),
-    ("If you are looking for someone or somewhere, please let me know.", "찾으시는 분이나 장소가 있으시면 말씀해 주십시오."),
+    ("If you are looking for someone, please let me know.", "찾으시는 분이 계시면 말씀해 주십시오."),
     ("How may I help you?", "무엇을 도와드릴까요?"),
 ]
 
@@ -85,25 +84,25 @@ TIMED = {
     "morning": [
         ("Good morning, dear guest. Welcome.", "좋은 아침입니다, 손님. 어서 오십시오."),
         ("Good morning, dear customer. Welcome to Cutshion.", "좋은 아침입니다, 고객님. 쿳션에 오신 것을 환영합니다."),
-        ("Good morning, dear guest. Thank you for coming so early.", "안녕하십니까, 손님. 아침 일찍 와 주셔서 감사합니다."),
         ("Good morning, and welcome, dear guest.", "좋은 아침입니다, 손님. 어서 오세요."),
     ],
     "lunch": [
-        ("Welcome, dear guest. I hope you enjoyed your lunch.", "어서 오십시오, 손님. 점심 식사는 맛있게 하셨습니까?"),
         ("Welcome, dear customer. Thank you for coming at lunchtime.", "어서 오세요, 고객님. 점심시간에 찾아 주셔서 감사합니다."),
         ("Hello, dear guest. Thank you for visiting over lunch.", "안녕하십니까, 손님. 점심시간에 들러 주셔서 감사합니다."),
     ],
     "afternoon": [
         ("Good afternoon, dear guest. Welcome.", "안녕하십니까, 손님. 오후에 찾아 주셔서 감사합니다."),
         ("Good afternoon, dear customer. Welcome to Cutshion.", "어서 오세요, 고객님. 오후에 쿳션을 찾아 주셔서 감사합니다."),
-        ("Good afternoon, and welcome, dear guest.", "어서 오십시오, 손님. 즐거운 오후 보내고 계십니까?"),
     ],
     "evening": [
         ("Good evening, dear guest. Welcome.", "안녕하십니까, 손님. 저녁 시간에 찾아 주셔서 감사합니다."),
-        ("Good evening, dear customer. Thank you for coming so late.", "어서 오세요, 고객님. 늦은 저녁에 와 주셔서 감사합니다."),
         ("Good evening, dear guest, and welcome to Cutshion.", "안녕하십니까, 손님. 저녁에 쿳션을 찾아 주셔서 감사합니다."),
     ],
 }
+TIMED["early"] = TIMED["morning"] + [   # before EARLY_END only (owner, 2026-12-11)
+    ("Good morning, dear guest. Thank you for coming so early.", "안녕하십니까, 손님. 아침 일찍 와 주셔서 감사합니다.")]
+TIMED["late"] = TIMED["evening"] + [    # from LATE_FROM on only
+    ("Good evening, dear customer. Thank you for coming so late.", "어서 오세요, 고객님. 늦은 저녁에 와 주셔서 감사합니다.")]
 TIME_WORDS = ("아침", "오전", "점심", "오후", "저녁", "밤", "새벽", "morning", "afternoon", "evening", "lunch",
               "night", "tonight")
 
@@ -159,7 +158,6 @@ GROUP_HELP = [
     ("If any of you need anything, please tell me at any time.", "필요하신 것이 있으시면 언제든 말씀해 주십시오."),
     ("If any of you have questions, please feel free to ask me.", "여러분 중 궁금하신 점이 있으시면 편하게 물어봐 주십시오."),
     ("Whoever needs help, just call my name.", "도움이 필요하신 분은 언제든 제 이름을 불러 주십시오."),
-    ("If you need directions, I'll gladly guide all of you.", "길 안내가 필요하시면 여러분 모두 기꺼이 안내해 드리겠습니다."),
     ("If there is anything I can do for any of you, please let me know.", "제가 도와드릴 일이 있으면 어느 분이든 말씀해 주십시오."),
     ("Please tell me whenever any of you need something.", "필요하신 것이 있으시면 어느 분이든 언제든 말씀해 주세요."),
     ("If you are looking for someone, please let me know.", "찾으시는 분이 계시면 저에게 말씀해 주십시오."),
@@ -175,17 +173,16 @@ BYE_A = [
     ("Goodbye, dear customer. Thank you for your visit.", "안녕히 가십시오, 고객님. 방문해 주셔서 감사합니다."),
     ("Dear customer, thank you for taking the time to visit us.", "고객님, 귀한 시간 내어 찾아 주셔서 감사합니다."),
     ("Goodbye, dear guest. It was a pleasure to have you here.", "안녕히 가세요, 손님. 와 주셔서 반가웠습니다."),
-    ("Dear guest, thank you for coming all this way.", "손님, 먼 길 와 주셔서 감사합니다."),
-    ("Goodbye, dear customer. It was an honour to see you.", "안녕히 가십시오, 고객님. 뵙게 되어 영광이었습니다."),
     ("Dear guest, thank you for stopping by Cutshion.", "손님, 쿳션에 들러 주셔서 감사합니다."),
     ("Goodbye, dear guest. Thank you for your time.", "안녕히 가십시오, 손님. 시간 내 주셔서 감사합니다."),
     ("Dear customer, thank you for your interest in Cutshion.", "고객님, 저희 쿳션에 관심을 가져 주셔서 감사합니다."),
-    ("Goodbye, dear guest. I enjoyed having you here.", "안녕히 가세요, 손님. 함께해서 즐거웠습니다."),
     ("Dear guest, thank you sincerely for your visit.", "손님, 방문해 주셔서 진심으로 감사드립니다."),
     ("Goodbye, dear customer. Thank you for coming in person.", "안녕히 가십시오, 고객님. 직접 찾아 주셔서 감사합니다."),
     ("Dear guest, it was lovely to see you.", "손님, 만나 뵙게 되어 반가웠습니다."),
-    ("Goodbye, dear guest. This was Lumi, Cutshion's assistant robot.", "안녕히 가십시오, 손님. 저는 쿳션의 어시스턴트 로봇 루미였습니다."),
     ("Dear customer, thank you for being with us.", "고객님, 함께해 주셔서 감사합니다."),
+    ("Goodbye, dear guest. Thank you for coming today.", "안녕히 가십시오, 손님. 오늘 와 주셔서 감사합니다."),
+    ("Dear customer, it was lovely to see you.", "고객님, 뵙게 되어 반가웠습니다."),
+    ("Goodbye, dear customer. Thank you for stopping by.", "안녕히 가세요, 고객님. 들러 주셔서 감사합니다."),
 ]
 BYE_B = [
     ("Please take care on your way.", "조심히 들어가십시오."),
@@ -224,7 +221,7 @@ _BYE = [
     ("안전히 가십시오", "travel safely"),
 ]
 _BYE_FIRST = [("손님", "Dear guest"), ("고객님", "Dear customer")]
-_BYE_NEXT = [("함께 가시는 손님", "And you going along"), ("이쪽 손님", "And you over here")]
+_BYE_NEXT = [("함께 가시는 손님", "And you going along"), ("뒤이어 가시는 손님", "And you following on")]
 SHORT_BYE_FIRST = [(f"{en}, {b_en}.", f"{ko}, {b}.") for ko, en in _BYE_FIRST for b, b_en in _BYE]
 SHORT_BYE_NEXT = [(f"{en}, {b_en}.", f"{ko}, {b}.") for ko, en in _BYE_NEXT for b, b_en in _BYE]
 SHORT_BYE = SHORT_BYE_FIRST + SHORT_BYE_NEXT
@@ -235,13 +232,14 @@ GROUP_BYE_A = [
     ("Goodbye, everyone. It was a pleasure to have you here.", "여러분, 안녕히 가십시오. 함께해 주셔서 반가웠습니다."),
     ("Dear guests, thank you for taking the time to visit us.", "손님 여러분, 귀한 시간 내어 찾아 주셔서 감사합니다."),
     ("Goodbye, dear customers. Thank you for your visit.", "고객님 여러분, 안녕히 가십시오. 방문해 주셔서 감사합니다."),
-    ("Thank you all for coming all this way.", "여러분, 먼 길 와 주셔서 감사합니다."),
-    ("Goodbye, everyone. It was an honour to meet you all.", "여러분, 안녕히 가십시오. 모두 뵙게 되어 영광이었습니다."),
     ("Dear guests, thank you for stopping by together.", "손님 여러분, 함께 들러 주셔서 감사합니다."),
-    ("Goodbye, everyone. This was Lumi, Cutshion's assistant robot.", "여러분, 안녕히 가십시오. 저는 쿳션의 어시스턴트 로봇 루미였습니다."),
     ("Thank you all for your interest in Cutshion.", "여러분, 저희 쿳션에 관심을 가져 주셔서 감사합니다."),
-    ("Goodbye, everyone. I enjoyed having you all here.", "손님 여러분, 안녕히 가세요. 모두 함께해서 즐거웠습니다."),
     ("Dear customers, thank you for coming in person.", "고객님 여러분, 직접 찾아 주셔서 감사합니다."),
+    ("Goodbye, everyone. Thank you for coming today.", "여러분, 안녕히 가십시오. 오늘 와 주셔서 감사합니다."),
+    ("Dear guests, thank you for your visit.", "손님 여러분, 방문해 주셔서 감사합니다."),
+    ("Goodbye, dear customers. It was lovely to see you all.", "고객님 여러분, 안녕히 가세요. 모두 뵙게 되어 반가웠습니다."),
+    ("Thank you all for your time today.", "여러분, 오늘 귀한 시간 내 주셔서 감사합니다."),
+    ("Goodbye, everyone. Thank you for stopping by Cutshion.", "여러분, 안녕히 가십시오. 쿳션에 들러 주셔서 감사합니다."),
 ]
 GROUP_BYE_B = [
     ("Please all take care on your way.", "모두 조심히 들어가십시오."),
@@ -288,16 +286,21 @@ _parts = collections.deque(maxlen=PART_RECENT * 3)                    # parts of
 
 
 def period(now=None):
-    """The part of the day at `now` by the KST clock: morning 05-11 h, lunch 12-13 h, afternoon 14-17 h, else
-    evening."""
-    hour = time.gmtime((time.time() if now is None else now) + KST_S).tm_hour
+    """The part of the day at `now` by the KST clock: early 05:00-09:30, morning until 12, lunch 12-13 h, afternoon
+    14-17 h, evening 18 h, late from 19 h (and before 5)."""
+    t = time.gmtime((time.time() if now is None else now) + KST_S)
+    hour = t.tm_hour + t.tm_min / 60
+    if 5 <= hour < EARLY_END:
+        return "early"
     if 5 <= hour < 12:
         return "morning"
     if 12 <= hour < 14:
         return "lunch"
     if 14 <= hour < 18:
         return "afternoon"
-    return "evening"
+    if 18 <= hour < LATE_FROM:
+        return "evening"
+    return "late"
 
 
 def _line(bank, rng):

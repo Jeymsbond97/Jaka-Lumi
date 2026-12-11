@@ -69,16 +69,35 @@ def test_time_of_day_only_by_the_clock():
                  "group goodbye"):
         for en, ko in BANKS[name]:
             assert not any(w in ko or w in en.lower() for w in dl.TIME_WORDS), (name, ko, en)
-    hours = {"morning": 9, "lunch": 12, "afternoon": 15, "evening": 20}
-    other = {"morning": ("오후", "저녁", "점심", "afternoon", "evening"), "lunch": ("아침", "저녁", "morning", "evening"),
-             "afternoon": ("아침", "저녁", "morning", "evening"), "evening": ("아침", "오후", "점심", "morning", "afternoon")}
-    for part, hour in hours.items():
-        now = calendar.timegm((2026, 12, 11, hour - 9, 0, 0))   # that hour KST (UTC + 9), whatever the Thor's zone
+    hours = {"early": (8, 0), "morning": (9, 30), "lunch": (12, 0), "afternoon": (15, 0), "evening": (18, 30),
+             "late": (20, 0)}
+    morning = ("오후", "저녁", "점심", "afternoon", "evening")
+    other = {"early": morning, "morning": morning + ("일찍", "early"), "lunch": ("아침", "저녁", "morning", "evening"),
+             "afternoon": ("아침", "저녁", "morning", "evening"),
+             "evening": ("아침", "오후", "점심", "늦은", "morning", "afternoon", "late"),
+             "late": ("아침", "오후", "점심", "morning", "afternoon")}
+    for part, (hour, minute) in hours.items():
+        now = calendar.timegm((2026, 12, 11, hour - 9, minute, 0))   # that time KST (UTC + 9), whatever the Thor's zone
         assert dl.period(now) == part, (part, dl.period(now))
         rng = random.Random(1)
         for _ in range(200):
             en, ko = dl.single_welcome(now, rng)
             assert not any(w in ko or w in en.lower() for w in other[part]), (part, ko)
+
+
+def test_no_odd_lines():
+    """Owner review, 2026-12-11: no presumptions ("먼 길", "처음 뵙겠습니다"), no past tense of Lumi itself, no
+    "영광" or "함께해서 즐거웠습니다" to someone who only passed by, no guiding promise without a facility sheet, no
+    "이쪽 손님", no lunch or afternoon small talk questions."""
+    odd = ("먼 길", "처음 뵙겠습니다", "루미였습니다", "영광이었습니다", "함께해서 즐거웠습니다", "길 안내", "장소",
+           "이쪽 손님", "점심 식사는", "즐거운 오후")
+    every = [l for bank in BANKS.values() for l in bank] + [l for v in dl.TIMED.values() for l in v]
+    for en, ko in every:
+        assert not any(w in ko for w in odd), ko
+    assert any("아침 일찍" in ko for _, ko in dl.TIMED["early"]) and \
+        not any("아침 일찍" in ko for k, v in dl.TIMED.items() if k != "early" for _, ko in v)
+    assert any("늦은 저녁" in ko for _, ko in dl.TIMED["late"]) and \
+        not any("늦은 저녁" in ko for k, v in dl.TIMED.items() if k != "late" for _, ko in v)
 
 
 def test_no_repeat_within_20():
