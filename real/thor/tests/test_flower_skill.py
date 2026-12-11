@@ -2245,3 +2245,10 @@ def test_no_flirting_no_empty_help_no_word_twice():
         for w in flower.SAY_ONCE:
             assert len(re.findall(w, l[1])) <= 1, l[1]
     assert len(flower.OFFER) >= 100 and len(flower.WELCOME) >= 100
+
+
+def test_every_put_back_line_says_the_rose_goes_to_the_table():
+    for en, ko in flower.PUT_BACK:
+        assert "테이블" in ko and "table" in en, ko
+        assert not ko.startswith("전혀 서두르지") and ko != "괜찮습니다. 좋은 하루 보내시길 바랍니다."
+    assert len(flower.PUT_BACK) >= 40

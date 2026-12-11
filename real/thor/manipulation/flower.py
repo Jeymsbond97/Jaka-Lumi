@@ -406,12 +406,13 @@ REMIND = Bank("remind", [
     ("Please reach for the stalk, I'll hold it steady.", "줄기를 잡아 주십시오. 제가 단단히 들고 있겠습니다."),
 ])
 PUT_BACK = Bank("put_back", firsts=[      # said as the put-back starts, the rose still in the hand
-    ("That's all right.", "괜찮습니다."),
-    ("No rush at all.", "전혀 서두르지 않으셔도 됩니다."),
+    ("That's all right. I'll put the rose back on the table.", "괜찮습니다. 장미는 테이블에 다시 두겠습니다."),
     ("I'll set the rose back on the table for now.", "지금은 장미를 테이블에 다시 놓겠습니다."),
-    ("I'll put the rose back in its place.", "장미는 제자리에 두겠습니다."),
-    ("I'll lay the rose down gently.", "장미를 조심스럽게 내려놓겠습니다."),
-], seconds=[
+    ("I'll put the rose back in its place on the table.", "장미는 테이블 위 제자리에 두겠습니다."),
+    ("I'll lay the rose gently back on the table.", "장미를 테이블에 조심스럽게 내려놓겠습니다."),
+    ("All right. I'll take the rose back to the table.", "알겠습니다. 장미를 테이블로 다시 가져가겠습니다."),
+], seconds=[                                 # every first sentence says the rose goes back to the table (review)
+    ("Just call me whenever you'd like it.", "원하시면 언제든 불러 주십시오."),
     ("Just let me know whenever you'd like it.", "필요하시면 언제든 말씀해 주십시오."),
     ("I'll offer it again whenever you like.", "원하실 때 다시 드리겠습니다."),
     ("It will be waiting right here.", "이곳에서 기다리고 있겠습니다."),
