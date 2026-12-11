@@ -563,16 +563,35 @@ def _wave_hello():
     _bg(run)
 
 
-@app.post("/arm/wave", tags=["arm"], summary="Wave, checked first (manipulation/wave.py): look -> wave_out -> "
-                                            "wave_start, the swings, stays at wave_start; with Greeter or "
-                                            "Patrol on Lumi says hello (EN or KO) as the hand comes up")
-def arm_wave():
+def _wave_bye(done):
+    """on_up of /arm/wave_bye: one goodbye of tasks/bye_lines.py (Korean for now), always said, in the background so
+    the hand swings while Lumi speaks; waits a little when Lumi is already speaking. `done` is set when it ends."""
+    from tasks import bye_lines
+    line = bye_lines.line()[1]
+
+    def run():
+        try:
+            if not _voice_lock.acquire(timeout=10):
+                print("wave bye: Lumi kept speaking, goodbye skipped", flush=True)
+                return
+            try:
+                from audio import mouth
+                mouth.say(line)
+            except Exception as e:
+                print(f"wave bye: say failed: {e!r}", flush=True)
+            finally:
+                _voice_lock.release()
+        finally:
+            done.set()
+    _bg(run)
+
+
+def _wave(**kw):
+    """manipulation/wave.py wave(**kw) for the endpoints: 409 when busy, refused or stopped."""
     robot_free(manual=True)
-    m = read_modes()
-    talk = m["greeter"] or m["patrol"]          # owner 2026-11-20: a hello out loud only with Greeter or Patrol on
     _waving.set()
     try:
-        wave.wave(on_up=_wave_hello if talk else None)
+        wave.wave(**kw)
     except wave.WaveError as e:
         raise HTTPException(409, e.args[0])
     except motion.MotionError as e:
@@ -580,6 +599,23 @@ def arm_wave():
     finally:
         _waving.clear()
     return {"ok": True}
+
+
+@app.post("/arm/wave", tags=["arm"], summary="Wave, checked first (manipulation/wave.py): look -> wave_out -> "
+                                            "wave_start, the swings, stays at wave_start; with Greeter or "
+                                            "Patrol on Lumi says hello (EN or KO) as the hand comes up")
+def arm_wave():
+    robot_free(manual=True)
+    m = read_modes()
+    talk = m["greeter"] or m["patrol"]          # owner 2026-11-20: a hello out loud only with Greeter or Patrol on
+    return _wave(on_up=_wave_hello if talk else None)
+
+
+@app.post("/arm/wave_bye", tags=["arm"], summary="Goodbye wave: the checked wave of /arm/wave, and Lumi always says "
+                                                "a goodbye (Korean) as the hand comes up, swinging until it ends")
+def arm_wave_bye():
+    said = threading.Event()
+    return _wave(on_up=lambda: _wave_bye(said), until=lambda: not said.is_set())
 
 
 @app.post("/arm/stop", tags=["arm"], summary="Stop the running arm program, motion or skill")

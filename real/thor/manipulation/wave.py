@@ -23,6 +23,7 @@ from robot import agv, arm, gripper, motion
 START = "wave_start"                 # hand above the head; the wave starts and ends here
 SWING = "wave"                       # START with J3 −14.7°
 SWINGS = 2                           # times START -> SWING -> START
+MAX_SWINGS = 6                       # with wave(until=...): more swings while until() is True, at most this many
 SWING_SPEED = "quick"                # motion.JOINT_SPEED of the swings; the way up is arm_route.SPEED ...
 ARRIVE_SPEED = "route"               # ... its last move, into START (J1 60°), too (owner: as fast as the way down)
 
@@ -86,9 +87,10 @@ def plan():
     return route, swings
 
 
-def wave(on_start=None, on_up=None):
+def wave(on_start=None, on_up=None, until=None):
     """Plan, check and wave; the arm stays at START. `on_start()` is called once the plan is checked, `on_up()` at
-    START before the swings (the hand above the head from there on).
+    START before the swings (the hand above the head from there on). `until()`: after the SWINGS, one more swing (the
+    same checked START -> SWING -> START) while it returns True, MAX_SWINGS in all (e.g. until Lumi stops speaking).
     Raises WaveError (refused) or motion.MotionError (stopped / failed while moving: the arm stays where it stopped)."""
     try:
         route, swings = plan()
@@ -109,7 +111,11 @@ def wave(on_start=None, on_up=None):
         on_up()
     t0 = time.time()
     motion.move_path([(t, SWING_SPEED) for t in swings], queued=True)   # back to back, no stop between swings
-    log(f"wave: {SWINGS} swings after {time.time() - t0:.1f} s")
+    n = SWINGS
+    while until is not None and n < MAX_SWINGS and until():
+        motion.move_path([(t, SWING_SPEED) for t in swings[:2]], queued=True)   # the first swing again: checked
+        n += 1
+    log(f"wave: {n} swings after {time.time() - t0:.1f} s")
 
 
 if __name__ == "__main__":
