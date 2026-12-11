@@ -418,11 +418,27 @@ def _plan(target, holding, leaf, now, skip=()):
     except RouteError as e:
         if e.args != UNKNOWN:
             raise
-        seq = join(now, target, holding, skip)
-        log(f"arm route: joining from {_r(now)} by {' -> '.join(n for n, _ in seq)}, checked")
-        return seq
+        return _join(now, target, holding, skip)
     p = motion.poses()
-    return list(zip(names, check_moves(now, [p[n] for n in names], holding)))
+    try:
+        return list(zip(names, check_moves(now, [p[n] for n in names], holding)))
+    except RouteError as e:
+        if e.args in (UNSURE, OFF, NOT_TAUGHT, SPILL) or where(now) is not None:
+            raise
+        # an arm near a pose but not at it (a move stopped on its way): its one joint move there was refused; every
+        # other checked join is tried too (other poses, up first, the wrist turned back) before it is refused
+        # (2026-12-11 13:36: 17 deg from wave_start, that join 244.x mm from the head, WAVE refused for good)
+        log("arm route: the join to the nearest pose is refused: other joins")
+        try:
+            return _join(now, target, holding, skip)
+        except RouteError:
+            raise e from None
+
+
+def _join(now, target, holding, skip):
+    seq = join(now, target, holding, skip)
+    log(f"arm route: joining from {_r(now)} by {' -> '.join(n for n, _ in seq)}, checked")
+    return seq
 
 
 def move(seq, speed=None, holding=False):
