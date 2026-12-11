@@ -1788,6 +1788,13 @@ def skill_flower_put_back():
     return flower.put_back_now()
 
 
+@app.post("/skills/flower/repick", tags=["skills"], summary="Look for the rose and pick it again now (it fell). {ok}; ok "
+          "false with a reason while the rose is still held or the hand-over does not run (start it: POST /skills/flower)")
+def skill_flower_repick():
+    from manipulation import flower
+    return flower.repick_now()
+
+
 @app.get("/skills/state", tags=["skills"], summary="The last skill: running / done / refused / stopped, reason, log")
 def skill_state():
     out = {**_skill["state"], "log": list(skills.LOG)[-12:]}

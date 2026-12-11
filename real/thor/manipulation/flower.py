@@ -597,6 +597,8 @@ RELEASE_MARK = "\x00release"  # put in the heard queue: wakes a wait for words a
 NOT_RUNNING_SAID = ("I'm not handing out roses right now.", "지금은 장미를 전달하고 있지 않습니다.")
 NOT_OFFERING_SAID = ("I'm not holding the rose out right now.", "지금은 장미를 건네고 있지 않습니다.")
 NOT_HOLDING_SAID = ("I'm not holding the rose right now.", "지금은 장미를 들고 있지 않습니다.")
+STILL_HELD_SAID = ("I'm still holding the rose. Please take it, or ask me to put it back.",
+                   "아직 장미를 들고 있습니다. 받아 주시거나 내려놓으라고 말씀해 주십시오.")
 _command = {"name": None}
 _command_lock = threading.Lock()
 
@@ -646,6 +648,19 @@ def put_back_now():
     _set_command("put_back")
     _heard.put(RELEASE_MARK)                                 # wakes the wait; taken as the put-back below
     log("voice: put it back now")
+    return _answer(True)
+
+
+def repick_now():
+    """POST /skills/flower/repick: look for the rose and pick it again now (as after a drop); not while held."""
+    if not _running.is_set():
+        return _answer(False, NOT_RUNNING_SAID)
+    if state.get("phase") in HOLDING_PHASES + ("putting_back",):
+        return _answer(False, STILL_HELD_SAID)
+    if state.get("phase") in ("picking", "repicking"):
+        return _answer(True)                                # at it already
+    _set_command("repick")
+    log("voice: pick it again now")
     return _answer(True)
 
 
@@ -2442,6 +2457,12 @@ class FlowerSkill:
             log(f"phase {p}")
         state["phase"] = p
 
+    def _look_wait(self, s):
+        """_wait while no rose is seen; ends early on a voice repick."""
+        end = time.time() + s
+        while time.time() < end and _command["name"] != "repick":
+            self._wait(min(0.2, end - time.time()))
+
     def _wait(self, s):
         """Wait `s`, or end at once on STOP."""
         if skills._cancel.wait(s):
@@ -2539,6 +2560,10 @@ class FlowerSkill:
         """One round from a look to the rose given (or put down again). Returns a rose already seen for the next round
         (it fell back on the table), else None."""
         skills._go_on()
+        if _take_command("repick"):                         # "떨어졌어, 다시 줘": a fresh look and a pick, as after a drop
+            log("voice: looking again to pick it again")
+            self.waiting = None
+            rose = None
         if rose is None and self.waiting is not None and self._still_there():
             return self._wait_moved()                       # from where the arm is: no trip home and back
         if rose is None:
@@ -2547,7 +2572,7 @@ class FlowerSkill:
         if rose is None:
             self.waiting = None
             self._phase("no_rose")
-            self._wait(LOOK_EVERY_S)
+            self._look_wait(LOOK_EVERY_S)
             return None
         if self.waiting is not None:
             if not rose_moved(self.waiting, (rose.free, rose.head)):
@@ -2583,7 +2608,7 @@ class FlowerSkill:
             self.robot.say(self.ask)
             self.asked_at = time.time()
             self.waiting = rose
-            self._wait(LOOK_EVERY_S)
+            self._look_wait(LOOK_EVERY_S)
             return None
         if isinstance(plan, Regrasp):
             log(f"regrasp: lay it down at ({plan.place[0]:.0f}, {plan.place[1]:.0f}) turned "
@@ -2622,7 +2647,7 @@ class FlowerSkill:
         if time.time() - self.asked_at > NEAR_ASK_S:
             self.robot.say(self.ask)
             self.asked_at = time.time()
-        self._wait(LOOK_EVERY_S)
+        self._look_wait(LOOK_EVERY_S)
         return None
 
     def plan(self, rose, start):

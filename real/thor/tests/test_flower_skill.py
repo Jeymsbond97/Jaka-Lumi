@@ -2187,8 +2187,32 @@ def test_voice_put_back_puts_it_back_now(fast):
     assert any(c[0] == "open" and c[1] == "putting_back" for c in robot.calls)
 
 
+def test_voice_repick_refused_while_held(fast):
+    out, robot = _voice_run(lambda: server.skill_flower_repick(), heard=["thank you"])
+    a = robot.answers[0]
+    assert a["ok"] is False and a["reason"] == flower.STILL_HELD_SAID[1] and out["given"] == 1
+
+
 def test_voice_commands_refused_when_not_running():
     for fn, said in ((server.skill_flower_release, flower.NOT_RUNNING_SAID),
-                     (server.skill_flower_put_back, flower.NOT_RUNNING_SAID)):
+                     (server.skill_flower_put_back, flower.NOT_RUNNING_SAID),
+                     (server.skill_flower_repick, flower.NOT_RUNNING_SAID)):
         a = fn()
         assert a["ok"] is False and a["reason"] == said[1] and re.search(r"[가-힣]+니다\.$", a["reason"])
+
+
+def test_voice_repick_ends_the_wait_for_a_rose(monkeypatch):
+    w = World(NEAR)
+    skill = flower.FlowerSkill("planned", robot=FakeRobot(w), eyes=FakeEyes(w))
+    monkeypatch.setitem(flower.state, "phase", "no_rose")
+    flower._running.set()
+    try:
+        assert flower.put_back_now()["reason"] == flower.NOT_HOLDING_SAID[1]
+        assert flower.release_now()["reason"] == flower.NOT_OFFERING_SAID[1]
+        assert flower.repick_now() == {"ok": True}
+        t = time.time()
+        skill._look_wait(5.0)
+        assert time.time() - t < 1.0 and flower._take_command("repick") == "repick"
+    finally:
+        flower._running.clear()
+        flower._set_command(None)
