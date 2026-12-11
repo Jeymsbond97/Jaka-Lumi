@@ -534,13 +534,18 @@ def _talking():
     return _speaking.locked()
 
 
-def _bye(lang, now):
+def _bye(lang, now, door=True):
     """A goodbye aloud in language `lang`, with only Welcome on too (owner, 2026-12-09). False, and nothing said, when
     one was said at most DOOR_BYE_SAME_S ago: who says goodbye and walks out is heard and then seen leaving."""
     if now - _bye_said["t"] <= DOOR_BYE_SAME_S:
         return False
     _bye_said["t"] = now
-    _say(wave_lines.BYE, lang, True)
+    if door:                             # leaving through the door: the bye button's 2-3 formal sentences (owner,
+        from tasks import bye_lines      # 2026-12-11); its English is still empty: then the Korean
+        pair = bye_lines.line()
+        _say([pair], lang if pair[lang] else 1, True)
+    else:                                # a goodbye heard: a short one back
+        _say(wave_lines.BYE, lang, True)
     return True
 
 
@@ -549,7 +554,7 @@ def heard_bye(lang, now=None):
     English, 1 Korean), only with someone in either camera's view (a goodbye heard in an empty room is not a person
     at the door). True when it answered."""
     now = time.time() if now is None else now
-    return _home() and _nearest_any(now) is not None and _bye(lang, now)
+    return _home() and _nearest_any(now) is not None and _bye(lang, now, door=False)
 
 
 def _turn_head(yaw, pitch=None):

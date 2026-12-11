@@ -490,13 +490,15 @@ assert done == [] and said == [], (done, said)
 # Welcome, the hand held: someone leaves through the door: a goodbye at once (with talk off too) and IDLE_SWINGS swings
 # to them; with someone by the arm only the goodbye; one goodbye per DOOR_BYE_SAME_S; none late, in a talk or with
 # Welcome off (owner, 2026-12-09)
+from tasks import bye_lines                         # noqa: E402  the bye button's goodbyes, also at the door
+DOOR_BYES = [ko for _, ko in bye_lines.BYE]
 BYES = sum(g.wave_lines.BYE, ())
 assert len(g.wave_lines.BYE) >= 10 and all(len(b) == 2 and all(b) for b in g.wave_lines.BYE)
 g._home = lambda: True
 g._bye_said["t"] = 0.0
 g._door_out.update(t=6040.0, bearing=-25.0, d=3.0, said=False)
 run(6040.5, 6042.0)
-assert len(said) == 1 and said[0] in [ko for _, ko in g.wave_lines.BYE], said   # Korean by default
+assert len(said) == 1 and said[0] in DOOR_BYES, said   # Korean by default, 2-3 formal sentences (owner, 2026-12-11)
 assert done[0] == "head -25" and done.count("swing") == g.IDLE_SWINGS, done
 done.clear()
 said.clear()
@@ -560,8 +562,8 @@ for home in (True, False):
 g._home = lambda: True                              # the door's lines with talk off too (always)
 g._bye_said["t"] = 0.0
 said.clear()
-g._bye(0, 6400.0)
-assert len(said) == 1 and said[0] in BYES, said
+g._bye(0, 6400.0)                                   # English asked, the bye bank has none yet: Korean
+assert len(said) == 1 and said[0] in DOOR_BYES, said
 mouth.say, g._talk, g._say = real_mouth, real_talk, (lambda lines, lang, always=False: said.append(lines[0][lang]))
 waver["w"] = None
 fresh()
