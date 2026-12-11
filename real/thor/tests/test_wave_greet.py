@@ -81,6 +81,9 @@ def run(t0, t1, dt=0.5):
 def fresh():
     done.clear()
     said.clear()
+    g._door_events.clear()
+    g._door_said.update({"in": 0.0, "out": 0.0})
+    g._spoke["end"] = 0.0
     arm["at"] = "look"
     g._st.update(up=False, last_wave=0.0, next_joke=0.0, free_at=0.0, refused_until=0.0, waist_out=False, follow_at=0.0, swing_at=0.0, swing_end=0.0)
     g._met.known.clear()
@@ -376,10 +379,17 @@ def walk(path, t0, cam="head", dt=0.2, reset=True):
 
 
 def came_in(now):
-    return g._door_entry(now) is not None
+    """Someone came in and is welcomed now (once all of a group are in)."""
+    return bool(g._door_take("in", now + g.DOOR_GATHER_MAX_S))
 
 
-g._door_in.update(t=0.0, said=True)
+def arrive(kind, t, bearing, d):
+    """Someone came in ("in") or left ("out") at `t`, a new group: the full welcome / goodbye is due."""
+    g._door_said.update({"in": 0.0, "out": 0.0})
+    g._door_note(kind, t, bearing, d)
+
+
+g._door_events.clear()
 t = walk([-1.0, -0.6, -0.2, 0.2, 0.6, 1.0, 1.3], 5000.0)               # from behind the glass into the room
 assert came_in(t)
 assert not came_in(t)                                                   # one hello for one arrival
@@ -434,10 +444,10 @@ assert came_in(5992.5)
 # who leaves through the door (owner, 2026-12-09; 2026-12-11: only who crosses the door line, never who walks about
 # inside): from DOOR_IN_M inside to DOOR_CROSS_M outside within the door, or lost on the line
 def left(now):
-    return g._door_exit(now) is not None
+    return bool(g._door_take("out", now + g.DOOR_GATHER_MAX_S))
 
 
-g._door_out.update(t=0.0, said=True)
+g._door_events.clear()
 t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5, -1.0], 7000.0)                 # from the room out through the door
 assert left(t) and not came_in(t)
 assert not left(t)                                                      # one goodbye for one leave
@@ -471,10 +481,11 @@ assert not left(t + g.DOOR_TRACK_S)                                     # of the
 t = walk([2.0, 1.5, 1.0], 7800.0)                                       # lost in the room: no leave
 g._door_look("head", [], t + g.DOOR_TRACK_S)
 assert not left(t + g.DOOR_TRACK_S)
-g._door_tracks["head"] = []                                             # two leave together, 1 m apart: one goodbye
+g._door_tracks["head"] = []                                             # two leave together, 1 m apart: a goodbye
 for i, p in enumerate([2.0, 1.5, 1.0, 0.5, 0.0, -0.5, -1.0, -1.5, -2.0]):
     g._door_look("head", [(0.0, 3.0, door_spot(p)), (0.0, 3.0, door_spot(p + 1.0))], 7900.0 + i * 0.2)
-assert g._door_out["t"] == 7900.0 + 5 * 0.2 and left(7902.0) and not left(7902.0), g._door_out
+out = g._door_take("out", 7903.0)                                       # (owner, 2026-12-11: each one counted)
+assert [e["t"] for e in out] == [7900.0 + 5 * 0.2, 7900.0 + 7 * 0.2] and not left(7903.0), out
 t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5], 8000.0)                       # two cameras, one person: one goodbye
 t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5], 8000.2, cam="torso")
 assert left(t) and not left(t)
@@ -490,10 +501,13 @@ g.DOOR = None
 t = walk([2.0, 1.0, 0.0, -1.0], 8500.0)                                 # no door: nobody leaves
 assert not left(t)
 g.DOOR = ((0.84, 3.63), (1.94, 1.61))
-g._door_in.update(t=0.0, said=True)
+g._door_events.clear()
 
 # Welcome, the hand held: someone comes in: a hello (with talk off too) and IDLE_SWINGS swings to them; with someone
 # by the arm only the hello
+dl = g.door_lines
+ONE = dl.SINGLE_WELCOME + [line for lines in dl.TIMED_WELCOME.values() for line in lines]
+WELCOMES_KO, WELCOMES_EN = {ko for _, ko in ONE}, {en for en, _ in ONE}
 fresh()
 arm["at"] = "wave_start"
 g._st.update(up=True, held=True, held_at=0.0, last_wave=0.0, people_wave=0.0, idle_at=0.0, owed=0)
@@ -502,56 +516,100 @@ real_idle2, g._idle = g._idle, (lambda: False)
 real_new2, g._new_passer = g._new_passer, (lambda now=None: None)
 real_mark2, g._mark_passed = g._mark_passed, (lambda now=None: None)
 g._someone_within = lambda m: False
-g._door_in.update(t=6000.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 6000.0, -20.0, 2.5)
 run(6000.5, 6002.0)
-assert said and said[0] in [ko for _, ko in g.wave_lines.DOOR], said    # Korean, from the door bank (owner,
+assert said and said[0] in WELCOMES_KO, said    # Korean, from the door bank (owner,
 assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done   # 2026-12-11: no random language)
 done.clear()
 said.clear()
 run(6002.5, 6010.0)
 assert done == [] and said == [], (done, said)                          # once
 real_lang, g._lang = g._lang, (lambda: 0)                               # the talk before was in English: English
-g._door_in.update(t=6011.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 6011.0, -20.0, 2.5)
 run(6011.5, 6013.0)
-assert len(said) == 1 and said[0] in [en for en, _ in g.wave_lines.DOOR], said
+assert len(said) == 1 and said[0] in WELCOMES_EN, said
 g._lang = real_lang
 done.clear()
 said.clear()
 g._someone_within = lambda m: True
-g._door_in.update(t=6020.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 6020.0, -20.0, 2.5)
 run(6020.5, 6022.0)
 assert len(said) == 1 and "swing" not in done, (said, done)
 g._someone_within = lambda m: False
 g._home = lambda: False                                                 # in a talk, or Welcome off: nothing
-g._door_in.update(t=6030.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 6030.0, -20.0, 2.5)
 done.clear()
 said.clear()
 run(6030.5, 6032.0)
 assert done == [] and said == [], (done, said)
 g._door_home = lambda: True                         # Wave + Greeter docked on the charger, Welcome off: the same hello
-g._door_in.update(t=6033.0, bearing=-20.0, d=2.5, said=False)          # from the door bank, with the swings (owner,
+arrive("in", 6033.0, -20.0, 2.5)          # from the door bank, with the swings (owner,
 run(6033.5, 6035.0)                                                     # 2026-12-11)
-assert len(said) == 1 and said[0] in [ko for _, ko in g.wave_lines.DOOR], said
+assert len(said) == 1 and said[0] in WELCOMES_KO, said
 assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done
 g._door_home = lambda: False                        # off the charger (DOOR is measured from it), or in a talk: nothing
-g._door_in.update(t=6036.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 6036.0, -20.0, 2.5)
 done.clear()
 said.clear()
 run(6036.5, 6038.0)
 assert done == [] and said == [], (done, said)
 g._door_home = None
-g._door_in.update(t=0.0, said=True)                 # that one is not greeted later either
+g._door_events.clear()                 # that one is not greeted later either
+
+# count each one and greet a group as a host (owner, 2026-12-11): three come in within a second, seen by both cameras
+# (the torso camera sees two of them): a short welcome each, then the shared part once; one round of swings
+g._home = lambda: True
+done.clear()
+said.clear()
+g._door_said.update({"in": 0.0, "out": 0.0})
+for i, (cam, along) in enumerate((("head", 0.0), ("torso", 0.1), ("head", 0.6), ("torso", 0.7), ("head", 1.2))):
+    spot = (MID[0] + along * ALONG[0], MID[1] + along * ALONG[1])
+    g._door_note("in", 6040.0 + 0.3 * i, -20.0 - i, 2.5, spot, cam)
+assert len([e for e in g._door_events if not e["said"]]) == 3, g._door_events
+run(6040.5, 6043.0)
+SHORT_KO = {ko for _, ko in dl.SHORT_WELCOME}
+assert len(said) == 1 and sum(s.strip() + "." in SHORT_KO for s in said[0].split(".") if s) == 3, said
+assert "여러분" in said[0] and said[0].count("루미") == 1, said
+assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done
+# one more comes in while Lumi still speaks: nothing cuts the sentence; after it, a short welcome (they are of the group)
+done.clear()
+said.clear()
+g._speaking.acquire()                                                   # a sentence is being said
+g._door_note("in", 6050.0, -15.0, 2.5)
+run(6050.5, 6060.0)
+assert said == [], said
+g._speaking.release()
+g._spoke["end"] = 6060.0
+run(6060.5, 6062.0)
+assert len(said) == 1 and said[0] in [ko for _, ko in dl.SHORT_NEXT], said
+# someone comes in long after: the whole welcome again; someone waits past DOOR_FRESH_S after a sentence: late
+said.clear()
+g._door_note("in", 6100.0, -15.0, 2.5)
+run(6100.5, 6102.0)
+assert len(said) == 1 and said[0] in WELCOMES_KO, said
+said.clear()
+g._door_note("in", 6110.0, -15.0, 2.5)
+g._spoke["end"] = 6111.0
+g._speaking.acquire()
+run(6110.5, 6111.0)
+g._speaking.release()
+run(6111.0 + g.DOOR_FRESH_S + 0.5, 6111.0 + g.DOOR_FRESH_S + 1.0)
+assert said == [], said
+g._spoke["end"] = 0.0
+g._door_events.clear()
+g._st["held_at"] = 0.0                              # (the times below start again from 6040)
+done.clear()
+said.clear()
 
 # Welcome, the hand held: someone leaves through the door: a goodbye at once (with talk off too) and IDLE_SWINGS swings
 # to them; with someone by the arm only the goodbye; one goodbye per DOOR_BYE_SAME_S; none late, in a talk or with
 # Welcome off (owner, 2026-12-09)
-from tasks import bye_lines                         # noqa: E402  the bye button's goodbyes, also at the door
-DOOR_BYES = [ko for _, ko in bye_lines.BYE]
+DOOR_BYES = [ko for _, ko in g.door_lines.SINGLE_BYE]   # the door's goodbyes (tasks/door_lines.py)
 BYES = sum(g.wave_lines.BYE, ())
 assert len(g.wave_lines.BYE) >= 10 and all(len(b) == 2 and all(b) for b in g.wave_lines.BYE)
 g._home = lambda: True
 g._bye_said["t"] = 0.0
-g._door_out.update(t=6040.0, bearing=-25.0, d=3.0, said=False)
+arrive("out", 6040.0, -25.0, 3.0)
 run(6040.5, 6042.0)
 assert len(said) == 1 and said[0] in DOOR_BYES, said   # Korean by default, 2-3 formal sentences (owner, 2026-12-11)
 assert done[0] == "head -25" and done.count("swing") == g.IDLE_SWINGS, done
@@ -560,14 +618,14 @@ said.clear()
 run(6042.5, 6050.0)
 assert done == [] and said == [], (done, said)                          # once
 g._someone_within = lambda m: True
-g._door_out.update(t=6060.0, bearing=-25.0, d=3.0, said=False)
+arrive("out", 6060.0, -25.0, 3.0)
 run(6060.5, 6062.0)
 assert len(said) == 1 and "swing" not in done, (said, done)
 g._someone_within = lambda m: False
-g._door_out.update(t=6063.0, bearing=-25.0, d=3.0, said=False)          # the next one right behind: the same goodbye
-run(6063.5, 6065.0)
-assert len(said) == 1 and "swing" not in done, (said, done)
-g._door_out.update(t=6080.0, bearing=-25.0, d=3.0, said=False)          # nobody could say it in time: nothing
+g._door_note("out", 6063.0, -25.0, 3.0)                                 # the next one right behind: a short
+run(6063.5, 6065.0)                                                     # goodbye (owner, 2026-12-11: a group)
+assert len(said) == 2 and said[1] in [ko for _, ko in dl.SHORT_BYE_NEXT], (said, done)
+arrive("out", 6080.0, -25.0, 3.0)          # nobody could say it in time: nothing
 done.clear()
 said.clear()
 run(6080.5 + g.DOOR_BYE_FRESH_S, 6090.0)
@@ -576,10 +634,10 @@ assert done == [] and said == [], (done, said)
 # view; then they walk out: no second goodbye, no swings; and none by voice right after the door's
 real_any2, g._nearest_any = g._nearest_any, (lambda now=None: 10.0)
 assert g.heard_bye(1, 6100.0) and said == [g.wave_lines.BYE[0][1]], said
-g._door_out.update(t=6102.0, bearing=-25.0, d=3.0, said=False)
+arrive("out", 6102.0, -25.0, 3.0)
 run(6102.5, 6104.0)
 assert len(said) == 1 and done == [], (said, done)
-g._door_out.update(t=6120.0, bearing=-25.0, d=3.0, said=False)
+arrive("out", 6120.0, -25.0, 3.0)
 run(6120.5, 6122.0)
 assert len(said) == 2 and done.count("swing") == g.IDLE_SWINGS, (said, done)
 assert not g.heard_bye(0, 6123.0) and len(said) == 2, said
@@ -589,14 +647,14 @@ assert not g.heard_bye(0, 6200.0) and len(said) == 3, said
 g._nearest_any = lambda now=None: 10.0
 g._home = lambda: False                                                 # in a talk, or Welcome off: nothing
 assert not g.heard_bye(0, 6200.0) and len(said) == 3, said
-g._door_out.update(t=6210.0, bearing=-25.0, d=3.0, said=False)
+arrive("out", 6210.0, -25.0, 3.0)
 done.clear()
 said.clear()
 run(6210.5, 6212.0)
 assert done == [] and said == [], (done, said)
 g._door_home = lambda: True                         # Wave + Greeter docked: the door's goodbye with the swings
 g._bye_said["t"] = 0.0
-g._door_out.update(t=6220.0, bearing=-25.0, d=3.0, said=False)
+arrive("out", 6220.0, -25.0, 3.0)
 run(6220.5, 6222.0)
 assert len(said) == 1 and said[0] in DOOR_BYES and done.count("swing") == g.IDLE_SWINGS, (said, done)
 assert not g.heard_bye(0, 6300.0)                   # a goodbye heard still needs _home (Welcome)
@@ -604,6 +662,18 @@ g._door_home = None
 done.clear()
 said.clear()
 g._nearest_any = real_any2
+# a group leaves together (owner, 2026-12-11): a short goodbye each, the shared goodbye once, one round of swings
+g._bye_said.update(t=0.0, heard=0.0)
+g._door_said.update({"in": 0.0, "out": 0.0})
+g._home = lambda: True
+for i in range(3):
+    g._door_note("out", 6230.0 + 0.4 * i, -25.0, 3.0, cam="head")
+run(6230.5, 6233.0)
+assert len(said) == 1 and "여러분" in said[0] and said[0].startswith(tuple(ko for _, ko in dl.SHORT_BYE_FIRST)), said
+assert done.count("swing") == g.IDLE_SWINGS, done
+done.clear()
+said.clear()
+g._home = lambda: False
 
 # someone waves: Welcome at home greets them aloud, with only Welcome on too (talk off), the first time and when they
 # wave again; no jokes without talk; with only Wave on (not Welcome at home) not a word (owner, 2026-12-09)
@@ -626,16 +696,16 @@ for home in (True, False):
 g._home = lambda: True                              # the door's lines with talk off too (always)
 g._bye_said["t"] = 0.0
 said.clear()
-g._bye(0, 6400.0)                                   # English asked, the bye bank has none yet: Korean
-assert len(said) == 1 and said[0] in DOOR_BYES, said
+g._bye(0, 6400.0)                                   # English asked: English
+assert len(said) == 1 and said[0] in [en for en, _ in dl.SINGLE_BYE], said
 mouth.say, g._talk, g._say = real_mouth, real_talk, (lambda lines, lang, always=False: said.append(lines[0][lang]))
 waver["w"] = None
 fresh()
 arm["at"] = "wave_start"
 g._st.update(up=True, held=True, held_at=0.0, last_wave=0.0, owed=0)
 g._home, g._idle, g._new_passer, g._mark_passed = real_home, real_idle2, real_new2, real_mark2
-g._door_in.update(t=0.0, said=True)
-g._door_out.update(t=0.0, said=True)
+g._door_events.clear()
+g._door_events.clear()
 g._bye_said["t"] = 0.0
 arm["at"] = "look"
 done.clear()
@@ -828,7 +898,7 @@ def held_at_home():
 
 
 held_at_home()
-g._door_in.update(t=9000.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 9000.0, -20.0, 2.5)
 run(9000.5, 9002.0)
 assert done[0] == "head -20" and len(said) == 1, (done, said)
 done.clear()
@@ -840,7 +910,7 @@ run(9020.0, 9030.0)
 assert done == ["head -28"], done                   # once
 
 held_at_home()                                      # they walked out of view: back sooner
-g._door_in.update(t=9100.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 9100.0, -20.0, 2.5)
 run(9100.5, 9100.5)
 done.clear()
 for c in g.CAMERAS:
@@ -897,7 +967,7 @@ done.clear()
 run(9500.5 + g.HOLD_S, 9500.5 + g.HOLD_S)
 assert done == ["waist -28 look None", "head +0"] and waist["at"] == -27.9, done   # waist and head on the door
 held_at_home()                                      # someone comes in: the head to them, then back after HOLD_S
-g._door_in.update(t=9600.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 9600.0, -20.0, 2.5)
 run(9600.5, 9600.5)
 assert done[0] == "head -20", done
 done.clear()
@@ -942,7 +1012,7 @@ for case in ("door", "waver"):
     if case == "door":
         ends = {"at": g.IDLE_SWINGS + 2}
         held_at_home()
-        g._door_in.update(t=9900.0, bearing=-20.0, d=2.5, said=False)
+        arrive("in", 9900.0, -20.0, 2.5)
         g._tick(9900.5)
     else:
         ends = {"at": g.GREET_SWINGS + 3}
@@ -956,7 +1026,7 @@ speech.clear()
 locked.clear()
 ends = {"at": 999}                                  # a sentence that never ends: TALK_SWINGS_MAX swings at most
 held_at_home()
-g._door_in.update(t=9990.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 9990.0, -20.0, 2.5)
 g._tick(9990.5)
 assert len(locked) == g.TALK_SWINGS_MAX, locked
 speech.set()
@@ -967,12 +1037,12 @@ g._say = lambda lines, lang, always=False: said.append(lines[0][lang])
 
 g.DOOR = None                                       # no door: the head stays on them, as before
 held_at_home()
-g._door_in.update(t=9400.0, bearing=-20.0, d=2.5, said=False)
+arrive("in", 9400.0, -20.0, 2.5)
 run(9400.5, 9400.5 + g.HOLD_S + 2.0)
 assert done[0] == "head -20" and not any(d.startswith("head") for d in done[1:]), done
 g.DOOR, g._at_dock = real_door, real_dock
 g._home, g._new_passer, g._mark_passed, g._idle = real_home3, real_new3, real_mark3, real_idle3
-g._door_in.update(t=0.0, said=True)
+g._door_events.clear()
 arm["at"] = "look"
 fresh()
 g._st.update(up=False, held=False, head_out=0.0)

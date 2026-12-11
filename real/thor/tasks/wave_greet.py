@@ -26,7 +26,7 @@ import numpy as np
 
 from manipulation import arm_route, wave
 from robot import head, motion
-from tasks import wave_lines
+from tasks import door_lines, wave_lines
 from robot import arm
 from vision import camview, pose, reid, waving
 
@@ -81,6 +81,7 @@ DOOR_OUT_M = 0.5             # m inside the door line at most where someone comi
                              # estimate), and where they were at most DOOR_ENTER_S before they are in
 DOOR_IN_M = 0.9              # m inside the door line they reach: they came in (estimate; depth of a person +-0.2 m)
 DOOR_SIDE_M = 0.3            # m past either end of the door that still counts as the door (estimate)
+DOOR_KEEP_S = 60.0           # s the door's events are kept
 DOOR_ENTER_S = 4.0           # s at most from the doorway to DOOR_IN_M (someone who stays in the doorway is not in yet)
 DOOR_TRACK_M = 0.9           # m a person moves at most between two looks of one camera (the same person; estimate)
 DOOR_TRACK_S = 1.5           # s a person may be missed by a camera and still be the same one (estimate)
@@ -92,9 +93,14 @@ DOOR_REBORN_S = 3.0          # ... within this (the door's frosted band or frame
                              # inside is)
 DOOR_GLASS_M = 1.5           # m the glass front runs on past the door's second end (the lidar, 2026-12-11): who is
                              # seen behind it is outside too
-DOOR_SAME_S = 3.0           # s after someone came in that others coming in are the same arrival: one hello for a
-                             # group, and one for the two cameras seeing the same person (estimate)
-DOOR_FRESH_S = 6.0           # s an arrival waits for its hello (the swings for someone else take ~5 s), then it is late
+DOOR_FUSE_S = 2.5            # s and ...
+DOOR_FUSE_M = 1.0            # ... m between the two cameras' arrivals (leaves) of the same person: counted once
+DOOR_GATHER_S = 0.5          # s after the last of people coming in (leaving) together before Lumi speaks: one group ...
+DOOR_GATHER_MAX_S = 2.0      # ... but never longer than this after the first of them
+DOOR_GROUP_S = 15.0          # s after the door's last welcome (goodbye) that more people coming in (leaving) are the
+                             # same group: a short welcome (goodbye) each, the shared part not again (owner, 2026-12-11)
+DOOR_FRESH_S = 6.0           # s an arrival waits for its hello after it came in, or after the sentence Lumi was saying
+                             # (never cut: they are welcomed after it), then it is late
 DOOR_CROSS_M = 0.3           # m outside the door line, within the door, that someone from the room (DOOR_IN_M inside
                              # before) is seen at: they went out, a goodbye (owner, 2026-12-11: only who leaves through
                              # the door, never who walks about inside, also close to the glass: the depth is +-0.2 m)
@@ -104,10 +110,9 @@ DOOR_LEAVE_M = 0.05          # m inside the door line at most where someone from
                              # the head turning away: they got goodbyes, 2026-12-11)
 DOOR_LEAVE_S = 4.0           # s at most from DOOR_IN_M inside to where a camera loses them for that to be a leave
                              # (estimate, to tune live)
-DOOR_BYE_SAME_S = 6.0        # s after a goodbye without a second one: a group leaving together, the two cameras seeing
-                             # the same person, and someone who says goodbye and then walks out (estimate, to tune live)
-DOOR_BYE_FRESH_S = 3.0       # s a leave waits for its goodbye (swings for someone else run), then they are gone and
-                             # nothing is said (estimate, to tune live)
+DOOR_BYE_SAME_S = 6.0        # s after a goodbye someone said (heard_bye) that their leaving gets no second one
+DOOR_BYE_FRESH_S = 4.0       # s a leave waits for its goodbye (a sentence still said, swings for someone else), then
+                             # they are gone and nothing is said (estimate, to tune live)
 HEAD_CAM_H_M = 1.38          # m above the floor of the head camera, the lift down (Lumi is 1.46 m tall; estimate)
 FACE_H_M = 1.6               # m above the floor of a standing adult's face (estimate)
 HEAD_BACK_GONE_S = 3.0       # s after the head turned to someone at home before it may go back to the door because
@@ -133,9 +138,12 @@ _seen = {c: {"t": 0.0, "wavers": []} for c in CAMERAS}   # wavers: [(bearing deg
 _door_tracks = {c: [] for c in CAMERAS}   # people each camera follows near the door (_door_look)
 _door_lost = {c: [] for c in CAMERAS}     # ... and those it lost lately (DOOR_REBORN_S)
 _room_tracks = {c: [] for c in CAMERAS}   # people each camera follows for the room greeting (_room_look)
-_door_in = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}   # the last arrival through the door
-_door_out = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}  # the last leave through the door
-_bye_said = {"t": 0.0}               # when the last goodbye was said, for a leave or for a spoken goodbye (_bye)
+_door_events = []                    # who came in or left through the door: {kind ("in" / "out"), t, bearing, d, spot,
+                                     # cam, said, twin}, one per person (_door_note), the last DOOR_KEEP_S
+_door_said = {"in": 0.0, "out": 0.0}   # when the door's last welcome / goodbye was said
+_spoke = {"end": 0.0}                # when the last sentence (_say) ended
+_bye_said = {"t": 0.0, "heard": 0.0}   # when the last goodbye was said (for a leave or a spoken goodbye), and the last
+                                     # one back to a goodbye heard (_bye)
 _met = reid.People()                 # people greeted (introduced to), forgotten GONE_S after they leave the view
 _passed = reid.People()              # people a drive already stopped and waved at (each once), forgotten the same way
 _drive_wave = threading.Lock()       # held while a drive's swings run (passer_wave, keep_alive_wave): no new drive then
@@ -423,7 +431,7 @@ def _door_look(cam, spots, now):
     """One look of camera `cam` at the people near the door, `spots` [(bearing, distance, floor spot)]: each is
     followed from look to look (_door_match; a camera that loses someone and finds them again within DOOR_REBORN_S
     and DOOR_REBORN_M goes on with what they did). Someone seen outside behind the glass front, or first seen in the
-    doorway, who is DOOR_IN_M inside (from the doorway within DOOR_ENTER_S) came in (_door_in, once per DOOR_SAME_S).
+    doorway, who is DOOR_IN_M inside (from the doorway within DOOR_ENTER_S) came in (_door_note).
     Someone first seen inside the room never does: people leaving, or walking past the door inside.
     Someone who was DOOR_IN_M inside (seen there first, or come in) and is seen DOOR_CROSS_M outside the line within
     the door leaves (_door_left), also when the camera loses them on the line (DOOR_LEAVE_M) at most DOOR_LEAVE_S after
@@ -439,7 +447,7 @@ def _door_look(cam, spots, now):
             tracks.append(k)
             continue
         if k["at_door"] and k["room_t"] and k.get("s", 1.0) <= DOOR_LEAVE_M and k["t"] - k["room_t"] <= DOOR_LEAVE_S:
-            _door_left(k, now)                   # last seen on the door line on the way out: the door hides them
+            _door_left(k, now, cam)              # last seen on the door line on the way out: the door hides them
         lost.append(k)
     match = _door_match(tracks, [s[2] for s in spots], now)
     for j, (bearing, d, spot) in enumerate(spots):
@@ -466,11 +474,10 @@ def _door_look(cam, spots, now):
         if at_door:
             k["door_t"] = now
             if k["room_t"] and s <= -DOOR_CROSS_M:  # out through the door: a goodbye; never for anyone inside
-                _door_left(k, now)
+                _door_left(k, now, cam)
         elif k["from_door"] and not k["in"] and s >= DOOR_IN_M and (k["out_t"] or now - k["door_t"] <= DOOR_ENTER_S):
             k["in"] = True                       # seen outside, or in the doorway just now: they came in
-            if now - _door_in["t"] > DOOR_SAME_S:
-                _door_in.update(t=now, bearing=bearing, d=d, said=False)
+            _door_note("in", now, bearing, d, spot, cam)
     _door_tracks[cam], _door_lost[cam] = tracks, lost
 
 
@@ -496,28 +503,46 @@ def _door_match(tracks, spots, now):
     return match
 
 
-def _door_left(k, now):
-    """The person followed as `k` went out through the door: a goodbye is due (_door_out, once per DOOR_BYE_SAME_S: a
-    group, the two cameras). From here on they are someone at the door: turning round, they come in anew."""
+def _door_left(k, now, cam=""):
+    """The person followed as `k` went out through the door: a goodbye is due (_door_note). From here on they are
+    someone outside: turning round, they come in anew."""
     k.update({"from_door": True, "door_t": now, "out_t": now, "in": False, "room_t": 0.0})
-    if now - _door_out["t"] > DOOR_BYE_SAME_S:
-        _door_out.update(t=now, bearing=k["bearing"], d=k["d"], said=False)
+    _door_note("out", now, k["bearing"], k["d"], k["spot"], cam)
 
 
-def _door_entry(now):
-    """(bearing, distance) of someone who just came in through the door and was not greeted yet, once; else None."""
-    if _door_in["said"]:
-        return None
-    _door_in["said"] = True
-    return (_door_in["bearing"], _door_in["d"]) if now - _door_in["t"] <= DOOR_FRESH_S else None
+def _door_note(kind, now, bearing, d, spot=None, cam=""):
+    """Someone came in (`kind` "in") or left ("out") through the door, seen by camera `cam` at floor `spot`: one more
+    to welcome (see off), unless the other camera saw the same person do it (DOOR_FUSE_S, DOOR_FUSE_M; each event of
+    one camera is the twin of one of the other's at most): each person is counted once (owner, 2026-12-11)."""
+    twins = [e for e in _door_events if e["kind"] == kind and e["cam"] != cam and not e["twin"] and
+             abs(e["t"] - now) <= DOOR_FUSE_S and (spot is None or e["spot"] is None or
+                                                   math.dist(e["spot"], spot) <= DOOR_FUSE_M)]
+    if twins:
+        min(twins, key=lambda e: 0.0 if spot is None or e["spot"] is None else math.dist(e["spot"], spot))["twin"] = True
+        return
+    _door_events[:] = [e for e in _door_events if now - e["t"] < DOOR_KEEP_S]
+    _door_events.append({"kind": kind, "t": now, "bearing": bearing, "d": d, "spot": spot, "cam": cam, "said": False,
+                         "twin": False})
+    log(f"door: someone {'came in' if kind == 'in' else 'left'} at {bearing:+.0f} deg, {d:.1f} m ({cam or '-'})")
 
 
-def _door_exit(now):
-    """(bearing, distance) of someone who just left through the door and got no goodbye yet, once; else None."""
-    if _door_out["said"]:
-        return None
-    _door_out["said"] = True
-    return (_door_out["bearing"], _door_out["d"]) if now - _door_out["t"] <= DOOR_BYE_FRESH_S else None
+def _door_take(kind, now):
+    """Those who came in (`kind` "in") or left ("out") through the door and got no word yet, once all of a group are
+    through (DOOR_GATHER_S after the last, DOOR_GATHER_MAX_S after the first): [event], first first; [] while more
+    are coming, or when there is nobody. An arrival is late DOOR_FRESH_S after it came in or after the sentence Lumi
+    was saying then (they waited for it), a leave DOOR_BYE_FRESH_S after it: dropped."""
+    wait = [e for e in _door_events if e["kind"] == kind and not e["said"]]
+    for e in wait:
+        since = max(e["t"], _spoke["end"]) if kind == "in" else e["t"]
+        if now - since > (DOOR_FRESH_S if kind == "in" else DOOR_BYE_FRESH_S):
+            e["said"] = True
+            log(f"door: too late to {'welcome' if kind == 'in' else 'see off'} the one at {e['bearing']:+.0f} deg")
+    wait = [e for e in wait if not e["said"]]
+    if not wait or now - wait[-1]["t"] < DOOR_GATHER_S and now - wait[0]["t"] < DOOR_GATHER_MAX_S:
+        return []
+    for e in wait:
+        e["said"] = True
+    return wait
 
 
 def _known(look, face, now):
@@ -595,6 +620,7 @@ def _say(lines, lang, always=False):
         except Exception as e:
             log(f"say failed: {e!r}")
         finally:
+            _spoke["end"] = time.time()
             _speaking.release()
     _bg(run)
     return True
@@ -606,19 +632,44 @@ def _talking():
     return _speaking.locked()
 
 
-def _bye(lang, now, door=True):
-    """A goodbye aloud in language `lang`, with only Welcome on too (owner, 2026-12-09). False, and nothing said, when
-    one was said at most DOOR_BYE_SAME_S ago: who says goodbye and walks out is heard and then seen leaving."""
+def _bye(lang, now, door=True, n=1):
+    """A goodbye aloud in language `lang`, with only Welcome on too (owner, 2026-12-09). `door`: for `n` people who
+    left through the door, as a host (door_lines.goodbye: one, the whole goodbye; a group, a short one each and the
+    shared one; more of a group within DOOR_GROUP_S of the last, short ones only), less the one who said goodbye at
+    most DOOR_BYE_SAME_S ago and was answered (heard, then seen leaving). Else a short one back to a goodbye heard,
+    not within DOOR_BYE_SAME_S of any other. False, and nothing said, when nobody is left to see off."""
+    if door:
+        if now - _bye_said["heard"] <= DOOR_BYE_SAME_S:
+            n, _bye_said["heard"] = n - 1, 0.0
+        if n <= 0:
+            return False
+        pair = door_lines.goodbye(n, _door_more("out", now))
+        _door_said["out"] = _bye_said["t"] = now
+        _say([pair], lang, True)
+        return True
     if now - _bye_said["t"] <= DOOR_BYE_SAME_S:
         return False
-    _bye_said["t"] = now
-    if door:                             # leaving through the door: the bye button's 2-3 formal sentences (owner,
-        from tasks import bye_lines      # 2026-12-11); its English is still empty: then the Korean
-        pair = bye_lines.line()
-        _say([pair], lang if pair[lang] else 1, True)
-    else:                                # a goodbye heard: a short one back
-        _say(wave_lines.BYE, lang, True)
+    _bye_said["t"] = _bye_said["heard"] = now
+    _say(wave_lines.BYE, lang, True)
     return True
+
+
+def _door_more(kind, now):
+    """More of the group Lumi just welcomed (`kind` "in") or saw off ("out"): within DOOR_GROUP_S of the end of that
+    sentence."""
+    said = _door_said[kind]
+    return bool(said) and now - max(said, _spoke["end"]) <= DOOR_GROUP_S
+
+
+def _door_welcome(ins, now):
+    """The door's welcome for those who came in together, `ins` [event] (owner, 2026-12-11): one, the whole welcome; a
+    group, a short welcome each and the shared part once; more of the group within DOOR_GROUP_S of the last welcome,
+    short ones only. Said with only Welcome on too."""
+    more = _door_more("in", now)
+    log(f"Welcome: {len(ins)} came in through the door at {ins[0]['bearing']:+.0f} deg, {ins[0]['d']:.1f} m"
+        f"{' (more of the group)' if more else ''}: hello")
+    _door_said["in"] = now
+    _say([door_lines.welcome(len(ins), more, now)], _lang(), True)
 
 
 def _door_ok():
@@ -1100,10 +1151,13 @@ def step(now):
     if not st["up"] and now - st["home_at"] >= HOME_CHECK_S:
         st["home_at"] = now
         _back_to_start(now)
-    if (e := _door_exit(now)) is not None and _door_ok() and _bye(_lang(), now):
-        log(f"Welcome: someone left through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: goodbye")   # said at once,
-        st["bye"] = (e[0], now)          # they are out of hearing in a second or two; the swings when the hand is held,
-        st["held_at"] = 0.0              # in this same step: while the goodbye is said
+    if not _door_ok():                   # in a talk, off the charger: nobody at the door is spoken to, later either
+        for e in _door_events:
+            e["said"] = True
+    elif not _talking() and (out := _door_take("out", now)) and _bye(_lang(), now, n=len(out)):
+        log(f"Welcome: {len(out)} left through the door at {out[0]['bearing']:+.0f} deg, {out[0]['d']:.1f} m: goodbye")
+        st["bye"] = (out[0]["bearing"], now)   # said at once, they are out of hearing in a second or two; the swings
+        st["held_at"] = 0.0              # when the hand is held, in this same step: while the goodbye is said
     w = _waver()
     new = bool(w) and now - st["last_wave"] > NEW_WAVE_S
     if new:
@@ -1148,11 +1202,10 @@ def step(now):
             st["held_at"] = now
             if arm_route.where() not in (wave.START, wave.SWING):
                 st["up"] = st["held"] = False    # an order moved the arm meanwhile (Welcome raises it again)
-            elif _door_ok() and (e := _door_entry(now)) is not None:
-                log(f"Welcome: someone came in through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: hello")
-                _say([wave_lines.door_line(now)], _lang(), True)    # every time someone comes in, known or not
-                if not _someone_within(IDLE_CLEAR_M):               # (owner, 2026-12-09); the swings only with
-                    _held_swings(e[0], _door_ok, now)               # nobody by the arm
+            elif _door_ok() and not _talking() and (ins := _door_take("in", now)):   # every time someone comes
+                _door_welcome(ins, now)                              # in, known or not (owner, 2026-12-09); after
+                if not _someone_within(IDLE_CLEAR_M):               # the sentence said now, never cutting it; the
+                    _held_swings(ins[0]["bearing"], _door_ok, now)  # swings only with nobody by the arm
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
             elif st["bye"] is not None and _door_ok():                 # the goodbye was said (above): the swings to
