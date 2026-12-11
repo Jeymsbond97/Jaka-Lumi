@@ -1830,3 +1830,48 @@ def test_a_run_ending_on_a_dropped_controller_lifts_the_hand_and_says_why(fast, 
     assert robot.said[-1] == flower.ENDED_CONTROLLER
     assert robot.calls[-1][0] == "line" and robot.calls[-1][2] == flower.SAFE_UP_MM_S
     assert abs(flower.tips_of(robot.calls[-1][1])[2] - (TABLE + flower.SAFE_UP_MM)) < 1.0
+
+
+# ---------- owner, 2026-12-11 13:05: 8 to 9 s from "looking" to the tilted look's picture ----------
+def test_one_joint_move_from_home_to_the_tilted_look(fast):
+    w = World(NEAR, people=[0.0])
+    w.torso_sees = False
+    w.look_joints = list(vision_flower.LOOK_JOINTS)
+    out, robot = run_skill(w, stop_after=("torso", 2))
+    via = flower.tips_of(kinematics.pose(list(HOME[:3]) + list(motion.nearest(w.look_joints, HOME)[3:])))
+    look = flower.tips_of(kinematics.pose(w.look_joints))
+    moves = [flower.tips_of(c[1]) for c in robot.calls if c[0] == "joints"]
+    assert any(np.linalg.norm(m - look) < 1.0 for m in moves)
+    assert not any(np.linalg.norm(m - via) < 1.0 for m in moves)         # the old way went through the via pose
+
+
+class _LensCam(_Cam):
+    """_Cam with the real focus values and a lens set without waiting."""
+
+    def __init__(self, focus="far"):
+        from vision import wrist_cam
+        super().__init__(wrist_cam.focus_value(focus))
+        self.cap = self
+        self.wrist_cam = wrist_cam
+
+    def set(self, prop, value):
+        _Cam.log.append(("lens", value))
+
+    def focus(self, focus):
+        return super().focus(self.wrist_cam.focus_value(focus))
+
+
+def test_the_lens_turns_while_the_arm_moves(monkeypatch):
+    from vision import wrist_cam
+    monkeypatch.setattr(wrist_cam, "WristCam", _LensCam)
+    slept = []
+    monkeypatch.setattr(flower.time, "sleep", lambda t: slept.append(t))
+    _Cam.log = []
+    robot = flower.Robot()
+    robot.wrist_image("grip")
+    robot.prefocus("table")                              # before the move
+    robot._focus_at -= 1.0                               # the move took a second
+    robot.wrist_image("table")
+    table = wrist_cam.focus_value("table")
+    assert _Cam.log[1:] == [("lens", table), ("drop",)]   # no focus wait at the picture: only the old frames dropped
+    assert slept == []

@@ -1690,6 +1690,7 @@ class Robot:
         self._listen = listen
         self._speaking = threading.Lock()
         self._wrist = None                                  # the open wrist camera (KEEP_WRIST_CAM)
+        self._focus_at = 0.0                                # when prefocus last turned its lens
 
     # the arm
     def _read(self, fn, what):
@@ -1872,8 +1873,24 @@ class Robot:
         before = cam.focus_now
         cam.focus(focus)                                    # a new focus throws the old frames away itself
         if cam.focus_now == before:
+            left = wrist_cam.FOCUS_SETTLE_S - (time.time() - self._focus_at)
+            if left > 0:                                    # set by prefocus a moment ago: the lens still moving
+                time.sleep(left)
             cam._drop()
         return cam.read()
+
+    def prefocus(self, focus):
+        """Turn the kept-open wrist camera's lens to `focus` now without waiting (wrist_image waits only for what is
+        left of FOCUS_SETTLE_S): called before a move whose end takes a picture."""
+        from vision import wrist_cam
+        cam = self._wrist
+        if not KEEP_WRIST_CAM or cam is None or cam.cap is None:
+            return
+        value = wrist_cam.focus_value(focus)
+        if value != cam.focus_now:
+            cam.cap.set(wrist_cam.cv2.CAP_PROP_FOCUS, value)
+            cam.focus_now = value
+            self._focus_at = time.time()
 
     def close_cameras(self):
         """Let go of the wrist camera (the end of a run): other programs may open it then."""
@@ -2315,10 +2332,12 @@ class FlowerSkill:
         for pose, j, *via in self.looks:
             via = via[0] if via else None
             here = self.robot.joints()
-            if via is not None and max(abs(a - b) for a, b in zip(here, motion.nearest(motion.poses()[skills.home()], here))) <= 1.0:
+            self._prefocus("table")                         # the lens moves while the arm does
+            if path_margin(here, j, self.plane) is None:    # one joint move when it passes (2 to 3 s less than two)
+                if via is None or max(abs(a - b) for a, b in
+                                      zip(here, motion.nearest(motion.poses()[skills.home()], here))) > 1.0:
+                    continue
                 self.robot.move_joints(via)                 # from home: the checked way with its via pose
-            elif path_margin(here, j, self.plane) is None:
-                continue
             self.robot.move_joints(j)
             r = self._wrist_rose("look")
             if r is not None:
@@ -2446,6 +2465,12 @@ class FlowerSkill:
             self._home_if_away()                            # the hand is empty here: the next GO starts at home
             raise skills.SkillError(TOO_MANY_FAILS)
 
+    def _prefocus(self, focus):
+        """Start the wrist camera's focus change for the next picture now (Robot.prefocus), while the arm moves."""
+        pre = getattr(self.robot, "prefocus", None)
+        if pre is not None:
+            pre(focus)
+
     def _home_if_away(self):
         now = self.robot.joints()
         if max(abs(a - b) for a, b in zip(now, motion.nearest(motion.poses()[skills.home()], now))) > 1.0:
@@ -2536,6 +2561,7 @@ class FlowerSkill:
         if area is not None and outside_mm(plan.point, area) > 0:
             log(f"the grasp point lies {outside_mm(plan.point, area):.0f} mm outside the touched table area: "
                 f"tips {plan.clear:.1f} mm higher")
+        self._prefocus("table")
         self.robot.move_joints(plan.joints["align"])
         if self.deeper:
             self._phase("repicking")
@@ -2695,6 +2721,7 @@ class FlowerSkill:
         self.robot.move_line(g, DESCEND_MM_S)
         skills._go_on()
         self.robot.close()
+        self._prefocus("grip")                            # the in_hand pictures after the lift
         self._wait(GRIP_SETTLE_S)                           # the full grip force before anything lifts
         self.robot.move_line(plan.pose("lift"), DESCEND_MM_S)   # slowly to LIFT_MM
         held = self._in_hand("lift")
