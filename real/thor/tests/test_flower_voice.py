@@ -109,8 +109,29 @@ def lumi_check(report):
         L.brain.history.clear()
         assert not L.flower_voice("오늘 날씨 어때요?")             # not about the flower: the talk goes on as before
         assert not [c for c in calls if c[0] != "/skills/state"]
+        refused_check(L, said)
     finally:
         lumi._api, lumi.flower_running, fv._ask_llm = real
+
+
+NOT_HOLDING = {"ok": False, "reason": "지금은 장미를 들고 있지 않습니다.", "reason_en": "I'm not holding the rose right now."}
+
+
+def refused_check(L, said):
+    """The API says no (ok false): Lumi says its reason (formal Korean, reason_en in English); no answer: "cannot"."""
+    lumi.flower_running = lambda: True
+    for answer, want in ((NOT_HOLDING, NOT_HOLDING["reason"]), (None, fv.SAY["cannot"][1]),
+                         ({"ok": False}, fv.SAY["cannot"][1])):
+        lumi._api = lambda path, body=None, timeout=3.0, a=answer: \
+            {"skill": "flower", "status": "running", "flower": {"phase": "looking"}} if path == "/skills/state" else a
+        for words in ("장미 테이블에 다시 내려놔", "떨어졌어 다시 집어 줘", "이제 놔 주세요"):
+            said.clear()
+            assert L.flower_voice(words) and said == [want], (words, answer, said)
+    en = []
+    L.lang, L.fetch_say = "en", lambda e, k: en.append(e)
+    lumi._api = lambda path, body=None, timeout=3.0: \
+        {"skill": "flower", "status": "running", "flower": {"phase": "looking"}} if path == "/skills/state" else NOT_HOLDING
+    assert L.flower_voice("put the rose back") and en == [NOT_HOLDING["reason_en"]], en
 
 
 if __name__ == "__main__":

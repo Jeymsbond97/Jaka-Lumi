@@ -2606,20 +2606,28 @@ class Lumi:
         elif intent in ("start", "continue"):
             say("already")
         elif intent == "release":
-            if not offering:
-                say("not_offering")
-            else:
-                r = _api("/skills/flower/release", {})    # its own entry when the API has one, else the skill's thank
-                if r is None:                             # you rule (flower.heard lets go only while offering)
-                    r = {"release": (_api("/skills/flower/heard", {"text": "고맙습니다"}) or {}).get("release")}
-                log(f"  flower voice: release: {r}")
-                say("release" if r.get("release", r.get("ok")) else "cannot")
+            r = _api("/skills/flower/release", {})        # the skill says why not (not offering, not running)
+            if r is None:                                 # no answer: the skill's thank-you rule (flower.heard lets go
+                r = {"ok": False} if not offering else \
+                    {"ok": bool((_api("/skills/flower/heard", {"text": "고맙습니다"}) or {}).get("release"))}
+            log(f"  flower voice: release: {r}")
+            say("release") if r.get("ok") else self.flower_refused(r)
         else:                                             # put_back, repick while it runs: the API's entry points
             r = _api(f"/skills/flower/{intent}", {})
-            log(f"  flower voice: {intent}: {r if r is not None else 'no such entry in the API yet'}")
-            say(intent if r and r.get("ok", True) else "cannot")
+            log(f"  flower voice: {intent}: {r if r is not None else 'the API did not answer'}")
+            say(intent) if r and r.get("ok") else self.flower_refused(r)
         self.keep_listening()
         return True
+
+    def flower_refused(self, r):
+        """The flower API said no: its own reason ("지금은 장미를 들고 있지 않습니다.", formal Korean; reason_en in
+        English), else the general "can't do that now"."""
+        from assistant import flower_voice as fv
+        r = r or {}
+        if r.get("reason") or r.get("reason_en"):
+            self.fetch_say(r.get("reason_en") or fv.SAY["cannot"][0], r.get("reason") or fv.SAY["cannot"][1])
+        else:
+            self.fetch_say(*fv.SAY["cannot"])
 
     @staticmethod
     def release_giving():
