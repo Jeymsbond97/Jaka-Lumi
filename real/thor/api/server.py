@@ -544,22 +544,27 @@ def body_move(body: BodyBody):
                                              (round(p, 2) for p in head.status())))}
 
 
-def _wave_hello():
-    """One line of wave_lines.ASKED in Korean (Korean by default, owner 2026-12-11: nobody has spoken to Lumi here),
-    said in the background once the hand is up; skipped when Lumi is already speaking."""
-    from tasks import wave_lines
-    line = random.choice(wave_lines.ASKED)[1]
+def _wave_hello(done):
+    """on_up of /arm/wave: one hello of tasks/hello_lines.py (Korean by default, owner 2026-12-11), always said, in the
+    background so the hand swings while Lumi speaks; waits a little when Lumi is already speaking. `done` is set when
+    it ends."""
+    from tasks import hello_lines
+    line = hello_lines.line()[1]
 
     def run():
-        if not _voice_lock.acquire(blocking=False):
-            return
         try:
-            from audio import mouth
-            mouth.say(line)
-        except Exception as e:
-            print(f"wave hello: say failed: {e!r}", flush=True)
+            if not _voice_lock.acquire(timeout=10):
+                print("wave hello: Lumi kept speaking, hello skipped", flush=True)
+                return
+            try:
+                from audio import mouth
+                mouth.say(line)
+            except Exception as e:
+                print(f"wave hello: say failed: {e!r}", flush=True)
+            finally:
+                _voice_lock.release()
         finally:
-            _voice_lock.release()
+            done.set()
     _bg(run)
 
 
@@ -602,13 +607,11 @@ def _wave(**kw):
 
 
 @app.post("/arm/wave", tags=["arm"], summary="Wave, checked first (manipulation/wave.py): look -> wave_out -> "
-                                            "wave_start, the swings, stays at wave_start; with Greeter or "
-                                            "Patrol on Lumi says hello (EN or KO) as the hand comes up")
+                                            "wave_start, the swings, stays at wave_start; Lumi always says a "
+                                            "hello (Korean) as the hand comes up, swinging until it ends")
 def arm_wave():
-    robot_free(manual=True)
-    m = read_modes()
-    talk = m["greeter"] or m["patrol"]          # owner 2026-11-20: a hello out loud only with Greeter or Patrol on
-    return _wave(on_up=_wave_hello if talk else None)
+    said = threading.Event()                    # owner 2026-12-11: always a hello, 2-3 formal sentences, Korean
+    return _wave(on_up=lambda: _wave_hello(said), until=lambda: not said.is_set())
 
 
 @app.post("/arm/wave_bye", tags=["arm"], summary="Goodbye wave: the checked wave of /arm/wave, and Lumi always says "
