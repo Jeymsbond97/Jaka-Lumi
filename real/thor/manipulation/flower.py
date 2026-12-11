@@ -195,11 +195,13 @@ REGRASP_S = 30.0             # ... for at most this long
 FAST = True                  # the speed-ups of 2026-12-10 evening, after every run of the slow mode picked and offered
                              # the rose: normal speed off the table, the wrist camera kept open, no second align view
                              # when the first is within the gate. False: the slow mode of those runs, all at once
-JOINT_SPEED = "normal" if FAST else "slow"   # motion.JOINT_SPEED: 50 / 20 deg/s at the app's 100 %, empty hand
-LINE_MM_S = 60.0 if FAST else 25.0           # straight moves in the air, empty hand
+JOINT_SPEED = "route" if FAST else "slow"    # motion.JOINT_SPEED: 60 (motion.JOINT_MAX_DEG_S, the Cobo pi limit) /
+                             # 20 deg/s at the app's 100 %, empty hand (owner, 2026-12-11: the most that is safe
+                             # outside the descent onto the stalk and the first lift; was 50)
+LINE_MM_S = 120.0 if FAST else 25.0          # straight moves in the air, empty hand (motion.LINEAR_MAX_MM_S 150; was 60)
 APPROACH_MM_S = 25.0         # "align" down to "hover", the last approach to the stalk: slow in both modes
 DESCEND_MM_S = 8.0           # the last HOVER_MM down to the stalk and the first lift: slow in both modes
-HOLD_MM_S = 30.0 if FAST else 10.0           # straight moves with the rose in the hand (above the first lift)
+HOLD_MM_S = 60.0 if FAST else 10.0           # straight moves with the rose in the hand (above the first lift; was 30)
 ALIGN_ONE_VIEW = FAST        # the first align view already within ALIGN_GATE_MM and ALIGN_ONE_VIEW_DEG: corrected on
 ALIGN_ONE_VIEW_DEG = 2.0     # the way down to "hover", no second view (it found 0.0-0.3 mm every time). The stalk line
                              # of the gap view at "hover" is then the second view: within ALIGN_GATE_MM of the grasp point
@@ -208,8 +210,9 @@ KEEP_WRIST_CAM = FAST         # the wrist camera open for the whole run (opened 
 GENTLE_BELOW_MM = GRIP_BAND_MM[0]   # FAST: a grasp nearer the free end than this (a last resort, the head's weight far
                              # out: at 80 mm the rose slipped out on the way to the offer, 17:13) moves with the slow
                              # mode's HOLD speeds
-HOLD_PERCENT = 70.0 if FAST else 50.0        # joint moves with the rose in the hand (up to head-up, to the offer, back):
-                             # this % of JOINT_SPEED and of its acceleration (motion scales both), the wrist turns slowly
+HOLD_PERCENT = 85.0 if FAST else 50.0        # joint moves with the rose in the hand (up to head-up, to the offer, back):
+                             # this % of JOINT_SPEED and of its acceleration (motion scales both): 51 deg/s (was 70 %
+                             # of 50, 35 deg/s; the last-resort grasps keep the slow mode's 50 % of 20)
 GRIP_SETTLE_S = 0.5          # s after the close before lifting: the gripper reaches its full force
 SPEED_CAP_PERCENT = 100.0    # the app's arm speed slider counts at most this (it may stand at 150 %), in both modes
 WAIST_STEP_DEG = 10.0        # the waist turns in steps this big at most, STOP looked at between them

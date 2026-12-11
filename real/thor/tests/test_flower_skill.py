@@ -1529,7 +1529,9 @@ def test_fast_false_is_the_slow_mode():
 
 
 def test_fast_is_slow_near_the_table():
-    assert flower.FAST and flower.JOINT_SPEED == "normal" and flower.LINE_MM_S > 25.0
+    assert flower.FAST and flower.JOINT_SPEED == "route" and flower.LINE_MM_S >= 120.0 and flower.HOLD_MM_S >= 60.0
+    assert motion.joint_deg_s(flower.JOINT_SPEED) == motion.JOINT_MAX_DEG_S      # the arm's limit, never over it
+    assert flower.LINE_MM_S <= motion.LINEAR_MAX_MM_S and flower.HOLD_PERCENT >= 85.0
     assert flower.APPROACH_MM_S == 25.0 and flower.DESCEND_MM_S == 8.0     # the last approach, the descent, first lift
     assert flower.SPEED_CAP_PERCENT == 100.0
     w = World(NEAR, people=[0.0])
