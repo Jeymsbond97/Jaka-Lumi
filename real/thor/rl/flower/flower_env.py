@@ -128,6 +128,7 @@ class FlowerEnv(DirectRLEnv):
         self.bad_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.body_hit_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.body_hit_held = torch.zeros(n, dtype=torch.bool, device=d)
+        self.body_hit_info = torch.zeros(n, 7, device=d)       # at the last contact: tcp, rose free end xy, point, step
         self.body_min = torch.full((n,), 9.0, device=d)       # closest any arm point came to the body, per episode
         self.body_min_done = torch.full((n,), 9.0, device=d)  # the same for the episode that ended last
         self.body_pt = torch.zeros(n, dtype=torch.long, device=d)
@@ -526,6 +527,8 @@ class FlowerEnv(DirectRLEnv):
         self.body_min = torch.minimum(self.body_min, clear)
         self.body_hit_now = hit
         self.body_hit_held = hit & held                       # diagnostics: the contact came with the rose in hand
+        info = torch.cat([tcp, free[:, :2], self.body_pt[:, None].float(), self.episode_length_buf[:, None].float()], -1)
+        self.body_hit_info = torch.where(hit[:, None], info, self.body_hit_info)   # diagnostics: where and when
         terms = {
             "progress": c.rew_progress * shaping,
             "stage": c.rew_stage * (held.float() + lifted.float() + upright.float() + at.float()),

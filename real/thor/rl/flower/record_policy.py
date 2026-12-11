@@ -214,6 +214,8 @@ def main():
                                                       ptilt[take].tolist(), pr[take].tolist(), cls.tolist()))
                 tot.setdefault("body", []).extend(env.body_min_done[take].tolist())
                 tot.setdefault("body_pt", []).extend(env.body_pt_done[take].tolist())
+                hk = take[env.body_hit_now[take]] if take.dtype != torch.bool else take & env.body_hit_now
+                tot.setdefault("hit_info", []).extend(env.body_hit_info[hk].tolist())
                 tot["hit_end"] = tot.get("hit_end", 0) + int(env.body_hit_now[take].sum())
                 tot["hit_held"] = tot.get("hit_held", 0) + int(env.body_hit_held[take].sum())
                 tot["hit_after_given"] = tot.get("hit_after_given", 0) + int((env.body_hit_now[take] & (g > 0)).sum())
@@ -258,7 +260,8 @@ def main():
                     f"{np.round(np.percentile(bm, [25, 50, 75]) * 1000).astype(int).tolist()}, "
                     f"under 20 mm in {int((bm < 0.02).sum())}, touching in {int((bm < 0).sum())} of {len(bm)} "
                     f"(ended by it {tot['hit_end']}: rose in hand {tot['hit_held']}, after a hand-over "
-                    f"{tot['hit_after_given']}); "
+                    f"{tot['hit_after_given']}, at (tcp x y z, rose free end x y mm, arm point, step) "
+                    f"{[[round(v * 1000) if i < 5 else int(v) for i, v in enumerate(r)] for r in tot['hit_info']]}); "
                     "the closest point there (upper arm 50 75 %, a3 a4 a5 a6 gripper tcp, then the segments a3-a4 ... "
                     "gripper-tcp at 50 75 %): " + str(np.bincount(np.array(tot["body_pt"])[bm < 0.02].astype(int),
                                                                      minlength=18).tolist()))
