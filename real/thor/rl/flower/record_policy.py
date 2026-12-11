@@ -214,6 +214,9 @@ def main():
                                                       ptilt[take].tolist(), pr[take].tolist(), cls.tolist()))
                 tot.setdefault("body", []).extend(env.body_min_done[take].tolist())
                 tot.setdefault("body_pt", []).extend(env.body_pt_done[take].tolist())
+                tot["hit_end"] = tot.get("hit_end", 0) + int(env.body_hit_now[take].sum())
+                tot["hit_held"] = tot.get("hit_held", 0) + int(env.body_hit_held[take].sum())
+                tot["hit_after_given"] = tot.get("hit_after_given", 0) + int((env.body_hit_now[take] & (g > 0)).sum())
                 tot["drop_eps"] = tot.get("drop_eps", 0) + int(deps[take].sum())
                 tot["given_after_drop"] = tot.get("given_after_drop", 0) + int((deps[take] & (gad[take] | given_now[take])).sum())
                 offk = fail & off_t
@@ -253,7 +256,9 @@ def main():
             bm = np.array(tot["body"])
             msg += (f"; arm clearance to the robot body (mm, smallest per episode) quartiles "
                     f"{np.round(np.percentile(bm, [25, 50, 75]) * 1000).astype(int).tolist()}, "
-                    f"under 20 mm in {int((bm < 0.02).sum())}, touching in {int((bm < 0).sum())} of {len(bm)}; "
+                    f"under 20 mm in {int((bm < 0.02).sum())}, touching in {int((bm < 0).sum())} of {len(bm)} "
+                    f"(ended by it {tot['hit_end']}: rose in hand {tot['hit_held']}, after a hand-over "
+                    f"{tot['hit_after_given']}); "
                     "the closest point there (upper arm 50 75 %, a3 a4 a5 a6 gripper tcp, then the segments a3-a4 ... "
                     "gripper-tcp at 50 75 %): " + str(np.bincount(np.array(tot["body_pt"])[bm < 0.02].astype(int),
                                                                      minlength=18).tolist()))
