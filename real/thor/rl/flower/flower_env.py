@@ -521,7 +521,7 @@ class FlowerEnv(DirectRLEnv):
         q = self.robot.data.joint_pos.torch[:, self.arm_ids]
         near_lim = ((q.abs() - (self.qlim - math.radians(10))).clamp_min(0.0)).sum(-1)
         clear = self.body_clearance(tcp)
-        hit = clear < 0.0
+        hit = clear < self.cfg.body_end_clear
         self.body_pt_min = torch.where(clear < self.body_min, self.body_pt, self.body_pt_min)
         self.body_min = torch.minimum(self.body_min, clear)
         self.body_hit_now = hit

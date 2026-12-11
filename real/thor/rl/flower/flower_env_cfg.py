@@ -266,6 +266,7 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     body_clear = 0.03
     body_link_r = 0.05
     body_hit_ends = True
+    body_end_clear = 0.0              # the episode ends (and rew_body_hit) below this clearance; > 0 trains a margin
 
     def __post_init__(self):
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(4.2, 6.0, 1.6), lookat=(0.0, 1.0, -0.3),
