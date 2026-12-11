@@ -586,7 +586,7 @@ g._door_home = None
 g._door_events.clear()                 # that one is not greeted later either
 
 # count each one and greet a group as a host (owner, 2026-12-11): three come in within a second, seen by both cameras
-# (the torso camera sees two of them): a short welcome each, then the shared part once; one round of swings
+# (the torso camera sees two of them): ONE shared line for the three ("세 분"); one round of swings
 g._home = lambda: True
 done.clear()
 said.clear()
@@ -596,11 +596,10 @@ for i, (cam, along) in enumerate((("head", 0.0), ("torso", 0.1), ("head", 0.6), 
     g._door_note("in", 6040.0 + 0.3 * i, -20.0 - i, 2.5, spot, cam)
 assert len([e for e in g._door_events if not e["said"]]) == 3, g._door_events
 run(6040.5, 6043.0)
-SHORT_KO = {ko for _, ko in dl.SHORT_WELCOME}
-assert len(said) == 1 and sum(s.strip() + "." in SHORT_KO for s in said[0].split(".") if s) == 3, said
-assert "여러분" in said[0] and said[0].count("루미") == 1, said
+assert len(said) == 1 and said[0] in [ko for _, ko in dl.GROUP_WELCOME[3]], said
 assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done
-# one more comes in while Lumi still speaks: nothing cuts the sentence; after it, a short welcome (they are of the group)
+# one more comes in while Lumi still speaks: nothing cuts the sentence; after it, a short welcome without address or
+# number (they are of the group)
 done.clear()
 said.clear()
 g._speaking.acquire()                                                   # a sentence is being said
@@ -610,7 +609,7 @@ assert said == [], said
 g._speaking.release()
 g._spoke["end"] = 6060.0
 run(6060.5, 6062.0)
-assert len(said) == 1 and said[0] in [ko for _, ko in dl.SHORT_NEXT], said
+assert len(said) == 1 and said[0] in [ko for _, ko in dl.NEUTRAL_SHORT], said
 # someone comes in long after: the whole welcome again; someone waits past DOOR_FRESH_S after a sentence: late
 said.clear()
 g._door_note("in", 6100.0, -15.0, 2.5)
@@ -651,9 +650,9 @@ arrive("out", 6060.0, -25.0, 3.0)
 run(6060.5, 6062.0)
 assert len(said) == 1 and "swing" not in done, (said, done)
 g._someone_within = lambda m: False
-g._door_note("out", 6063.0, -25.0, 3.0)                                 # the next one right behind: a short
-run(6063.5, 6065.0)                                                     # goodbye (owner, 2026-12-11: a group)
-assert len(said) == 2 and said[1] in [ko for _, ko in dl.SHORT_BYE_NEXT], (said, done)
+g._door_note("out", 6063.0, -25.0, 3.0)                                 # the next one right behind: a goodbye
+run(6063.5, 6065.0)                                                     # without address or number (a group)
+assert len(said) == 2 and said[1] in [ko for _, ko in dl.NEUTRAL_BYE], (said, done)
 arrive("out", 6080.0, -25.0, 3.0)          # nobody could say it in time: nothing
 done.clear()
 said.clear()
@@ -691,14 +690,14 @@ g._door_home = None
 done.clear()
 said.clear()
 g._nearest_any = real_any2
-# a group leaves together (owner, 2026-12-11): a short goodbye each, the shared goodbye once, one round of swings
+# a group leaves together (owner, 2026-12-11): ONE shared goodbye ("세 분"), one round of swings
 g._bye_said.update(t=0.0, heard=0.0)
 g._door_said.update({"in": 0.0, "out": 0.0})
 g._home = lambda: True
 for i in range(3):
     g._door_note("out", 6230.0 + 0.4 * i, -25.0, 3.0, cam="head")
 run(6230.5, 6233.0)
-assert len(said) == 1 and "여러분" in said[0] and said[0].startswith(tuple(ko for _, ko in dl.SHORT_BYE_FIRST)), said
+assert len(said) == 1 and said[0] in [ko for _, ko in dl.GROUP_BYE[3]], said
 assert done.count("swing") == g.IDLE_SWINGS, done
 done.clear()
 said.clear()
