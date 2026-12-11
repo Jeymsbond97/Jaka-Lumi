@@ -189,7 +189,7 @@ def stopped(*a, **k):
 
 motion.move_path = stopped
 run(300.5, 300.5)
-assert switch["on"] is False and not g.busy() and said[-1] in ("I stopped my arm.", "팔을 멈췄어요."), said
+assert switch["on"] is False and not g.busy() and said[-1] == g.wave_lines.STOPPED[0][1], said
 motion.move_path = move_path
 done.clear()
 run(301.0, 310.0)
@@ -414,12 +414,19 @@ real_mark2, g._mark_passed = g._mark_passed, (lambda now=None: None)
 g._someone_within = lambda m: False
 g._door_in.update(t=6000.0, bearing=-20.0, d=2.5, said=False)
 run(6000.5, 6002.0)
-assert said and said[0] in sum(g.wave_lines.DOOR, ()), said
-assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done
+assert said and said[0] in [ko for _, ko in g.wave_lines.DOOR], said    # Korean, from the door bank (owner,
+assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done   # 2026-12-11: no random language)
 done.clear()
 said.clear()
 run(6002.5, 6010.0)
 assert done == [] and said == [], (done, said)                          # once
+real_lang, g._lang = g._lang, (lambda: 0)                               # the talk before was in English: English
+g._door_in.update(t=6011.0, bearing=-20.0, d=2.5, said=False)
+run(6011.5, 6013.0)
+assert len(said) == 1 and said[0] in [en for en, _ in g.wave_lines.DOOR], said
+g._lang = real_lang
+done.clear()
+said.clear()
 g._someone_within = lambda m: True
 g._door_in.update(t=6020.0, bearing=-20.0, d=2.5, said=False)
 run(6020.5, 6022.0)
@@ -441,7 +448,7 @@ g._home = lambda: True
 g._bye_said["t"] = 0.0
 g._door_out.update(t=6040.0, bearing=-25.0, d=3.0, said=False)
 run(6040.5, 6042.0)
-assert len(said) == 1 and said[0] in BYES, said
+assert len(said) == 1 and said[0] in [ko for _, ko in g.wave_lines.BYE], said   # Korean by default
 assert done[0] == "head -25" and done.count("swing") == g.IDLE_SWINGS, done
 done.clear()
 said.clear()

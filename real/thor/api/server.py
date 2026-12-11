@@ -545,10 +545,10 @@ def body_move(body: BodyBody):
 
 
 def _wave_hello():
-    """One line of wave_lines.ASKED in English or Korean (picked at random, as Wave greet does), said in the background
-    once the hand is up; skipped when Lumi is already speaking."""
+    """One line of wave_lines.ASKED in Korean (Korean by default, owner 2026-12-11: nobody has spoken to Lumi here),
+    said in the background once the hand is up; skipped when Lumi is already speaking."""
     from tasks import wave_lines
-    line = random.choice(wave_lines.ASKED)[random.randrange(2)]
+    line = random.choice(wave_lines.ASKED)[1]
 
     def run():
         if not _voice_lock.acquire(blocking=False):

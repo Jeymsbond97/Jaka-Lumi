@@ -37,7 +37,7 @@ SPLIT_WORDS = 8                               # TTS on the CPU only: a first sen
                                               # cut after its first comma (first part ~0.7 s instead of ~1.8 s); on
                                               # the GPU a whole sentence takes 0.07-0.2 s and is said in one piece
 VOLUME = 55                                   # % of the USB speaker mixer (100 % disturbed people in the office)
-CACHED = ["Hi, I'm Lumi, the assistant robot. How can I help you?", "안녕하세요, 저는 루미예요. 무엇을 도와드릴까요?",
+CACHED = ["Hello, I'm Lumi, the assistant robot. How may I help you?", "안녕하십니까, 저는 어시스턴트 로봇 루미입니다. 무엇을 도와드릴까요?",
           "Yes?", "네?", "Okay, I'm coming.", "네, 갈게요.", "I'm right here.",
           "Sorry, I can't get closer from here.", "How can I help you?", "무엇을 도와드릴까요?",
           "Let me check.", "확인해 볼게요.", "Okay, I'll be quiet.", "네, 조용히 할게요.",

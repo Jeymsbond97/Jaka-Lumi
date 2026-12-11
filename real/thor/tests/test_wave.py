@@ -181,6 +181,8 @@ for th in threading.enumerate():                                    # a wave sta
     if th is not threading.main_thread():
         th.join(10)
 assert track.greeted and said == [lumi.GREETING] and calls == [], calls
+assert L.lang == "ko"                                               # someone new: Korean (tests/test_lumi_lang.py)
+L.lang = "en"
 fetch.STATE_FILE.write_text('{"status": "idle", "holding": true}')
 hand["holding"] = True                                              # the hand checked again: really held
 said.clear()

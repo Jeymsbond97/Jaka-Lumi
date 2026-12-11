@@ -128,6 +128,8 @@ _welcome = lambda: False             # Welcome is on: the hand goes up to wave_s
 _home = lambda: False                # Welcome, on the charger, nobody talked to: waves at someone new; set by start()
 _drive_on = None                     # the hand rides up on drives only with this on (Wave; Welcome alone: down);
                                      # _on when not set by start()
+_lang = lambda: 1                    # the language to greet in, 0 English / 1 Korean: Korean unless the person has spoken
+                                     # English to Lumi (owner, 2026-12-11: no random pick); set by start()
 
 
 def log(*a):
@@ -833,7 +835,7 @@ def _down(waist=None, arm_to=None, speed=None, lower=True):
         _busy.clear()
 
 
-_st = {"up": False, "last_wave": 0.0, "lang": 0, "next_joke": 0.0, "free": False, "free_at": 0.0, "refused_until": 0.0,
+_st = {"up": False, "last_wave": 0.0, "lang": 1, "next_joke": 0.0, "free": False, "free_at": 0.0, "refused_until": 0.0,
        "waist_out": False, "follow_at": 0.0, "swing_at": 0.0,
        "swing_end": 0.0, "idle_at": 0.0, "held": False, "held_at": 0.0, "owed": 0, "people_wave": 0.0, "any_wave": 0.0,
        "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0, "bye": None}   # held: the hand kept up on the charger
@@ -857,13 +859,13 @@ def step(now):
     if not st["up"] and now - st["home_at"] >= HOME_CHECK_S:
         st["home_at"] = now
         _back_to_start(now)
-    if (e := _door_exit(now)) is not None and _home() and _bye(random.randrange(2), now):
+    if (e := _door_exit(now)) is not None and _home() and _bye(_lang(), now):
         log(f"Welcome: someone left through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: goodbye")   # said at once,
         st["bye"] = (e[0], now)          # they are out of hearing in a second or two; the swings when the hand is held
     w = _waver()
     new = bool(w) and now - st["last_wave"] > NEW_WAVE_S
     if new:
-        st["lang"], st["next_joke"] = random.randrange(2), now + JOKE_AFTER_S
+        st["lang"], st["next_joke"] = _lang(), now + JOKE_AFTER_S
         st["owed"] = GREET_SWINGS        # the hand up already: this many swings even if they stop sooner
     if w:
         st["last_wave"] = now
@@ -906,7 +908,7 @@ def step(now):
                 st["up"] = st["held"] = False    # an order moved the arm meanwhile (Welcome raises it again)
             elif _home() and (e := _door_entry(now)) is not None:
                 log(f"Welcome: someone came in through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: hello")
-                _say(wave_lines.DOOR, random.randrange(2), True)     # every time someone comes in, known or not
+                _say([wave_lines.door_line(now)], _lang(), True)    # every time someone comes in, known or not
                 if not _someone_within(IDLE_CLEAR_M):               # (owner, 2026-12-09); the swings only with
                     _held_swings(e[0], _home)                       # nobody by the arm
                 _mark_passed()
@@ -973,7 +975,7 @@ def _stopped(e):
     _busy.clear()
     _st["up"] = False
     _off()
-    _say([("I stopped my arm.", "팔을 멈췄어요.")], _st["lang"])
+    _say(wave_lines.STOPPED, _st["lang"])
 
 
 def _run():
@@ -1042,14 +1044,16 @@ def lower(wait_s=10.0, speed=None):
 
 
 def start(on, free, off, free_every=FREE_EVERY_S, rest=None, rest_arm=None, idle=None, talk=None, welcome=None,
-          home=None, drive_on=None):
+          home=None, drive_on=None, lang=None):
     """`on()`: the switch is on; `free()`: nothing else has the robot (asked every `free_every` s); `off()`: turn the
     switch off; `rest()`: the waist's angle when the hand is down (the front unless given); `rest_arm()`: the arm's
     pose then (arm_route.rest_pose unless given); `idle()`: nothing asked for a while, a wave every IDLE_WAVE_EVERY_S
     (never unless given); `talk()`: the greeting may speak (always unless given); `welcome()`: the hand up and held;
-    `home()`: wave at someone new (both never unless given); `drive_on()`: the hand up on drives (`on` unless given)."""
+    `home()`: wave at someone new (both never unless given); `drive_on()`: the hand up on drives (`on` unless given);
+    `lang()`: 0 English / 1 Korean to greet in (Korean unless given)."""
     global _on, _free, _off, FREE_EVERY_S, _rest, _rest_arm, _idle, _talk, _welcome, _home
-    global _drive_on
+    global _drive_on, _lang
+    _lang = lang or _lang
     _welcome, _home, _drive_on = welcome or _welcome, home or _home, drive_on or _drive_on
     _on, _free, _off, FREE_EVERY_S = on, free, off, free_every
     _rest, _rest_arm, _idle, _talk = rest or _rest, rest_arm or _rest_arm, idle or _idle, talk or _talk

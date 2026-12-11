@@ -640,7 +640,11 @@ CALIB_NEAR = 2.0                   # m; the speaker for a calibration sample is 
 CALIB_ALONE_DEG = 30.0             # ... with nobody else within this angle (closer than 4 m)
 QUIET_S = 600.0                    # s Lumi greets nobody after "be quiet" (the wake word still works)
 STUCK_S = 90.0                     # s without a main-loop pass -> stacks of all threads into the log
-GREETING = "Hi, I'm Lumi, the assistant robot. How can I help you?"   # same voice as every other answer
+GREETING = "안녕하십니까, 저는 어시스턴트 로봇 루미입니다. 무엇을 도와드릴까요?"   # same voice as every other answer;
+GREETING_EN = "Hello, I'm Lumi, the assistant robot. How may I help you?"   # Korean first (owner, 2026-12-11),
+                                   # English only in a talk that is in English
+DEFAULT_LANG = "ko"                # Lumi speaks Korean until the person speaks English to it, and again once that
+                                   # conversation is over or the person has left (owner, 2026-12-11)
 PROMPT = {"en": "How can I help you?", "ko": "무엇을 도와드릴까요?"}
 WELCOME_BACK = {"en": "Welcome back! How can I help you?", "ko": "다시 오셨네요, 무엇을 도와드릴까요?"}
 WAVE_CHECK_S = 0.4                 # s between two looks for a raised hand (pose net, ~20 ms); two looks in a row
@@ -1227,7 +1231,7 @@ class Lumi:
         self.pending_text = None         # a question the visitor asked while Lumi was talking (barge-in)
         self.voice_angle, self.voice_trusted = 0.0, False   # where the last caller's voice came from
         self.closing_pending = None      # time of a weak closing word ("okay", "got it"): silence after it ends the talk
-        self.lang = "en"
+        self.lang = DEFAULT_LANG
         self.skill_thread = None         # pick / put / move_object running in the background
         self.reached_at = 0.0            # time the hand was held out by "give me your hand" (0: not out; reach_done)
         self.busy_now = ""               # last written to BUSY_FILE ("" = nothing written yet)
@@ -1277,6 +1281,11 @@ class Lumi:
             except Exception as e:
                 log(f"head error: {e}")
         threading.Thread(target=run, daemon=True).start()
+
+    def reset_lang(self):
+        """Back to Korean, the default: the conversation is over or the person has left (owner, 2026-12-11)."""
+        self.lang = DEFAULT_LANG
+        brain_mod.FORCED_LANG.pop("lang", None)
 
     def head_rest(self):
         """End a held look and send the head to rest: ahead, looking down."""
@@ -2996,6 +3005,7 @@ class Lumi:
         who, gone = self.vision.know(track)
         if self.current is None:
             self.brain.reset()
+            self.reset_lang()                            # someone new: Korean until they speak English
         self.current = track
         if gone is not None:
             log(f"WELCOME BACK person #{track.id} after {gone:.0f} s, at {track.distance} m, {track.angle:+.0f} deg")
@@ -3004,7 +3014,7 @@ class Lumi:
             return
         log(f"GREET person #{track.id} at {track.distance} m, {track.angle:+.0f} deg")
         self.turn_head(HEAD_SIGN * track.angle)          # speech only: a greeting never moves the arm
-        mouth.say(GREETING)                              # cached at start: plays at once
+        mouth.say(GREETING_EN if self.lang == "en" else GREETING)   # cached at start: plays at once
 
     def waver(self):
         """The person in the greeting zone not greeted yet who waves at Lumi (a hand up, facing it) in two looks
@@ -3341,6 +3351,7 @@ class Lumi:
             mouth.say(bye, abort=self.speak_abort)
         self.current, self.voice_until, self.closing_pending = None, 0.0, None
         self.brain.reset()
+        self.reset_lang()
         if not quiet:                                # a goodbye ends a held look; silence keeps it (LOOK_HOLD_S)
             self.looked_at = 0.0
         self.turn_head(0, head.HEAD_REST_PITCH)      # waits while a look is held
@@ -3398,6 +3409,7 @@ class Lumi:
             self.quiet_until = time.time() + QUIET_S
             self.current, self.voice_until = None, 0.0
             self.head_rest()
+            self.reset_lang()
             return True
         if action in ("pick", "put", "move_object"):
             self.object_task(action, target)
@@ -3683,6 +3695,7 @@ class Lumi:
             self.quiet_until = time.time() + QUIET_S
             self.current, self.voice_until = None, 0.0
             self.head_rest()
+            self.reset_lang()
             return
         if head_["action"] in ("receive", "give", "place"):  # the model read a hand request the rules missed
             gen.close()
@@ -3745,6 +3758,7 @@ class Lumi:
             self.current, self.voice_until = None, 0.0     # stay quiet with this person until a new visit
             if head_["action"] == "end":                   # the model took leave: head and waist to rest
                 self.head_rest()
+                self.reset_lang()
         elif self.current is None:
             self.voice_until = time.time() + VOICE_SESSION_S
         if fate == "close" and head_["action"] == "none":   # "thanks" taken as heard: silence now ends the talk
@@ -4162,6 +4176,7 @@ class Lumi:
                 # for a while, like a conversation started by voice. The head stays their way; it rests when this
                 # voice session ends by silence (end_conversation)
                 self.voice_until = time.time() + VOICE_SESSION_S
+                self.reset_lang()                          # they left: Korean again (their next words set it anew)
             self.last_activity, self.prompts = time.time(), 0
             return
 
@@ -4258,6 +4273,7 @@ class Lumi:
         self.warm_llm()
         if self.vision and self.modes.wave:            # the API's wave greeting waits while this process runs
             wave_greet.start(waving_on, self.wave_free, wave_greet_off, free_every=0.05,
+                             lang=lambda: 0 if self.lang == "en" else 1,   # Korean unless the talk is in English
                              talk=lambda: talk_allowed(self.modes), drive_on=wave_only,
                              welcome=lambda: on_charger() or wave_only(),   # the hand held up: at home, or Wave alone
                              home=lambda: welcome_on() and on_charger() and self.current is None and
