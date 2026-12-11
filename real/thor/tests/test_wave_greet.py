@@ -180,7 +180,13 @@ done.clear()
 run(200.5, 200.5)
 assert done[:2] == ["waist +0 look None", "head +0 rest"] and not any(d.startswith("down") for d in done), done
 
-# the arm stops (STOP, a person too close) during a swing: switched off, nothing moves after it
+# the arm stops (STOP, a person too close) during a swing: nothing moves after it until Wave and Welcome are both
+# switched off; the switches stay on, the door's words go on (owner review, 2026-12-11)
+import tempfile                                     # noqa: E402
+from pathlib import Path                            # noqa: E402
+_tmp = Path(tempfile.mkdtemp())
+g.ARM_STOP_PATH, g.MODES_PATH = _tmp / "arm_stop", _tmp / "modes.json"
+g.MODES_PATH.write_text('{"wave_greet": true, "welcome": true}')
 fresh()
 waver["w"] = W(0.0)
 run(300.0, 300.0)
@@ -192,11 +198,22 @@ def stopped(*a, **k):
 
 motion.move_path = stopped
 run(300.5, 300.5)
-assert switch["on"] is False and not g.busy() and said[-1] == g.wave_lines.STOPPED[0][1], said
+assert switch["on"] and g._arm_stopped() and not g.busy() and said[-1] == g.wave_lines.STOPPED[0][1], said
 motion.move_path = move_path
 done.clear()
 run(301.0, 310.0)
 assert done == [], done
+assert not g.raise_for_drive() and not g.answer_waver() and not g.passer_wave() and done == [], done
+g._home = lambda: True                              # the door's words go on
+g._door_note("in", 311.0, -20.0, 2.5)
+run(311.5, 313.0)
+g._door_events.clear()
+assert said[-1] in {ko for _, ko in g.door_lines.SINGLE_WELCOME + g.door_lines.SINGLE_WELCOME_QUIET +
+                    [l for v in g.door_lines.TIMED_WELCOME.values() for l in v]} and done == [], (said, done)
+g._home = lambda: False
+g.MODES_PATH.write_text('{"wave_greet": false, "welcome": false}')   # both switched off: the stop is forgotten
+assert not g._arm_stopped() and not g.ARM_STOP_PATH.exists()
+g.MODES_PATH.write_text('{"wave_greet": true, "welcome": true}')
 
 # the arm refused (off, busy, something held): nothing moves, tried again after REFUSED_S only
 fresh()
@@ -943,7 +960,8 @@ def stopped_step(now):
     raise g.motion.MotionError("stopped")
 g.step = stopped_step
 g._tick(501.0)
-assert not switch["on"], switch
+assert switch["on"] and g._arm_stopped(), switch
+g.ARM_STOP_PATH.unlink()
 g.step = real_step
 switch["on"] = True
 said.clear()

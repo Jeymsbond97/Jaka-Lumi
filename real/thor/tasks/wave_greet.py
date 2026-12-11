@@ -12,8 +12,9 @@ the running one, no stop between), stops when they stop and keeps the hand up; w
 back to its rest (the front unless start() says otherwise), the hand stays up (held, the idle swings now and then); only the switch turned off,
 a drive or an order for the arm brings it down.
 
-Any stop or failure of the arm (STOP, a person too close while the arm goes up, a refused move) switches the greeting
-off: it never moves again by itself after a stop.
+Any stop or failure of the arm (STOP, a person too close while the arm goes up, a refused move) stops the greeting's
+arm, waist and swings: they never move again by itself after a stop, until Wave and Welcome are both switched off
+(and on again). The door's words go on meanwhile (owner review, 2026-12-11: the voice greeting re-arms by itself).
 """
 import json
 import math
@@ -148,6 +149,8 @@ INVITE_S = 8.0               # s after a line that asks for an answer (a questio
                              # answer is taken without a wake word: the invite window (owner review, 2026-12-11)
 INVITE_PATH = pathlib.Path("/dev/shm/lumi_greet_invite.json")   # the window for the talk, in another process
                              # (assistant/lumi.py) or the API's (GET /greet/invite)
+ARM_STOP_PATH = pathlib.Path("/dev/shm/lumi_wave_arm_stop")   # the arm stopped: no arm move until the switches are off
+MODES_PATH = pathlib.Path("/dev/shm/lumi_modes.json")          # the dashboard's switches (api/server.py MODES_FILE)
 SYNTH_S = 1.0                # s before the voice starts a line (the speech synthesis; estimate)
 LINK_RETRY_S = 3.0           # s before trying again when the arm controller or the base did not answer (the controller
                              # now and then closes the connection, the base refuses while it loads a map): not a stop
@@ -985,7 +988,7 @@ def answer_waver(speed=None):
     it swung."""
     with _drive_wave:
         w = _waver()
-        if _on is None or not _on() or not w or _someone_within(IDLE_CLEAR_M):
+        if _on is None or not _on() or not w or _arm_stopped() or _someone_within(IDLE_CLEAR_M):
             return False
         from tasks import fetch
         raised = arm_route.where() not in (wave.START, wave.SWING)
@@ -1026,7 +1029,8 @@ def _keep_alive_wave():
     """A drive with the hand up stopped for keep alive (the base stopped): the head toward the nearest person at any
     distance, else ahead, IDLE_SWINGS swings, the head ahead again. A stop or a failure switches the greeting off and
     raises. True when it swung."""
-    if _on is None or not _on() or _someone_within(IDLE_CLEAR_M) or arm_route.where() not in (wave.START, wave.SWING):
+    if _on is None or not _on() or _arm_stopped() or _someone_within(IDLE_CLEAR_M) or \
+            arm_route.where() not in (wave.START, wave.SWING):
         return False
     b = _nearest_any()
     b = 0.0 if b is None else b
@@ -1071,7 +1075,7 @@ def raise_for_drive():
     unless it is up already. A stop or a failure switches the greeting off (_stopped) and raises. True when it is up.
     Only with Wave on (_drive_on): Welcome alone drives with the hand down (owner, 2026-11-16)."""
     on = _drive_on or _on
-    if on is None or not on():
+    if on is None or not on() or _arm_stopped():
         return False
     if arm_route.where() in arm_route.WAVE_POSES:
         return True
@@ -1174,7 +1178,7 @@ def _passer_wave():
     w = _waver()
     p = None if w else _new_passer()
     bearing = w[0] if w else p[0] if p else None
-    if _on is None or not _on() or bearing is None or _someone_within(IDLE_CLEAR_M) or \
+    if _on is None or not _on() or bearing is None or _arm_stopped() or _someone_within(IDLE_CLEAR_M) or \
             arm_route.where() not in (wave.START, wave.SWING):
         return False
     log(f"{'someone waves' if w else 'people passing'} at {bearing:+.0f} deg: a wave")
@@ -1303,6 +1307,9 @@ def step(now):
         st["up"] = st["held"] = False
         return
     _door_voice(now)                     # the door's words, whatever the arm does
+    if _arm_stopped():                   # after a stop of the arm: the words only
+        st["up"] = st["held"] = False
+        return
     if now - st["free_at"] > FREE_EVERY_S:
         st["free"], st["free_at"] = _free(), now
     if not st["free"]:                   # the assistant or a task has the robot: it takes the arm from here
@@ -1431,12 +1438,33 @@ def _back_to_start(now):
 
 
 def _stopped(e):
-    """A stop or a failure of the arm: switched off, it never goes on by itself."""
-    log(f"stopped ({e!r}) - switched off")
+    """A stop or a failure of the arm: the arm never moves again by itself (ARM_STOP_PATH, for both processes) until
+    Wave and Welcome are both switched off; the door's words go on (the switches stay on)."""
+    log(f"stopped ({e!r}) - no more arm moves until Wave and Welcome are switched off and on; the voice goes on")
     _busy.clear()
-    _st["up"] = False
-    _off()
+    _st["up"] = _st["held"] = False
+    try:
+        ARM_STOP_PATH.write_text(f"{time.time():.1f}")
+    except OSError as e2:
+        log(f"arm stop not written ({e2!r}): switched off instead")
+        _off()
     _say(wave_lines.STOPPED, _st["lang"])
+
+
+def _arm_stopped():
+    """The arm stopped (_stopped) and Wave and Welcome were not both switched off since: no arm or waist move. Both
+    seen off (MODES_PATH, written by api/server.py): the stop is forgotten."""
+    if not ARM_STOP_PATH.exists():
+        return False
+    try:
+        m = json.loads(MODES_PATH.read_text())
+    except (OSError, ValueError):
+        m = {}
+    if not (m.get("wave_greet") or m.get("welcome")):
+        ARM_STOP_PATH.unlink(missing_ok=True)
+        log("Wave and Welcome were switched off: the arm may wave again")
+        return False
+    return True
 
 
 def _run():
@@ -1480,7 +1508,7 @@ def _quiet(wait_s):
 def front_hand_up(wait_s=10.0):
     """Before a drive with the switch on and the hand up (lumi.waist_home): the swings end and the waist turns to the
     front with the hand kept up, as _down turns it (owner, 2026-11-07: not down and up again). True when it did."""
-    if _on is None or not _on():
+    if _on is None or not _on() or _arm_stopped():
         return False
     _quiet(wait_s)
     if arm_route.where() not in arm_route.WAVE_POSES:
