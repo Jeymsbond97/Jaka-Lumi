@@ -5,6 +5,7 @@ from assistant import wake_gate as g
 
 # ---- called by name: (words, the request left after the call) ----
 CALLS = [
+    ("루미야 저거 봐", "저거 봐"), ("루미, 이거 뭐야?", "이거 뭐야"), ("루미 이거 봐 줘", "이거 봐 줘"), ("루미 뭐 해?", "뭐 해"),
     ("이리 와 Lumi", "이리 와"), ("꽃 하나 주세요, Lumi.", "꽃 하나 주세요"),   # whisper's Latin name after Korean words
     ("Lumi.", ""), ("Lumi?", ""), ("Hey Lumi", ""), ("Hi Lumi.", ""), ("Hello, Lumi!", ""), ("Okay Lumi", ""),
     ("Wake up Lumi.", ""), ("Lumi, wake up.", ""), ("Hey Lumi, wake up!", ""), ("Lumi. Lumi. Lumi.", ""),
@@ -25,6 +26,7 @@ CALLS = [
 ]
 # ---- greetings and small words alone: guests say them to each other (2026-12-11: "안녕하세요." woke Lumi 18 times) ----
 NOT_CALLS = [
+    "루미 고장났나", "루미 이거 뭐야", "루미 저거 봐", "루미 뭐 하는 로봇이야?", "루미 저래",   # mentions (review, 2026-12-11)
     "안녕하세요.", "안녕.", "안녕~", "안녕하십니까.", "하이.", "Hi.", "Hey.", "Hello.", "How are you?", "Hi, how are you?",
     "Wake up.", "일어나세요.", "네, 감사합니다.", "감사합니다.", "반갑습니다.", "네.", "Okay.", "Bye.", "잘 가.",
     # Lumi talked about, not called (third person)

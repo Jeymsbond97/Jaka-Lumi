@@ -49,6 +49,7 @@ EN_OBJECT_BEFORE = re.compile(r"\b(?:the|a|an|my|your|his|her|our|their|its|this
 # Korean words after a sentence-initial bare name that talk about Lumi ("루미 귀엽다", "루미 진짜 똑똑하네")
 KO_REMARK = re.compile(r"귀엽|귀여|예쁘|예뻐|이쁘|이뻐|멋있|멋지|멋져|신기|똑똑|웃기|웃겨|무섭|무서|잘생|못생|대단|대박|짱|최고|"
                        r"별로|불쌍|착하|착해|친절하네|크다|작다|크네|작네|좋다|싫다|느리|빠르네|빠르다|말 ?잘하|말도 ?잘|"
+                       r"났나|났네|났어|저래|이래|(?:이거|저거|얘|쟤) ?(?:봐(?! ?(?:줘|주|줄|봐))|뭐)|뭐 ?하는 ?(?:로봇|애|거)|"   # 고장났나, 저거 봐
                        r"[가-힣](?:다|네|네요|구나|군|군요|더라|잖아|래|대|던데|거든)\s*[.!~]*$")
 # a Korean sentence end before a name said last ("뭐 해 루미?", "화장실 어디예요 루미"): an afterthought call
 KO_END = re.compile(r"(?:요|야|니|까|냐|줘|래|해|어|아|지|죠|세요|나요|가요|봐|와)\s*[?？!.]*\s*$")
