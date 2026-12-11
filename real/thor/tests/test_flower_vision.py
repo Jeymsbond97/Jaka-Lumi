@@ -32,6 +32,7 @@ WRIST_DIST = np.array([0.019, -0.081, 0.001, 0.0015, 0.0])
 WRIST_X = np.array([[0.6988, 0.6800, 0.2219, -43.0], [-0.7152, 0.6676, 0.2068, -45.8],
                     [-0.0075, -0.3033, 0.9529, 58.8], [0, 0, 0, 1.0]])
 TABLE_Z = -325.8
+LOOK_1210 = [124.02, 329.03, 25.72, -166.18, 14.01, -43.51]   # flower.LOOK_POSE of 2026-12-10 (the camera of then)
 
 
 def orthonormal(T):
@@ -402,7 +403,7 @@ def test_wrist_stalk_within_2mm():
         rose = Rose(grasp - d * s_g, yaw)
         mode = ("look", "align", "lean")[i % 3]
         if mode == "look":
-            pose = flower.LOOK_POSE
+            pose = LOOK_1210         # the look pose planned for a wrist camera mounted as the drawn one (WRIST_X)
         else:
             pose = flange_looking_at([*grasp, TABLE_Z], 322, rng.uniform(0, 360), 12 if mode == "lean" else 0)
         img, _ = render(wrist_camera(pose), rose, light=("neutral", "warm", "cool")[i % 3], seed=i,
@@ -759,7 +760,7 @@ def test_the_head_side_from_the_pale_leaves(name):
         pytest.skip(f"no tests/data/{name} or no wrist calibration of 2026-12-10 on this copy")
     img = cv2.imread(str(path))
     c = wrist_cam.load_calib(calib)
-    pose = [124.02, 329.03, 25.72, -166.18, 14.01, -43.51]              # the look pose they were taken from
+    pose = LOOK_1210                                                    # the look pose they were taken from
     est = flower.find_rose_wrist(img, pose, TABLE_Z, c)
     cam = flower.wrist_camera(pose, c, img)
     head_u, free_u = cam.project([est.head_end, est.free_end])[:, 0]
