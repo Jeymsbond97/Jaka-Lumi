@@ -240,6 +240,7 @@ class Play:
         picks = slips = 0
         was_held = False
         min_dist, ever_held, best, off = 9.0, False, 9.0, False      # for the failure breakdown
+        at_v, run_max = [], 0                                       # head speed at the point, longest still run
         n_sub = int(round(DT_POLICY / self.m.opt.timestep))
         offer = self.pol.offer_point(self.bearing, self.pdist, build.TABLE_Z)
         for k in range(int(seconds / DT_POLICY)):
@@ -279,7 +280,11 @@ class Play:
                 self.d.qvel[self.rose_dof:self.rose_dof + 2] += self.rng.uniform(-0.3, 0.3, 2)
                 self.slip_armed = False
                 slips += 1
-            ok = held and ax[2] > math.cos(math.radians(25)) and np.linalg.norm(tcp - offer) < 0.05 and v < 0.10
+            near_pt = held and ax[2] > math.cos(math.radians(25)) and np.linalg.norm(tcp - offer) < 0.05
+            if near_pt:
+                at_v.append(v)                           # diagnostics: the head speed while at the point
+            ok = near_pt and v < 0.10
+            run_max = max(run_max, at + 1 if ok else 0)
             at = at + 1 if ok else 0
             if at >= 10:
                 given += 1
@@ -291,7 +296,7 @@ class Play:
                 self.slip_armed = self.rng.random() < self.slips
                 mujoco.mj_forward(self.m, self.d)
         return {"given": given, "first": first, "picks": picks, "slips": slips, "min_dist": min_dist,
-                "ever_held": ever_held, "best": best, "off": off}
+                "ever_held": ever_held, "best": best, "off": off, "at_v": at_v, "run_max": run_max}
 
 
 def failure(r):
@@ -356,6 +361,13 @@ def main():
         if k:
             fails[k] = fails.get(k, 0) + 1
     print("failed episodes: " + ", ".join(f"{k} {v}" for k, v in fails.items()), flush=True)
+    ns = [r for r in res if not r["given"] and failure(r) == "at the point, not still long enough"]
+    if ns:
+        av = np.concatenate([np.asarray(r["at_v"], float) for r in ns if r["at_v"]] or [np.zeros(0)])
+        print(f"not still at the point: {len(av)} steps there in {len(ns)} episodes, head speed quartiles "
+              f"{np.round(np.percentile(av, [25, 50, 75]), 3).tolist() if len(av) else []} m/s, still (< 0.10) "
+              f"{100 * float((av < 0.10).mean()) if len(av) else 0:.0f} %, longest still run per episode "
+              f"{[r['run_max'] for r in ns]} (10 needed)", flush=True)
     if a.video and frames:
         import imageio.v2 as imageio
         imageio.mimsave(a.video, frames, fps=10, quality=7)
