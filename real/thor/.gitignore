@@ -83,3 +83,5 @@ tests/data/flower_*.jpg
 
 # Door greeter replay clips (people at the door): local only
 tests/data/door_clips/
+# the venue's facility sheet (assistant/bank_words/ko_talk.py), filled per site
+data/facility.json

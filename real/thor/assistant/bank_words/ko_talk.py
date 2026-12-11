@@ -1,8 +1,12 @@
 """Korean lobby talk (2026-12-11): what guests ask after calling Lumi, generated from parts so every speech level is
 there (반말, 해요체, 하십시오체, 경상 / 전라 / 충청, run-together words and whisper's slips). Facts only from the banks
 already here (assistant/bank_words/company.py, knowledge/lumi_about_en.md); the building is not Lumi's to know:
-"facility" says so and points to the staff (brain.SYSTEM's rule, now answered at once instead of by the LLM).
+"facility" says so formally and points to the staff (brain.SYSTEM's rule, answered at once instead of by the LLM),
+unless the venue's sheet data/facility.json (git-ignored) has the place asked about.
 """
+import json
+import re
+from pathlib import Path
 
 
 def _x(heads, tails, pre=("",)):
@@ -37,10 +41,42 @@ FAC_EN = ["where is the restroom", "where's the bathroom", "where is the toilet"
           "where can i get water", "where is the smoking area", "is there a cafe nearby", "where can i eat", "where is the reception",
           "where is the information desk", "where is the subway station", "where can i get a taxi", "is there an atm",
           "where can i charge my phone", "where is the meeting room", "where is the seminar room", "where can i leave my bag"]
-FAC_ANS = {"en": ["Sorry, I don't know this building well. Please ask a staff member nearby.",
-                  "I'm sorry, I don't have information about the building. A staff member nearby can help you."],
-           "ko": ["죄송해요, 저는 이 건물 안내는 잘 몰라요. 가까운 직원분께 여쭤봐 주세요.",
-                  "죄송합니다, 건물 시설은 제가 정확히 알지 못해요. 근처 직원분께 물어봐 주시면 안내해 드릴 거예요."]}
+FAC_ANS = {"en": ["I'm sorry, I don't have directions for this building yet. Could you ask a staff member nearby?",
+                  "I'm sorry, I don't know this building yet. A staff member nearby will be glad to help you."],
+           "ko": ["죄송합니다. 건물 안내는 제가 아직 알지 못합니다. 가까운 직원분께 여쭤봐 주시겠습니까?",
+                  "죄송합니다. 이 건물의 시설 안내는 아직 제가 드리기 어렵습니다. 가까운 직원분께 문의해 주십시오."]}
+# ^ the fallback; the owner's facility sheet answers the places it lists (facility_answer, below)
+FACILITY_SHEET = Path(__file__).resolve().parents[2] / "data" / "facility.json"
+# ^ git-ignored, filled per venue: {"places": [{"names": ["화장실", "restroom", "toilet"],
+#   "ko": "화장실은 로비 오른쪽 복도 끝에 있습니다.", "en": "The restrooms are at the end of the hallway on the right."}]}
+_sheet = {"mtime": None, "places": []}
+
+
+def _places():
+    """The sheet's places, read again when the file changes; none (the apology) without it or when it is broken."""
+    try:
+        mtime = FACILITY_SHEET.stat().st_mtime
+    except OSError:
+        return []
+    if mtime != _sheet["mtime"]:
+        try:
+            places = json.loads(FACILITY_SHEET.read_text(encoding="utf-8")).get("places") or []
+        except (OSError, ValueError, AttributeError):
+            places = []
+        _sheet.update(mtime=mtime, places=[p for p in places if isinstance(p, dict) and p.get("names")])
+    return _sheet["places"]
+
+
+def facility_answer(text, lang):
+    """The sheet's line for the place asked about ("화장실 어디예요?" -> its "화장실" entry), or None (the apology)."""
+    flat = re.sub(r"\s+", "", (text or "").lower())
+    for place in _places():
+        if any(re.sub(r"\s+", "", str(n).lower()) in flat for n in place["names"] if str(n).strip()):
+            line = place.get("ko" if lang == "ko" else "en") or place.get("en" if lang == "ko" else "ko")
+            if line:
+                return line
+    return None
+
 
 QUICK_KINDS = {
     "facility": (_x(PLACE, [" " + w for w in WHERE]) + _x([p.replace(" ", "") for p in PLACE[:12]], WHERE[:12]) +

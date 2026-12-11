@@ -27,6 +27,26 @@ for words, kind in KIND.items():
     assert qa.kind_of(words) == kind, (words, qa.kind_of(words), kind)
 for words in NOT_FACILITY:
     assert qa.kind_of(words) != "facility", words
-ko = qa.answer("화장실 어디 있어요?", "ko")
-assert re.search(r"직원", ko) and re.search(r"요\.$|다\.$", ko), ko
+import json
+import tempfile
+from pathlib import Path
+from assistant.bank_words import ko_talk
+
+real_sheet = ko_talk.FACILITY_SHEET
+try:
+    ko_talk.FACILITY_SHEET = Path(tempfile.mkdtemp()) / "facility.json"           # no sheet: the formal apology
+    for _ in range(4):
+        ko = qa.answer("화장실 어디 있어요?", "ko")
+        assert ko in ko_talk.FAC_ANS["ko"] and re.search(r"직원", ko) and re.search(r"(?:니다|니까|십시오)[.?]$", ko), ko
+        assert not re.search(r"(?:해요|몰라요|주세요)", ko), ko                  # 하십시오체, never 해요체
+    ko_talk.FACILITY_SHEET.write_text(json.dumps({"places": [
+        {"names": ["화장실", "restroom", "toilet"], "ko": "화장실은 로비 오른쪽 복도 끝에 있습니다.",
+         "en": "The restrooms are at the end of the hallway on the right."}]}, ensure_ascii=False), encoding="utf-8")
+    assert qa.answer("화장실 어디 있어요?", "ko") == "화장실은 로비 오른쪽 복도 끝에 있습니다."
+    assert qa.answer("where is the restroom?", "en") == "The restrooms are at the end of the hallway on the right."
+    assert qa.answer("엘리베이터 어디 있어요?", "ko") in ko_talk.FAC_ANS["ko"]          # not on the sheet: the apology
+    ko_talk.FACILITY_SHEET.write_text("{broken", encoding="utf-8")
+    assert qa.answer("화장실 어디 있어요?", "ko") in ko_talk.FAC_ANS["ko"]            # a broken sheet: the apology
+finally:
+    ko_talk.FACILITY_SHEET = real_sheet
 print(f"ko talk bank ok ({len(KIND)} kinds, {len(NOT_FACILITY)} not the building)")

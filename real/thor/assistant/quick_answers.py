@@ -577,6 +577,11 @@ def answer(text, lang="en", history=()):
     kind = kind_of(text, history)
     if kind is None:
         return None
+    if kind == "facility":                                         # the venue's sheet first (data/facility.json)
+        from assistant.bank_words import ko_talk
+        got = ko_talk.facility_answer(text, lang)
+        if got:
+            return got
     lines = KINDS[kind][1]["ko" if lang == "ko" else "en"]
     choices = [x for x in lines if x != _last.get(kind)] or lines
     _last[kind] = random.choice(choices)
