@@ -1020,6 +1020,28 @@ run(9002.5, 9000.5 + g.HOLD_S + 5.0)
 assert done == [], done
 for c in g.CAMERAS:
     g._seen[c].update(t=0.0, people=[])
+held_at_home()                                      # a welcome that asked them something: the head stays on them
+g._spoke["asked"] = True                            # ASK_HOLD_S, then back (owner review, 2026-12-11)
+arrive("in", 9050.0, -20.0, 2.5)
+for c in g.CAMERAS:
+    g._seen[c].update(t=9060.0, people=[(-20.0, 2.0, A, None, False)])
+run(9050.5, 9051.0)
+assert done == ["head -20"] + ["swing"] * g.IDLE_SWINGS, done
+run(9051.5, 9051.0 + g.ASK_HOLD_S - 0.5)
+assert "head -28" not in done, done
+run(9051.0 + g.ASK_HOLD_S + 0.5, 9051.0 + g.ASK_HOLD_S + 1.0)
+assert done[-1] == "head -28" and done.count("head -28") == 1, done
+held_at_home()                                      # ... sooner when nobody is in view any more
+g._spoke["asked"] = True
+for c in g.CAMERAS:
+    g._seen[c].update(t=9081.0, people=[])
+arrive("in", 9070.0, -20.0, 2.5)
+run(9070.5, 9071.0)
+run(9071.0 + g.HEAD_BACK_GONE_S + 0.5, 9071.0 + g.HEAD_BACK_GONE_S + 1.0)
+assert done[-1] == "head -28", done
+g._spoke["asked"] = False
+for c in g.CAMERAS:
+    g._seen[c].update(t=0.0, people=[])
 held_at_home()                                      # a goodbye: back at once too
 arrive("out", 9100.0, -35.0, 2.5)
 run(9100.5, 9101.0)

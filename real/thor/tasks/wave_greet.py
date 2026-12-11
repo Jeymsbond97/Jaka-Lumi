@@ -131,6 +131,8 @@ DOOR_BYE_FRESH_S = 4.0       # s a leave waits for its goodbye (a sentence still
                              # they are gone and nothing is said (estimate, to tune live)
 HEAD_CAM_H_M = 1.38          # m above the floor of the head camera, the lift down (Lumi is 1.46 m tall; estimate)
 FACE_H_M = 1.6               # m above the floor of a standing adult's face (estimate)
+ASK_HOLD_S = 5.0             # s the head stays on a guest after a line that asked them something, then back to the door
+                             # (sooner when nobody is in view any more; owner review, 2026-12-11)
 HEAD_BACK_GONE_S = 3.0       # s after the head turned to someone at home before it may go back to the door because
                              # nobody is in view any more (else after HOLD_S)
 FACING_LOOKS = 2             # looks in a row a person faces Lumi (nose and both eyes seen, the shoulders the right way
@@ -165,7 +167,8 @@ _room_tracks = {c: [] for c in CAMERAS}   # people each camera follows for the r
 _door_events = []                    # who came in or left through the door: {kind ("in" / "out"), t, bearing, d, spot,
                                      # cam, said, twin}, one per person (_door_note), the last DOOR_KEEP_S
 _door_said = {"in": 0.0, "out": 0.0}   # the last arrival / leave of the last group welcomed / seen off
-_spoke = {"end": 0.0, "until": 0.0}   # when the last sentence (_say) ended, when it should end (estimate)
+_spoke = {"end": 0.0, "until": 0.0, "asked": False}   # when the last sentence (_say) ended, when it should end
+                                     # (estimate), whether it asked the guest something (door_lines.asks)
 _bye_said = {"t": 0.0, "heard": 0.0}   # when the last goodbye was said (for a leave or a spoken goodbye), and the last
                                      # one back to a goodbye heard (_bye)
 _met = reid.People()                 # people greeted (introduced to), forgotten GONE_S after they leave the view
@@ -672,6 +675,7 @@ def _say(lines, lang, always=False, bearing=None):
     pair = random.choice(lines)
     line = pair[lang]
     asks = talk and bearing is not None and door_lines.asks(pair[1])
+    _spoke["asked"] = asks
     if not (always or talk):
         log(f"skipped: {line!r} (talk is off: only Wave / Welcome away from the charger)")   # every greeting says
         return False                                                                       # why it is silent
@@ -952,17 +956,22 @@ def _idle_wave():
     return True
 
 
-def _held_swings(bearing, allowed, now=None):
+def _held_swings(bearing, allowed, now=None, ask=False):
     """The held hand: the head to `bearing` and IDLE_SWINGS swings while `allowed()` (_idle_swings ends them for a
     waver or a talk), on while the sentence is said. On the charger the waist and the head then go straight back to
-    the door (owner, 2026-12-11: never linger following them, they walk past Lumi's side or behind it); elsewhere the
-    head goes back later (step, _st["head_out"])."""
-    _st["head_out"] = time.time() if now is None else now
+    the door (owner, 2026-12-11: never linger following them, they walk past Lumi's side or behind it), but after a
+    line that asked them something (`ask`) the head stays on them ASK_HOLD_S, or until nobody is in view (owner review,
+    2026-12-11); elsewhere the head goes back later (step, _st["head_out"])."""
+    t0 = time.time()
+    _st["head_out"], _st["head_hold"] = (t0 if now is None else now), 0.0
     _busy.set()
     _head_to(bearing)
     try:
         _idle_swings(allowed)
-        if _back_to_door():
+        if ask and _door_rest() is not None:     # from the end of the swings (and the line) on
+            _st["head_out"] = time.time() if now is None else now + time.time() - t0
+            _st["head_hold"] = ASK_HOLD_S
+        elif _back_to_door():
             _st["head_out"] = 0.0
     finally:
         _busy.clear()
@@ -1253,7 +1262,7 @@ _st = {"up": False, "last_wave": 0.0, "lang": 1, "next_joke": 0.0, "free": False
        "waist_out": False, "follow_at": 0.0, "swing_at": 0.0,
        "swing_end": 0.0, "idle_at": 0.0, "held": False, "held_at": 0.0, "owed": 0, "people_wave": 0.0, "any_wave": 0.0,
        "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0, "bye": None, "hello": None,
-       "head_out": 0.0}   # held: the hand kept up on the charger
+       "head_out": 0.0, "head_hold": 0.0}   # held: the hand kept up on the charger
                                                                           # (_idle_wave)                     # swing_end: when the swings sent so far should be done                    # waist_out: the way back to the front was blocked, tried again later
 
 
@@ -1378,7 +1387,7 @@ def step(now):
             elif st["hello"] is not None and _door_ok():               # the door's welcome was said (_door_voice):
                 (b, t), st["hello"] = st["hello"], None             # the swings to them while it is said, only
                 if now - t <= DOOR_FRESH_S and not _someone_within(IDLE_CLEAR_M):   # with nobody by the arm
-                    _held_swings(b, _door_ok, now)
+                    _held_swings(b, _door_ok, now, _spoke["asked"])
                     st["people_wave"] = st["idle_at"] = now
             elif st["bye"] is not None and _door_ok():                 # the goodbye was said (above): the swings to
                 (b, t), st["bye"] = st["bye"], None                 # the one who left, like the hello's
@@ -1391,12 +1400,13 @@ def step(now):
                 # swings only with nobody by the arm
                 _say([wave_lines.room_line(talk=_talk())], _lang(), True, p[0])
                 if not _someone_within(IDLE_CLEAR_M):
-                    _held_swings(p[0], _home, now)
+                    _held_swings(p[0], _home, now, _spoke["asked"])
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
-            elif st["head_out"] and _home() and (now - st["head_out"] >= HOLD_S or
-                                                 now - st["head_out"] >= HEAD_BACK_GONE_S and _nobody_seen(now)):
-                st["head_out"] = 0.0             # they left, or HOLD_S is over: the waist (when it was turned) and the
+            elif st["head_out"] and (_home() or _door_ok()) and (
+                    now - st["head_out"] >= (st["head_hold"] or HOLD_S) or
+                    now - st["head_out"] >= min(HEAD_BACK_GONE_S, st["head_hold"] or HOLD_S) and _nobody_seen(now)):
+                st["head_out"] = st["head_hold"] = 0.0   # they left, or the hold is over: the waist (when turned) and the
                 _busy.set()                      # head back toward the door
                 try:
                     if _back_to_door():
