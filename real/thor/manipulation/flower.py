@@ -253,12 +253,16 @@ WRIST_LOOK_S = 20.0          # nothing seen: the arm goes round the wrist camera
 DRY_MM = 15.0                # `hover`: the tips stop this far above the stalk (the morning check, nothing closes)
 
 # ---------- words (English, Korean) ----------
+GUEST = "손님"                # how Lumi calls the guest in its lines ({guest}); owner, 2026-12-11: 손님 rather than 고객님
+                             # (pending the final word: switch here only)
+
+
 class Line(tuple):
     """One spoken line (English, Korean) from a Bank, `kind` the bank's name, `parts` the pieces it was put
     together from."""
 
     def __new__(cls, en, ko, kind="", parts=()):
-        line = super().__new__(cls, (en, ko))
+        line = super().__new__(cls, (en, ko.replace("{guest}", GUEST)))
         line.kind, line.parts = kind, tuple(parts) or ((en, ko),)
         return line
 
@@ -315,32 +319,32 @@ def kst_hour():
 # STOP_SAID may thank.
 OFFER = Bank("offer", lines=[
     ("Here is a rose for you.", "장미 여기 있습니다."),
-    ("This rose is for you. Would you take it?", "고객님을 위해 준비한 장미입니다. 받아 주시겠습니까?"),
+    ("This rose is for you. Would you take it?", "{guest}을 위해 준비한 장미입니다. 받아 주시겠습니까?"),
     ("Please accept this rose.", "이 장미를 받아 주십시오."),
-    ("A rose for a wonderful guest.", "소중한 고객님께 장미를 드립니다."),
+    ("A rose for a wonderful guest.", "소중한 {guest}께 장미를 드립니다."),
     ("For you, with a smile.", "미소와 함께 드리는 장미입니다."),
 ], firsts=[
-    ("This rose was prepared for you.", "고객님을 위해 준비한 장미입니다."),
+    ("This rose was prepared for you.", "{guest}을 위해 준비한 장미입니다."),
     ("A beautiful rose for someone special.", "아름다운 장미를 소중한 분께 드립니다."),
     ("Here is a rose as a gift.", "장미 한 송이를 선물로 드립니다."),
     ("A rose from Cutshion, given with care.", "쿳션이 마음을 담아 드리는 장미입니다."),
     ("I chose this rose with care.", "정성껏 고른 장미를 드립니다."),
     ("I have a small gift for you.", "작은 선물을 준비했습니다."),
     ("Here is a fragrant rose for you.", "향기로운 장미 한 송이를 드립니다."),
-    ("This rose is for you.", "이 장미는 고객님을 위한 것입니다."),
+    ("This rose is for you.", "이 장미는 {guest}을 위한 것입니다."),
     ("A rose, with how glad I am to see you.", "반가운 마음을 담아 장미를 드립니다."),
-    ("I brought a rose for you.", "고객님께 드릴 장미를 가져왔습니다."),
+    ("I brought a rose for you.", "{guest}께 드릴 장미를 가져왔습니다."),
     ("I hand you this rose with warm wishes.", "따뜻한 마음을 담아 장미를 전해 드립니다."),
     ("Here is a rose in full bloom.", "활짝 핀 장미를 드립니다."),
 ], seconds=[
     ("May your day bloom like this rose.", "이 장미처럼 오늘 하루도 활짝 피어나시길 바랍니다."),
     ("May good things fill your day like its fragrance.", "장미 향기처럼 좋은 일만 가득하시길 바랍니다."),
     ("I would be very glad if you took it.", "받아 주시면 정말 기쁘겠습니다."),
-    ("I hope it makes your day a little sweeter.", "고객님의 하루가 더 향기로워지길 바랍니다."),
+    ("I hope it makes your day a little sweeter.", "{guest}의 하루가 더 향기로워지길 바랍니다."),
     ("I wish you good health and happiness.", "늘 건강하고 행복하시길 바랍니다."),
     ("I hope it brings you a little joy.", "작은 기쁨이 되었으면 좋겠습니다."),
     ("May you always have reasons to smile.", "언제나 웃을 일이 가득하시길 바랍니다."),
-    ("Your smile shines brighter than this rose.", "고객님의 미소가 이 장미보다 더 빛납니다."),
+    ("Your smile shines brighter than this rose.", "{guest}의 미소가 이 장미보다 더 빛납니다."),
     ("May it brighten your heart too.", "마음까지 환해지시길 바랍니다."),
     ("May every moment be a happy one.", "함께하는 모든 순간이 즐거우시길 바랍니다."),
     ("Please take it by the stalk.", "줄기를 잡아 받아 주십시오."),
@@ -352,7 +356,7 @@ WELCOME = Bank("welcome", firsts=[
     ("The pleasure is mine.", "제가 더 기쁩니다."),
     ("It was an honour to give it to you.", "장미를 드릴 수 있어서 영광입니다."),
     ("I'm happy you accepted it so kindly.", "기쁘게 받아 주셔서 행복합니다."),
-    ("I'm glad it reached you.", "고객님께 전해 드릴 수 있어서 기쁩니다."),
+    ("I'm glad it reached you.", "{guest}께 전해 드릴 수 있어서 기쁩니다."),
     ("I'm glad the rose found a good home.", "좋은 분께 장미가 가서 기쁩니다."),
     ("Thank you for taking it so kindly.", "소중히 받아 주셔서 감사합니다."),
     ("That warms my heart.", "제 마음도 따뜻해집니다."),
@@ -390,12 +394,12 @@ REMIND = Bank("remind", [
     ("Please take it by the stalk.", "줄기를 잡아 주십시오."),
     ("You can take the rose by its stalk.", "장미 줄기를 잡으시면 됩니다."),
     ("Please hold the stalk, and I'll let go.", "줄기를 잡아 주시면 제가 놓아 드리겠습니다."),
-    ("The rose is waiting for you.", "장미가 고객님을 기다리고 있습니다."),
+    ("The rose is waiting for you.", "장미가 {guest}을 기다리고 있습니다."),
     ("Please take the rose whenever you're ready.", "편하실 때 장미를 받아 주십시오."),
     ("Hold the stalk gently, please.", "줄기를 살며시 잡아 주십시오."),
-    ("This rose is yours. Please take it.", "이 장미는 고객님의 것입니다. 받아 주십시오."),
+    ("This rose is yours. Please take it.", "이 장미는 {guest}의 것입니다. 받아 주십시오."),
     ("Take it by the stalk, it's safe there.", "줄기 쪽을 잡으시면 안전합니다."),
-    ("I'm holding it out for you.", "고객님께 장미를 내밀고 있습니다."),
+    ("I'm holding it out for you.", "{guest}께 장미를 내밀고 있습니다."),
     ("Please reach for the stalk, I'll hold it steady.", "줄기를 잡아 주십시오. 제가 단단히 들고 있겠습니다."),
 ])
 PUT_BACK = Bank("put_back", firsts=[      # said as the put-back starts, the rose still in the hand

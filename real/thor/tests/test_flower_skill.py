@@ -2225,3 +2225,12 @@ def test_follow_turns_do_not_repeat_the_offer(fast, monkeypatch):
     out, robot = run_skill(w, heard=[None] * 8)
     assert sum(1 for c in robot.calls if c[0] == "turn") >= 3
     assert robot.said.count(flower.OFFER) == 1 and flower.REMIND not in robot.said
+
+
+def test_the_guest_is_called_by_one_word():
+    assert flower.GUEST == "손님"
+    every = [l[1] for b in _banks() for l in b] + [v[1] for k, v in vars(flower).items() if k.isupper() and
+                                                    isinstance(v, tuple) and len(v) == 2 and isinstance(v[1], str)]
+    assert not [t for t in every if "고객님" in t or "{" in t]
+    assert any(flower.GUEST in t for t in every)
+    assert flower.Line("x.", "{guest}께 드립니다.")[1] == "손님께 드립니다."
