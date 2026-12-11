@@ -36,6 +36,7 @@ PASSER_MIN_M, PASSER_M = 0.8, 6.0   # m; a drive with Wave on stops for people p
                              # person once, and only when nobody is within IDLE_CLEAR_M (owner, 2026-11-16)
 SHOULDER_M = 0.36            # m between the shoulder keypoints: a waver's distance from their width in the image when
                              # depth has none there (far, or a colour-only camera); estimate (recordings 0.32-0.40)
+PERSON_H_M = 1.65            # m a person's box is tall, for their distance without shoulders or depth (estimate)
 HOLD_S = 15.0                # s the waist stays on the last one who waved, then back to its rest, the hand kept up and
                              # the idle swings at once (owner: every 15 s on the charger, also among many people)
 GONE_S = 10.0                # s a greeted person may be out of both cameras' view and still be known (no new intro)
@@ -275,40 +276,67 @@ def _watch(cam):
         intr = intr or camview.intrinsics(cam)
         if img is None or intr is None:
             continue
-        depth, yaw = camview.depth(cam), _head_yaw(cam)
-        gray = cv2.cvtColor(cv2.resize(img, None, fx=waving.SCALE, fy=waving.SCALE), cv2.COLOR_BGR2GRAY)
-        wavers, people, spots, facing, now, waist = [], [], [], [], time.time(), _waist_deg()
-        for p, is_waving in watcher.update(m, gray, pose.detect(img)):
-            ls, rs = pose.seen(p["kp"], "left_shoulder"), pose.seen(p["kp"], "right_shoulder")
-            if not (ls and rs):
-                continue
-            at = ((ls[0] + rs[0]) / 2, (ls[1] + rs[1]) / 2)
-            d = _dist(depth, at) or intr["fx"] * SHOULDER_M / max(1.0, math.hypot(ls[0] - rs[0], ls[1] - rs[1]))
-            look = reid.look(img, p["box"])
-            face = reid.face(img, p["box"]) if is_waving and d is not None and d <= reid.FACE_MAX_M else None
-            with _met_lock:                          # someone greeted, still in view: stays known
-                known = _known(look, face, now)
-                if known:
-                    known.seen(look, face, now)
-            bearing = yaw - math.degrees(math.atan((at[0] - intr["cx"]) / intr["fx"]))
-            if d is not None:
-                spot = _floor(bearing, d, yaw, waist)
-                people.append([bearing, d, look, None, _behind_door(spot), False])
-                spots.append((bearing, d, spot))
-                facing.append(_facing(p["kp"]))
-                with _met_lock:                      # someone already waved at, still in view: stays known
-                    _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
-                    known = _passed.recall(look, None, now)
-                    if known:
-                        known.seen(look, None, now)
-            if is_waving and d is not None and GREET_MIN_M <= d <= GREET_M:
-                wavers.append((bearing, d, look, face))
-        _door_look(cam, spots, now)
-        for person, coming in zip(people, _room_look(cam, [(s[2], s[1], f) for s, f in zip(spots, facing)], now)):
-            person[5] = coming
-        people = [tuple(p) for p in people]
-        _seen[cam].update(t=time.time(), wavers=sorted(wavers, key=lambda w: w[1]),
-                          people=sorted(people, key=lambda w: w[1]))
+        look_frame(cam, watcher, m, img, camview.depth(cam), intr, _head_yaw(cam), _waist_deg(), time.time())
+
+
+def _anchor(p, depth, intr):
+    """((x, y) px, distance m) of a person in a frame, None when there is no telling: between the shoulders, with the
+    depth there or their width; else (only one shoulder or none in view: at the frame's edge, behind someone, in the
+    doorway's frame) the middle of the upper half of their box, with the depth over it (the nearest third of it: the
+    room behind is further) or their height when the whole box is in view (owner, 2026-12-11: never miss anyone)."""
+    ls, rs = pose.seen(p["kp"], "left_shoulder"), pose.seen(p["kp"], "right_shoulder")
+    if ls and rs:
+        at = ((ls[0] + rs[0]) / 2, (ls[1] + rs[1]) / 2)
+        return at, _dist(depth, at) or intr["fx"] * SHOULDER_M / max(1.0, math.hypot(ls[0] - rs[0], ls[1] - rs[1]))
+    x1, y1, x2, y2 = p["box"]
+    at = ((x1 + x2) / 2, y1 + (y2 - y1) / 4)
+    if depth is not None:
+        h, w = depth.shape[:2]
+        patch = depth[max(0, int(y1)):min(h, int(y1 + (y2 - y1) / 2)),
+                      max(0, int(x1 + (x2 - x1) / 4)):min(w, int(x2 - (x2 - x1) / 4))]
+        v = patch[patch > 0]
+        if v.size >= 20:
+            return at, float(np.percentile(v, 30)) / 1000
+    if y1 > 2 and y2 < intr["height"] - 2 and y2 - y1 > 20:
+        return at, intr["fy"] * PERSON_H_M / (y2 - y1)
+    return None
+
+
+def look_frame(cam, watcher, t, img, depth, intr, yaw, waist, now):
+    """One frame `img` (taken at `t`) of camera `cam`, its `depth` (or None), the camera turned `yaw` deg on the waist,
+    the waist `waist` deg: who waves, who stands where (_seen[cam]), who comes in or leaves through the door
+    (_door_look). The replay of recorded clips (tests/test_door_replay.py) calls it as _watch does."""
+    gray = cv2.cvtColor(cv2.resize(img, None, fx=waving.SCALE, fy=waving.SCALE), cv2.COLOR_BGR2GRAY)
+    wavers, people, spots, facing = [], [], [], []
+    for p, is_waving in watcher.update(t, gray, pose.detect(img)):
+        a = _anchor(p, depth, intr)
+        if a is None:
+            continue
+        at, d = a
+        look = reid.look(img, p["box"])
+        face = reid.face(img, p["box"]) if is_waving and d <= reid.FACE_MAX_M else None
+        with _met_lock:                          # someone greeted, still in view: stays known
+            known = _known(look, face, now)
+            if known:
+                known.seen(look, face, now)
+        bearing = yaw - math.degrees(math.atan((at[0] - intr["cx"]) / intr["fx"]))
+        spot = _floor(bearing, d, yaw, waist)
+        people.append([bearing, d, look, None, _behind_door(spot), False])
+        spots.append((bearing, d, spot))
+        facing.append(_facing(p["kp"]))
+        with _met_lock:                          # someone already waved at, still in view: stays known
+            _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
+            known = _passed.recall(look, None, now)
+            if known:
+                known.seen(look, None, now)
+        if is_waving and GREET_MIN_M <= d <= GREET_M:
+            wavers.append((bearing, d, look, face))
+    _door_look(cam, spots, now)
+    for person, coming in zip(people, _room_look(cam, [(s[2], s[1], f) for s, f in zip(spots, facing)], now)):
+        person[5] = coming
+    people = [tuple(p) for p in people]
+    _seen[cam].update(t=now, wavers=sorted(wavers, key=lambda w: w[1]), people=sorted(people, key=lambda w: w[1]))
+    return spots
 
 
 def _facing(kp):

@@ -299,6 +299,21 @@ for name, xy in (("left_shoulder", (580, 320)), ("right_shoulder", (700, 320))):
     back[g.pose.K[name]] = (*xy, 1.0)                                               # shoulders the other way round
 assert g._facing(front) and not g._facing(back)
 
+# where someone stands with only part of them in view (owner, 2026-12-11: never miss anyone at the door): between the
+# shoulders when both are seen, else the upper half of their box, the depth's nearest third there, else their height
+INTR = {"fx": 600.0, "fy": 600.0, "cx": 640.0, "cy": 360.0, "height": 720}
+half = np.zeros((17, 3))
+half[g.pose.K["left_shoulder"]] = (700, 320, 1.0)                    # one shoulder: the other behind the door's frame
+depth = np.full((720, 1280), 6000, np.uint16)                        # the room behind them at 6 m ...
+depth[100:700, 600:760] = 3000                                       # ... they at 3 m
+at, d = g._anchor({"kp": half, "box": (600, 100, 760, 700)}, depth, INTR)
+assert at == (680.0, 250.0) and abs(d - 3.0) < 0.01, (at, d)
+at, d = g._anchor({"kp": half, "box": (600, 100, 760, 700)}, None, INTR)   # no depth: from their height
+assert abs(d - 600 * g.PERSON_H_M / 600) < 0.01, d
+assert g._anchor({"kp": half, "box": (600, 0, 760, 700)}, None, INTR) is None   # cut at the frame's top: no telling
+at, d = g._anchor({"kp": front, "box": (560, 150, 720, 700)}, depth, INTR)      # both shoulders: as before
+assert at == (640.0, 320.0) and abs(d - 3.0) < 0.01, (at, d)
+
 
 def room_walk(path, faces, t0, cam="head"):
     """Someone at `path` [(right, ahead) m] facing or not at each look: whether they count as coming, per look."""
