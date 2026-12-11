@@ -44,9 +44,14 @@ SAY = {"start": ("Sure, I'll get the rose for you.", "네, 장미를 가져다 �
        "no": ("Okay, I won't.", "네, 하지 않겠습니다.")}
 
 # ---- layer 1: STOP and the fast bank ----
-STOP = re.compile(r"^\W*(?:(?:루미야?|헤이 ?루미|lumi|hey lumi|야|어|아|저|저기요?)\W*)*(?:멈춰|멈춰요|멈춰라|멈추세요|멈추십시오|멈춰 ?(?:주세요|쥬세요|줘)|"
-                  r"머+엄*춰|멈처|멈쳐|그만(?:\s?그만)*|그만해|그만해요|그만하세요|그마+안|스톱|스탑|스땁|정지|정지해|잠깐|잠깐만|잠깐만요|"
-                  r"sto+p|stop it|stop now|halt|freeze)(?:\W+(?:멈춰|그만|스톱|stop|정지))*\W*$", re.I)
+_CALLED = r"^\W*(?:(?:루미야?|헤이 ?루미|lumi|hey lumi|야|어|아|저|저기요?)\W*)*"
+STOP_WORDS = (r"멈춰|멈춰요|멈춰라|멈추세요|멈추십시오|멈춰 ?(?:주세요|쥬세요|줘)|멈춰 ?봐(?:요)?|머+엄*춰|멈처|멈쳐|그만(?:\s?그만)*|"
+              r"그만해|그만해요|그만하세요|그마+안|스톱|스탑|스땁|정지|정지해|sto+p|stop it|stop now|halt|freeze")
+PAUSE_WORDS = (r"잠깐|잠깐만|잠깐만요|잠시만|잠시만요|잠시|(?:잠깐|잠시)(?:만)? ?기다려(?:요| ?주세요| ?주십시오)?|기다려(?:요| ?주세요)?|"
+               r"wait|wait a (?:sec|second|moment)|hold on")
+STOP = re.compile(rf"{_CALLED}(?:{STOP_WORDS}|{PAUSE_WORDS})(?:\W+(?:멈춰|그만|스톱|stop|정지|{PAUSE_WORDS}))*\W*$", re.I)
+PAUSE = re.compile(rf"{_CALLED}(?:{PAUSE_WORDS})(?:\W+(?:{PAUSE_WORDS}))*\W*$", re.I)
+PAUSE_READY = False   # the skill's POST /skills/flower/pause and /resume: until they exist, a pause word is a full STOP
 FLOWER = r"(?:꽃|꽂|꼿|꽃송이|꽃 ?한 ?송이|장미|장미꽃|장미 ?한 ?송이|장미 ?송이|짱미|쟝미|로즈|플라워|flower|rose)"
 THAT = r"(?:그거|그것|저거|저것|이거|이것|그 ?꽃|저 ?꽃|이 ?꽃|그 ?장미|저 ?장미|이 ?장미|하나)"
 _OBJ = rf"(?:{FLOWER}|{THAT})"
@@ -107,7 +112,13 @@ def norm(text):
 
 
 def is_stop(text):
-    return bool(STOP.match(text or ""))
+    """A stop word (any said while the arm moves stops it); with PAUSE_READY the pause words are is_pause instead."""
+    return bool(STOP.match(text or "")) and not is_pause(text)
+
+
+def is_pause(text):
+    """"잠깐", "잠시만요", "잠깐만 기다려": a pause of the hand-over (resumed by "계속" / "네"), once the skill has one."""
+    return PAUSE_READY and bool(PAUSE.match(text or ""))
 
 
 def _about_flower(t):

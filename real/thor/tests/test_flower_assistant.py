@@ -57,7 +57,8 @@ def test_voice_stop_reaches_the_skill(api):
     assert ("/skills/stop", {}) in calls
 
 
-@pytest.mark.parametrize("word", ["멈춰", "그만", "스톱", "정지", "잠깐", "잠깐만요", "stop", "그만그만"])
+@pytest.mark.parametrize("word", ["멈춰", "그만", "스톱", "정지", "잠깐", "잠깐만요", "stop", "그만그만", "잠시만요",
+                                  "잠깐만 기다려", "멈춰 봐"])
 def test_stop_word_without_name_stops_the_flower(api, monkeypatch, word):
     """Idle (no talk): anyone's stop word stops the rose hand-over at once, no wake word, no model."""
     calls, st = api
