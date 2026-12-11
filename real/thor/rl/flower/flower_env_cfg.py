@@ -116,7 +116,7 @@ class FlowerEventCfg:
 
 
 def run_setting(ckpt, key):
-    """A tuple setting the training run used, from params/env.yaml next to the checkpoint (None if absent): the
+    """A number or tuple setting the training run used, from params/env.yaml next to the checkpoint (None if absent): the
     evaluation and the export then act as the policy was trained (e.g. reach_lean)."""
     f = Path(ckpt).resolve().parent / "params" / "env.yaml"
     if not f.exists():
@@ -124,6 +124,9 @@ def run_setting(ckpt, key):
     lines = f.read_text().splitlines()
     for i, ln in enumerate(lines):
         if ln.startswith(f"{key}:"):
+            rest = ln.split(":", 1)[1].split("!!")[0].strip()
+            if rest:
+                return float(rest)                                         # a number
             vals = []
             for nxt in lines[i + 1:]:
                 if not nxt.startswith("- "):
@@ -266,6 +269,7 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     body_clear = 0.03
     body_link_r = 0.05
     body_hit_ends = True
+    body_guard = 0.0                  # > 0: the arm stops while it comes nearer the body inside this (as the robot)
     body_end_clear = 0.0              # the episode ends (and rew_body_hit) below this clearance; > 0 trains a margin
 
     def __post_init__(self):

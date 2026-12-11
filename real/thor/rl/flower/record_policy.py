@@ -93,6 +93,9 @@ def main():
     lean = run_setting(ckpt, "reach_lean")
     if lean:
         cfg.reach_lean = lean                 # the outward lean the policy trained with
+    guard = run_setting(ckpt, "body_guard")
+    if guard:
+        cfg.body_guard = guard                # the body guard it trained with (the robot has its own)
     cfg.stage_up = 9.0
     cfg.inhand_start = args.inhand        # the task as asked: every episode starts with the rose on the table
     cfg.pregrasp_start = 0.0

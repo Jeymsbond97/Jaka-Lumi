@@ -128,6 +128,8 @@ class FlowerEnv(DirectRLEnv):
         self.bad_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.body_hit_now = torch.zeros(n, dtype=torch.bool, device=d)
         self.body_hit_held = torch.zeros(n, dtype=torch.bool, device=d)
+        self.guard_prev = torch.full((n,), 9.0, device=d)
+        self.guard_stops = torch.zeros(n, device=d)             # physics steps the body guard held the arm
         self.body_hit_info = torch.zeros(n, 7, device=d)       # at the last contact: tcp, rose free end xy, point, step
         self.body_min = torch.full((n,), 9.0, device=d)       # closest any arm point came to the body, per episode
         self.body_min_done = torch.full((n,), 9.0, device=d)  # the same for the episode that ended last
@@ -338,6 +340,14 @@ class FlowerEnv(DirectRLEnv):
         q = self.robot.data.joint_pos.torch[:, self.arm_ids]
         goal = torch.max(torch.min(self.arm_goal + self.cfg.ik_gain * dq, q + 0.1), q - 0.1)
         self.arm_goal = torch.max(torch.min(goal, 0.97 * self.qlim), -0.97 * self.qlim)
+        if self.cfg.body_guard > 0.0:
+            # as the robot's body guard (manipulation/flower.py _body_guard refuses moves into its 50 mm margin): the
+            # arm stops where it stands while it comes nearer the body inside body_guard; moving away stays free
+            clear = self.body_clearance(tcp)
+            stop = (clear < self.cfg.body_guard) & (clear < self.guard_prev)
+            self.arm_goal = torch.where(stop[:, None], q, self.arm_goal)
+            self.guard_prev = clear
+            self.guard_stops += stop.float()
 
     def _apply_action(self) -> None:
         self._ik()
@@ -706,6 +716,8 @@ class FlowerEnv(DirectRLEnv):
             log["Metrics/off_table"] = float(self.off_now[env_ids].float().mean())
             log["Metrics/physics_restarts"] = float(self.bad_now[env_ids].float().sum())
             log["Metrics/body_hit"] = float(self.body_hit_now[env_ids].float().mean())
+            log["Metrics/guard_stops"] = float(self.guard_stops[env_ids].mean())
+            self.guard_stops[env_ids] = 0.0
             log["Metrics/body_clear_min"] = float(self.body_min[env_ids].mean())
             log["Curriculum/stage"] = float(self.stage)
             log["Metrics/closest_upright_to_offer_m"] = float(self.best_offer[env_ids].clamp(max=1.0).mean())
@@ -728,6 +740,7 @@ class FlowerEnv(DirectRLEnv):
         self.body_min_done[env_ids] = self.body_min[env_ids]
         self.body_pt_done[env_ids] = self.body_pt_min[env_ids]
         self.body_min[env_ids] = 9.0
+        self.guard_prev[env_ids] = 9.0
         self.pick_tilt[env_ids] = -1.0
         self.pick_r[env_ids] = -1.0
         self.drop_eps[env_ids] = False
