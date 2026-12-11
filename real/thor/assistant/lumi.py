@@ -1857,6 +1857,7 @@ class Lumi:
         keep going" (resume_stopped)."""
         from tasks import fetch
         log("  stop by voice")
+        flower_was = bool(_flower_seen.get("running")) and time.time() - _flower_seen["at"] < 5.0   # cached: no API
         self.chain_stop.set()
         left = self.mission_left()
         safe(fetch.stop)
@@ -1872,7 +1873,8 @@ class Lumi:
             self.patrol = None
         self.looked_at = 0.0                               # a stop word ends a held look; the head stays with the
                                                            # person, it rests when the conversation ends
-        self.fetch_say("Okay, I stopped.", "네, 멈췄어요.")
+        if not flower_was:                                 # the flower skill says its own stop line (one voice)
+            self.fetch_say("Okay, I stopped.", "네, 멈췄어요.")
         self.keep_listening()
 
     # ---------- answers by rule: what Lumi can do, its songs, its voice ----------
@@ -2611,11 +2613,15 @@ class Lumi:
                 r = {"ok": False} if not offering else \
                     {"ok": bool((_api("/skills/flower/heard", {"text": "고맙습니다"}) or {}).get("release"))}
             log(f"  flower voice: release: {r}")
-            say("release") if r.get("ok") else self.flower_refused(r)
+            if not r.get("ok"):                           # let go: the skill says its own welcome line (one voice)
+                self.flower_refused(r)
         else:                                             # put_back, repick while it runs: the API's entry points
             r = _api(f"/skills/flower/{intent}", {})
             log(f"  flower voice: {intent}: {r if r is not None else 'the API did not answer'}")
-            say(intent) if r and r.get("ok") else self.flower_refused(r)
+            if not (r and r.get("ok")):
+                self.flower_refused(r)
+            elif intent == "repick":                      # put back: the skill says its own put-back line (one
+                say("repick")                             # voice); a voice repick it does in silence
         self.keep_listening()
         return True
 

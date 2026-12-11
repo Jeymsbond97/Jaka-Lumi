@@ -132,6 +132,36 @@ def refused_check(L, said):
     lumi._api = lambda path, body=None, timeout=3.0: \
         {"skill": "flower", "status": "running", "flower": {"phase": "looking"}} if path == "/skills/state" else NOT_HOLDING
     assert L.flower_voice("put the rose back") and en == [NOT_HOLDING["reason_en"]], en
+    one_voice_check(L)
+
+
+def one_voice_check(L):
+    """Done by the skill: one voice per action. Put back and release: the skill's own line only (Lumi silent); a
+    voice repick the skill does in silence: Lumi's line. A stop while the rose runs: the skill's stop line only."""
+    said = []
+    L.lang, L.fetch_say = "ko", lambda e, k: said.append(k)
+    for phase, words, want in (("offering", "장미 테이블에 다시 내려놔", []), ("offering", "이제 놔 주세요", []),
+                               ("looking", "떨어졌어 다시 집어 줘", [fv.SAY["repick"][1]])):
+        lumi._api = lambda path, body=None, timeout=3.0, ph=phase: \
+            {"skill": "flower", "status": "running", "flower": {"phase": ph}} if path == "/skills/state" else {"ok": True}
+        said.clear()
+        assert L.flower_voice(words) and said == want, (words, said)
+    import threading
+    S = types.SimpleNamespace(chain_stop=threading.Event(), mission_left=lambda: None, markers=["home"], brain=None,
+                              act=lambda *a: None, patrol=None, fetch_say=lambda e, k: said.append(k),
+                              keep_listening=lambda: None)
+    from tasks import fetch
+    real_stop = fetch.stop
+    fetch.stop = lambda *a, **k: None                       # nothing sent toward the robot
+    try:
+        for running, want in ((True, []), (False, ["네, 멈췄어요."])):
+            lumi._flower_seen.update(at=time.time(), running=running)
+            said.clear()
+            lumi.Lumi.stop_all(S, "멈춰")
+            assert said == want, (running, said)
+    finally:
+        fetch.stop = real_stop
+        lumi._flower_seen.update(at=-1e9, running=False)
 
 
 if __name__ == "__main__":
