@@ -1945,3 +1945,10 @@ def test_the_korean_lines_are_formal():
     lines = [v[1] for k, v in vars(flower).items() if k.isupper() and isinstance(v, tuple) and len(v) == 2
              and all(isinstance(x, str) for x in v) and re.search(r"[가-힣]", v[1])]
     assert lines and not [t for t in lines if re.search(r"(?:요|게요|네요)[.?!]?$", t.strip())]
+
+
+def test_an_unthanked_rose_is_offered_again_without_end(fast, monkeypatch):
+    monkeypatch.setattr(flower, "OFFER_TIMEOUT_S", 0.0)  # nobody thanks: back on the table at once, each time
+    w = World(NEAR, people=[0.0])
+    out, robot = run_skill(w, heard=[None] * 50, stop_after=("close", 6))
+    assert robot.said.count(flower.PUT_BACK) == 5 and out["stopped"] and out["given"] == 0   # only STOP ends it
