@@ -36,6 +36,16 @@ def main():
     line = brain.now_line()
     assert line.startswith(FAKE_NOW), line
     assert time.strftime("%Y년 %-m월 %-d일") in line and ("오전" in line or "오후" in line), line         # the Korean form, from the same clock
+    for hour, part in ((10, "morning"), (4, "night"), (5, "morning"), (13, "afternoon"), (19, "evening"), (23, "night")):
+        assert brain.day_part(hour).startswith(f"the {part} ("), (hour, brain.day_part(hour))   # said in words: "this
+    assert brain.day_part(time.localtime().tm_hour) in line, line                      # evening" at 10:40 (2026-12-11)
+    real_chat, brain._chat = brain._chat, lambda messages, *a, **k: sent.append(messages) or \
+        '{"action": "none", "target": "", "say": "Hello."}'
+    for ask in ("answer", "respond"):                                                  # the older paths have it too
+        sent.clear()
+        getattr(brain.Brain(), ask)("hello there", *(["home"] if ask == "respond" else []))
+        assert sent and f"Now it is {FAKE_NOW}" in last_message(), (ask, sent[-1:] and last_message())
+    brain._chat = real_chat
 
     for q in ("What is the time?", "What's the date today?", "지금 몇 시예요?", "오늘 며칠이야?", "지금 몇..."):
         b = brain.Brain()

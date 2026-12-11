@@ -80,6 +80,27 @@ def test_time_of_day():
         assert timed and timed <= set(kind), (hour, timed - set(kind))       # never a morning line at night
 
 
+DAY_WORDS = re.compile(r"아침|오전|점심|오후|저녁|밤|morning|afternoon|evening|night|tonight", re.I)
+UNTIMED = ("INTRO", "GREET", "LONG", "DOOR_WELCOME", "DOOR_INTRO", "DOOR_HELP", "ROOM", "BYE", "ASKED", "STOPPED")
+
+
+def test_untimed_lines_name_no_time_of_day():
+    """A part of the day is said only by the clock (the DOOR_* time banks): "this evening" was heard at 10:40 (owner,
+    2026-12-11)."""
+    for name in UNTIMED:
+        for en, ko in getattr(w, name):
+            assert not DAY_WORDS.search(en) and not DAY_WORDS.search(ko), (name, en, ko)
+    assert set(w.DOOR) == set(w.DOOR_WELCOME) | set(w.DOOR_INTRO) | set(w.DOOR_HELP) | set(w.DOOR_TIMED)
+
+
+def test_morning_never_evening():
+    t = time.mktime((2026, 12, 11, 10, 40, 0, 0, 0, -1))
+    rng = random.Random(7)
+    other = set(w.DOOR_TIMED) - set(w.DOOR_MORNING)
+    for _ in range(2000):                                       # the time lines used up: still never another part
+        assert w.door_line(t, rng) not in other
+
+
 def test_no_repeat():
     rng = random.Random(1)
     said = [w.door_line(rng=rng) for _ in range(500)]

@@ -3003,7 +3003,17 @@ def now_line():
     said "10월 21일" on 20 October."""
     t = time.localtime()                  # Korean the way it is said: "오후 10시 45분" (was "22시 45분" in replies)
     return (f"{web.now_text()} ({t.tm_year}년 {t.tm_mon}월 {t.tm_mday}일 {'월화수목금토일'[t.tm_wday]}요일 "
-            f"{'오전' if t.tm_hour < 12 else '오후'} {t.tm_hour % 12 or 12}시 {t.tm_min}분)")
+            f"{'오전' if t.tm_hour < 12 else '오후'} {t.tm_hour % 12 or 12}시 {t.tm_min}분), {day_part(t.tm_hour)}")
+
+
+DAY_PARTS = ((5, "morning", "아침"), (12, "afternoon", "오후"), (18, "evening", "저녁"), (22, "night", "밤"))
+
+
+def day_part(hour):
+    """The part of the day by the local clock, said in words: at 10:40 the model wished "this evening" with the time
+    alone in the prompt (owner, 2026-12-11)."""
+    en, ko = next(((e, k) for h, e, k in reversed(DAY_PARTS) if hour >= h), DAY_PARTS[-1][1:])
+    return f"the {en} ({ko}): any greeting or wish says {en}, never another part of the day"
 
 
 def reply_language(text):
@@ -3285,8 +3295,8 @@ class Brain:
         messages = [{"role": "system", "content": SYSTEM}]
         for q, a in self.history[-HISTORY_TURNS:]:
             messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
-        messages.append({"role": "user", "content": f"Reference notes:\n{notes}\n\n{_examples(question)}Visitor: {question}\n\n"
-                                                    f"(Reply in {language(question)}.)"})
+        messages.append({"role": "user", "content": f"Reference notes:\n{notes}\n\n{_examples(question)}Now it is {now_line()}.\n\n"
+                                                    f"Visitor: {question}\n\n(Reply in {language(question)}.)"})
         reply = _chat(messages)
         self.history.append((question, reply))
         return reply, hits
@@ -3299,8 +3309,8 @@ class Brain:
         messages = [{"role": "system", "content": system}]
         for q, a in self.history[-HISTORY_TURNS:]:
             messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
-        messages.append({"role": "user", "content": f"Reference notes:\n{notes}\n\n{_examples(text)}Visitor: {text}\n\n"
-                                                    f"(Reply in {language(text)}.)"})
+        messages.append({"role": "user", "content": f"Reference notes:\n{notes}\n\n{_examples(text)}Now it is {now_line()}.\n\n"
+                                                    f"Visitor: {text}\n\n(Reply in {language(text)}.)"})
         try:
             out = json.loads(_chat(messages, RESPONSE_SCHEMA))
         except (json.JSONDecodeError, KeyError):
