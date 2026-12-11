@@ -30,7 +30,7 @@ def test_lines():
     assert len(set(b.BYE)) == len(b.BYE)
     assert len({ko for _, ko in b.BYE}) == len(b.BYE)                     # no Korean line twice
     assert all(len(p) == 2 and en == "" and re.search(r"[가-힣]", ko) for p in b.BYE for en, ko in [p])   # (EN, KO)
-    assert sum("컷션" in ko for _, ko in b.BYE) >= 5
+    assert sum("쿳션" in ko for _, ko in b.BYE) >= 5
     for _, ko in b.BYE:
         assert "손님" in ko or "고객님" in ko, ko
         s = sentences(ko)

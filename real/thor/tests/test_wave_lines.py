@@ -35,7 +35,7 @@ def test_door_bank():
     assert all("루미" in ko for _, ko in w.DOOR_INTRO)                        # the introduction names Lumi
     assert ("Hello, welcome! I'm Lumi, the assistant robot. How may I help you?",
             "안녕하십니까, 손님. 어서 오십시오. 저는 어시스턴트 로봇 루미입니다. 무엇을 도와드릴까요?") in w.DOOR_HELP   # the owner's
-    assert ("Welcome, dear guest! Welcome to Cutshion.", "어서 오세요, 손님! 컷션에 오신 것을 환영합니다.") in w.DOOR_WELCOME
+    assert ("Welcome, dear guest! Welcome to Cutshion.", "어서 오세요, 손님! 쿳션에 오신 것을 환영합니다.") in w.DOOR_WELCOME
 
 
 BARE = re.compile(r"^(?:어서 (?:오세요|오십시오|들어오세요|들어오십시오)|안녕하세요|안녕하십니까|환영합니다|반갑습니다|좋은 아침입니다)$")
@@ -142,3 +142,14 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("wave lines: all checks passed")
+
+
+def test_company_name_spelling():
+    """The company is 쿳션 in Korean (owner, 2026-12-11), never 컷션 or 커션, in every greeting bank."""
+    from tasks import bye_lines, hello_lines
+    banks = [getattr(w, n) for n in dir(w) if n.isupper() and isinstance(getattr(w, n), list)]
+    banks += [bye_lines.BYE, hello_lines.HELLO]
+    for bank in banks:
+        for pair in bank:
+            for text in pair:
+                assert "컷션" not in text and "커션" not in text, text
