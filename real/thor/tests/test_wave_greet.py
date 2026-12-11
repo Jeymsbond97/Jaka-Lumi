@@ -810,6 +810,58 @@ assert done == ["waist -28 look None", "head -30"] and g._st["waist_out"], done 
 waist.update(at=0.0, refuse=False)
 fetch._waist_to, fetch._waist_turn, g._rest = real_wto, real_wturn, real_rest
 
+# Lumi talks while it waves (owner, 2026-12-11): the sentence starts (in the background) before the first swing ends,
+# and the swings go on while it is still said, TALK_SWINGS_MAX at most; for someone who waves, for the door's hello
+import threading                                    # noqa: E402
+from audio import mouth                             # noqa: E402
+speech, spoke, locked = threading.Event(), [], []
+real_mouth3, real_bg3, real_mp3 = mouth.say, g._bg, motion.move_path
+mouth.say = lambda text, **k: spoke.append(text) or speech.wait(10)
+g._bg = lambda fn, *a: threading.Thread(target=fn, args=a, daemon=True).start()
+g._say = real_say
+
+
+def talking_swing(moves, wait=True, queued=False):
+    if len(moves) == 2 and queued:                  # a swing
+        locked.append(g._speaking.locked())
+        if len(locked) == ends["at"]:               # the sentence ends during this swing
+            speech.set()
+            while g._speaking.locked():
+                time.sleep(0.01)
+    move_path(moves, wait, queued)
+
+
+motion.move_path = talking_swing
+for case in ("door", "waver"):
+    speech.clear()
+    spoke.clear()
+    locked.clear()
+    if case == "door":
+        ends = {"at": g.IDLE_SWINGS + 2}
+        held_at_home()
+        g._door_in.update(t=9900.0, bearing=-20.0, d=2.5, said=False)
+        g._tick(9900.5)
+    else:
+        ends = {"at": g.GREET_SWINGS + 3}
+        fresh()
+        waver["w"] = W(30.0)
+        g._tick(9950.0)
+        waver["w"] = None
+    assert len(spoke) == 1 and locked[0], (case, spoke, locked)        # talking when the first swing starts
+    assert len(locked) == ends["at"] and all(locked[:-1]), (case, locked)   # swinging on while it is said, no more
+speech.clear()
+locked.clear()
+ends = {"at": 999}                                  # a sentence that never ends: TALK_SWINGS_MAX swings at most
+held_at_home()
+g._door_in.update(t=9990.0, bearing=-20.0, d=2.5, said=False)
+g._tick(9990.5)
+assert len(locked) == g.TALK_SWINGS_MAX, locked
+speech.set()
+while g._speaking.locked():
+    time.sleep(0.01)
+mouth.say, g._bg, motion.move_path = real_mouth3, real_bg3, real_mp3
+g._say = lambda lines, lang, always=False: said.append(lines[0][lang])
+
 g.DOOR = None                                       # no door: the head stays on them, as before
 held_at_home()
 g._door_in.update(t=9400.0, bearing=-20.0, d=2.5, said=False)

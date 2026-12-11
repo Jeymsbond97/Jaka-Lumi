@@ -104,6 +104,7 @@ FACE_H_M = 1.6               # m above the floor of a standing adult's face (est
 HEAD_BACK_GONE_S = 3.0       # s after the head turned to someone at home before it may go back to the door because
                              # nobody is in view any more (else after HOLD_S)
 GREET_SWINGS = 3             # swings at least for someone who starts waving, more while they go on (owner: one too few)
+TALK_SWINGS_MAX = 4 * GREET_SWINGS   # swings at most while a greeting's sentence is still being said (as answer_waver)
 IDLE_CLEAR_M = 0.8           # m; nobody this near in either camera when such a wave starts (one coming closer while the
                              # arm goes up still stops it: _too_close); owner 2026-11-16 (was 1.0): the hand is already
                              # up in wave_start before drives and waves, so it does not sweep into someone in front
@@ -472,18 +473,25 @@ def _say(lines, lang, always=False):
     2026-12-09)."""
     if not (always or _talk()):
         return
+    if not _speaking.acquire(blocking=False):  # taken here, not in the thread: the swings that follow at once see
+        return                                 # the sentence running (_talking) and go on while it is said
+    line = random.choice(lines)[lang]
 
     def run():
-        if not _speaking.acquire(blocking=False):
-            return
         try:
             from audio import mouth
-            mouth.say(random.choice(lines)[lang])
+            mouth.say(line)
         except Exception as e:
             log(f"say failed: {e!r}")
         finally:
             _speaking.release()
     _bg(run)
+
+
+def _talking():
+    """A greeting's sentence is being said now (_say): the swings go on until it ends (owner, 2026-12-11: Lumi talks
+    while it waves, at the same time)."""
+    return _speaking.locked()
 
 
 def _bye(lang, now):
@@ -617,10 +625,12 @@ def _greet(w, lang):
     log(f"someone waves at {bearing:+.0f} deg: arm up")
     _busy.set()
     _head_to(bearing)
-    _say(_greeting(w), lang, _home())    # Welcome at home greets who waves aloud, alone too (owner, 2026-12-09)
-    _up(route)
-    for _ in range(GREET_SWINGS):        # even if they stopped while the arm went up
-        _swing()
+    _say(_greeting(w), lang, _home())    # Welcome at home greets who waves aloud, alone too (owner, 2026-12-09); said
+    _up(route)                           # in the background while the arm goes up and swings
+    n = 0
+    while n < GREET_SWINGS or _talking() and n < TALK_SWINGS_MAX:   # even if they stopped while the arm went up;
+        _swing()                                                     # on while the greeting is said
+        n += 1
     w = _waver()
     _face(w[0] if w else bearing)
     return True
@@ -759,9 +769,11 @@ def _keep_alive_wave():
 
 
 def _idle_swings(allowed=None):
-    """IDLE_SWINGS swings of the held hand; someone waving back (greeted as always, step) or talking to Lumi (the hand
-    stays up, still) ends them."""
-    for _ in range(IDLE_SWINGS):
+    """IDLE_SWINGS swings of the held hand, more while a hello or goodbye is still said (_talking, TALK_SWINGS_MAX at
+    most); someone waving back (greeted as always, step) or talking to Lumi (the hand stays up, still) ends them."""
+    n = 0
+    while n < IDLE_SWINGS or _talking() and n < TALK_SWINGS_MAX:   # on while a hello or goodbye is said
+        n += 1
         if _waver():
             log("idle wave: someone waves back")
             _st["last_wave"] = 0.0
@@ -958,7 +970,8 @@ def step(now):
         _back_to_start(now)
     if (e := _door_exit(now)) is not None and _home() and _bye(_lang(), now):
         log(f"Welcome: someone left through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: goodbye")   # said at once,
-        st["bye"] = (e[0], now)          # they are out of hearing in a second or two; the swings when the hand is held
+        st["bye"] = (e[0], now)          # they are out of hearing in a second or two; the swings when the hand is held,
+        st["held_at"] = 0.0              # in this same step: while the goodbye is said
     w = _waver()
     new = bool(w) and now - st["last_wave"] > NEW_WAVE_S
     if new:
