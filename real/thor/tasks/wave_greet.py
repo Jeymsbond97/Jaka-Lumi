@@ -133,7 +133,8 @@ FACING_LOOKS = 2             # looks in a row a person faces Lumi (nose and both
 AWAY_M = 0.3                 # m further than the nearest Lumi saw them: walking away, not greeted (estimate; the depth of a
                              # person +-0.2 m)
 GREET_SWINGS = 3             # swings at least for someone who starts waving, more while they go on (owner: one too few)
-TALK_SWINGS_MAX = 4 * GREET_SWINGS   # swings at most while a greeting's sentence is still being said (as answer_waver)
+TALK_SWINGS_MAX = 4 * GREET_SWINGS   # swings at most while a greeting's sentence is still being said (as answer_waver),
+                                     # more for a longer one (_talk_swings)
 IDLE_CLEAR_M = 0.8           # m; nobody this near in either camera when such a wave starts (one coming closer while the
                              # arm goes up still stops it: _too_close); owner 2026-11-16 (was 1.0): the hand is already
                              # up in wave_start before drives and waves, so it does not sweep into someone in front
@@ -706,6 +707,13 @@ def invite(now=None):
     return {"until": 0.0, "bearing_deg": None}
 
 
+def _talk_swings(now=None):
+    """Swings at most while the sentence is said: TALK_SWINGS_MAX, more for a sentence the voice takes longer over
+    (_spoke["until"], door_lines.speech_s): the wave never ends before the speech (owner, 2026-12-11)."""
+    left = _spoke["until"] - (time.time() if now is None else now)
+    return max(TALK_SWINGS_MAX, math.ceil(left / SWING_S) + 1)
+
+
 def _talking():
     """A greeting's sentence is being said now (_say): the swings go on until it ends (owner, 2026-12-11: Lumi talks
     while it waves, at the same time)."""
@@ -881,7 +889,8 @@ def _greet(w, lang):
     _say(_greeting(w), lang, _home(), bearing)   # Welcome at home greets who waves aloud, alone too (owner, 2026-12-09); said
     _up(route)                           # in the background while the arm goes up and swings
     n = 0
-    while n < GREET_SWINGS or _talking() and n < TALK_SWINGS_MAX:   # even if they stopped while the arm went up;
+    most = _talk_swings()
+    while n < GREET_SWINGS or _talking() and n < most:              # even if they stopped while the arm went up;
         _swing()                                                     # on while the greeting is said
         n += 1
     w = _waver()
@@ -1028,8 +1037,8 @@ def _keep_alive_wave():
 def _idle_swings(allowed=None):
     """IDLE_SWINGS swings of the held hand, more while a hello or goodbye is still said (_talking, TALK_SWINGS_MAX at
     most); someone waving back (greeted as always, step) or talking to Lumi (the hand stays up, still) ends them."""
-    n = 0
-    while n < IDLE_SWINGS or _talking() and n < TALK_SWINGS_MAX:   # on while a hello or goodbye is said
+    n, most = 0, _talk_swings()
+    while n < IDLE_SWINGS or _talking() and n < most:              # on while a hello or goodbye is said
         n += 1
         if _waver():
             log("idle wave: someone waves back")

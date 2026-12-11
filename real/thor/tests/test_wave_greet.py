@@ -1055,6 +1055,19 @@ assert len(locked) == g.TALK_SWINGS_MAX, locked
 speech.set()
 while g._speaking.locked():
     time.sleep(0.01)
+speech.clear()                                      # a sentence the voice takes long over (estimated from its
+locked.clear()                                      # syllables): the swings last as long, never ending before it
+real_rate, g.door_lines.SYLLABLES_PER_S = g.door_lines.SYLLABLES_PER_S, 1.0
+held_at_home()
+arrive("in", 9995.0, -20.0, 2.5)
+g._tick(9995.5)
+est = g.door_lines.speech_s(spoke[-1]) + g.SYNTH_S
+assert g.TALK_SWINGS_MAX < len(locked) <= math.ceil(est / g.SWING_S) + 1 and est > g.TALK_SWINGS_MAX * g.SWING_S, \
+    (len(locked), est)
+g.door_lines.SYLLABLES_PER_S = real_rate
+speech.set()
+while g._speaking.locked():
+    time.sleep(0.01)
 mouth.say, g._bg, motion.move_path = real_mouth3, real_bg3, real_mp3
 g._say = lambda lines, lang, always=False, bearing=None: said.append(lines[0][lang])
 
