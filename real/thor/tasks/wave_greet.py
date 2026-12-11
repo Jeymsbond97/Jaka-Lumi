@@ -86,12 +86,15 @@ DOOR_TRACK_S = 1.5           # s a person may be missed by a camera and still be
 DOOR_SAME_S = 3.0            # s after someone came in that others coming in are the same arrival: one hello for a
                              # group, and one for the two cameras seeing the same person (estimate)
 DOOR_FRESH_S = 6.0           # s an arrival waits for its hello (the swings for someone else take ~5 s), then it is late
-DOOR_LEAVE_M = 0.1           # m inside the door line at most that someone from the room (DOOR_IN_M inside before)
-                             # reaches, within the door: they are leaving. At the line and not at DOOR_OUT_M, so that
-                             # someone who walks to the door and stands there inside is not leaving; 0.8 m from
-                             # DOOR_IN_M, 4x the depth's +-0.2 m, so an arrival is not a leave (estimate, to tune live)
-DOOR_LEAVE_S = 4.0           # s at most from DOOR_IN_M inside to the doorway (DOOR_OUT_M) where a camera loses them for
-                             # that to be a leave: the door or its frosted band hid them (estimate, to tune live)
+DOOR_CROSS_M = 0.3           # m outside the door line, within the door, that someone from the room (DOOR_IN_M inside
+                             # before) is seen at: they went out, a goodbye (owner, 2026-12-11: only who leaves through
+                             # the door, never who walks about inside, also close to the glass: the depth is +-0.2 m)
+DOOR_LEAVE_M = 0.05          # m inside the door line at most where someone from the room was last seen, within the
+                             # door, when a camera loses them: on the line, the door or its frosted band hid them on
+                             # the way out. Not someone lost inside the room, nearer the door or not (the frame's edge,
+                             # the head turning away: they got goodbyes, 2026-12-11)
+DOOR_LEAVE_S = 4.0           # s at most from DOOR_IN_M inside to where a camera loses them for that to be a leave
+                             # (estimate, to tune live)
 DOOR_BYE_SAME_S = 6.0        # s after a goodbye without a second one: a group leaving together, the two cameras seeing
                              # the same person, and someone who says goodbye and then walks out (estimate, to tune live)
 DOOR_BYE_FRESH_S = 3.0       # s a leave waits for its goodbye (swings for someone else run), then they are gone and
@@ -345,9 +348,10 @@ def _door_look(cam, spots, now):
     followed from look to look (the nearest spot within DOOR_TRACK_M). Someone first seen in the doorway or behind the
     glass who is DOOR_IN_M inside within DOOR_ENTER_S of the doorway came in (_door_in, once per DOOR_SAME_S).
     Someone first seen inside the room never does: people leaving, or walking past the door inside.
-    Someone who was DOOR_IN_M inside (seen there first, or come in) and reaches DOOR_LEAVE_M within the door leaves
-    (_door_left), also when the camera loses them in the doorway at most DOOR_LEAVE_S after they were that far inside;
-    not someone who stays in the doorway inside, walks past the door inside or was only ever seen outside."""
+    Someone who was DOOR_IN_M inside (seen there first, or come in) and is seen DOOR_CROSS_M outside the line within
+    the door leaves (_door_left), also when the camera loses them on the line (DOOR_LEAVE_M) at most DOOR_LEAVE_S after
+    they were that far inside; never someone who walks about inside (to the door and back, along the glass, out of the
+    frame), stays in the doorway inside or was only ever seen outside."""
     if DOOR is None:
         return
     (ax, ay), (bx, by) = DOOR
@@ -356,8 +360,8 @@ def _door_look(cam, spots, now):
     for k in _door_tracks[cam]:
         if now - k["t"] < DOOR_TRACK_S:
             tracks.append(k)
-        elif k["at_door"] and k["room_t"] and k["t"] - k["room_t"] <= DOOR_LEAVE_S:
-            _door_left(k, now)                   # last seen in the doorway on the way out: the door hides them
+        elif k["at_door"] and k["room_t"] and k.get("s", 1.0) <= DOOR_LEAVE_M and k["t"] - k["room_t"] <= DOOR_LEAVE_S:
+            _door_left(k, now)                   # last seen on the door line on the way out: the door hides them
     free = list(tracks)
     for bearing, d, spot in spots:
         s, along = _door_side(spot)
@@ -365,16 +369,16 @@ def _door_look(cam, spots, now):
         k = min(free, key=lambda k: math.dist(k["spot"], spot), default=None)
         if k is None or math.dist(k["spot"], spot) > DOOR_TRACK_M:
             tracks.append({"spot": spot, "t": now, "from_door": at_door, "door_t": now if at_door else 0.0,
-                           "in": False, "at_door": at_door, "bearing": bearing, "d": d,
+                           "in": False, "at_door": at_door, "bearing": bearing, "d": d, "s": s,
                            "room_t": now if s >= DOOR_IN_M else 0.0})    # room_t: last DOOR_IN_M inside (0: never)
             continue
         free.remove(k)
-        k.update(spot=spot, t=now, at_door=at_door, bearing=bearing, d=d)
+        k.update(spot=spot, t=now, at_door=at_door, bearing=bearing, d=d, s=s)
         if s >= DOOR_IN_M:
             k["room_t"] = now
         if at_door:
             k["door_t"] = now
-            if k["room_t"] and s <= DOOR_LEAVE_M:
+            if k["room_t"] and s <= -DOOR_CROSS_M:  # out through the door: a goodbye; never for anyone inside
                 _door_left(k, now)
         elif k["from_door"] and not k["in"] and s >= DOOR_IN_M and now - k["door_t"] <= DOOR_ENTER_S:
             k["in"] = True

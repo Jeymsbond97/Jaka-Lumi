@@ -352,7 +352,8 @@ assert not came_in(t) and not g._behind_door(door_spot(-1.5))
 g.DOOR = ((0.84, 3.63), (1.94, 1.61))
 
 
-# who leaves through the door (owner, 2026-12-09): from DOOR_IN_M inside to the door line, or lost in the doorway
+# who leaves through the door (owner, 2026-12-09; 2026-12-11: only who crosses the door line, never who walks about
+# inside): from DOOR_IN_M inside to DOOR_CROSS_M outside within the door, or lost on the line
 def left(now):
     return g._door_exit(now) is not None
 
@@ -371,10 +372,20 @@ t = walk([(-0.2, 2.0), (0.2, 2.0), (0.6, 2.0), (1.0, 2.0)], 7400.0)     # walkin
 assert not left(t)
 t = walk([-1.0, -1.0, -0.9, -1.1, -1.0, 0.0, -0.1, 0.1, -1.0], 7500.0)  # walking past outside, along the glass too
 assert not left(t)
-t = walk([2.0, 1.5, 1.0, 0.6, 0.3], 7600.0)                             # out, and the camera loses them in the doorway
+t = walk([2.0, 1.5, 1.0, 0.6, 0.3, 0.0], 7600.0)                        # out, and the camera loses them on the line
 assert not left(t)                                                      # (the door hides them): a leave once the
 g._door_look("head", [], t + g.DOOR_TRACK_S)                            # track ends
 assert left(t + g.DOOR_TRACK_S)
+t = walk([2.0, 1.5, 1.0, 0.6, 0.3], 7650.0)                             # lost inside, near the door (the frame's
+g._door_look("head", [], t + g.DOOR_TRACK_S)                            # edge, the head turning away): no goodbye
+assert not left(t + g.DOOR_TRACK_S)
+for i, path in enumerate(([2.0, 1.0, 0.3, 0.1, 0.0, 0.1, 0.3, 1.0, 2.0] * 3,                # back and forth inside, to
+                          [1.0, 0.2, 0.05, -0.1, 0.1, 0.2, 0.0, -0.15, 0.2, 0.6, 1.0],     # the glass, the depth
+                          [(-1.5, 2.0), (-0.9, 2.0), (-0.3, 2.0), (0.3, 2.0), (0.9, 1.8)],   # unsteady there; across
+                          [2.0, 1.5, 1.0, 1.5, 2.0, 1.5, 1.0, 0.5, 1.0])):                 # the room: never a leave
+    t = walk(path, 7660.0 + 20 * i)
+    g._door_look("head", [], t + g.DOOR_TRACK_S)
+    assert not left(t + g.DOOR_TRACK_S), path
 t = walk([1.5, 1.0, 0.5] + [0.4] * 30, 7700.0)                          # lost after standing in the doorway longer
 g._door_look("head", [], t + g.DOOR_TRACK_S)                            # than DOOR_LEAVE_S (someone stepped in front
 assert not left(t + g.DOOR_TRACK_S)                                     # of them): no leave
@@ -384,7 +395,7 @@ assert not left(t + g.DOOR_TRACK_S)
 g._door_tracks["head"] = []                                             # two leave together, 1 m apart: one goodbye
 for i, p in enumerate([2.0, 1.5, 1.0, 0.5, 0.0, -0.5, -1.0, -1.5, -2.0]):
     g._door_look("head", [(0.0, 3.0, door_spot(p)), (0.0, 3.0, door_spot(p + 1.0))], 7900.0 + i * 0.2)
-assert g._door_out["t"] == 7900.0 + 4 * 0.2 and left(7902.0) and not left(7902.0), g._door_out
+assert g._door_out["t"] == 7900.0 + 5 * 0.2 and left(7902.0) and not left(7902.0), g._door_out
 t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5], 8000.0)                       # two cameras, one person: one goodbye
 t = walk([2.0, 1.5, 1.0, 0.5, 0.0, -0.5], 8000.2, cam="torso")
 assert left(t) and not left(t)
