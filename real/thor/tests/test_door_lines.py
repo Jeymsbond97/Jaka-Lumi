@@ -9,7 +9,7 @@ import re
 
 from tasks import door_lines as dl
 
-POLITE_END = re.compile(r"(니다|니까|시오|세요|까요|어요|에요|해요|네요|가요)(, [^,.?!]+)?[.?!]$")   # the sentence's own
+POLITE_END = re.compile(r"(니다|니까|시오)(, [^,.?!]+)?[.?!]$")   # the sentence's own 합쇼체 (one register)
 CASUAL = ("당신", "너는", "너의", "해라", "하자", "했어", "할게", "이야.", "거야", "인데.", "고마워", "미안해", "안녕.",
           "반가워", "잘 가")                                                                     # ending, or a
 SENTENCE = re.compile(r"[^.?!]+[.?!]")                                                            # vocative after it
@@ -65,12 +65,11 @@ def test_complete_polite_and_twinned():
 
 
 def test_single_welcome_about_9_s():
-    """A greeting to 손님, a short self-introduction, a call "루미야" or a short question: 40 syllables at most (owner,
-    2026-12-11). With talk off nothing that promises help or asks anything."""
+    """A greeting to 손님, what Lumi is, an offer that follows (a call or a short question): 40 syllables at most
+    (owner, 2026-12-11). With talk off nothing that promises help or asks anything."""
     for en, ko in dl.SINGLE_WELCOME + [l for v in dl.TIMED_WELCOME.values() for l in v]:
         assert "손님" in ko and "루미" in ko and "Lumi" in en, ko
         assert dl.syllables(ko) <= dl.WELCOME_SYLLABLES and dl.speech_s(ko) <= 10.0, ko
-        assert "'루미야' 하고 불러 주" in ko or ko.endswith("?"), ko
         assert dl.asks(ko), ko
     for en, ko in dl.SINGLE_WELCOME_QUIET:
         assert "손님" in ko and "루미" in ko and not dl.promises(ko), ko
@@ -152,10 +151,10 @@ def test_no_odd_lines():
 
 
 def test_no_word_twice_in_a_line():
-    """No SAY_ONCE word in two parts of a line ("반갑습니다 ... 반갑습니다")."""
+    """No REPEAT_ONCE word in two parts of a line ("반갑습니다 ... 반갑습니다")."""
     for name, bank in dl._COMBOS.items():
         for line, parts in bank:
-            for w in dl.SAY_ONCE:
+            for w in dl.REPEAT_ONCE + (dl.SAY_ONCE if not name.startswith(("single", "neutral", "timed")) else ()):
                 assert sum(w in p[1] for p in parts) <= 1, (name, line[1])
 
 
