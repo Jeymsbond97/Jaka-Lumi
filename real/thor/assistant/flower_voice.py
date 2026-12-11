@@ -282,6 +282,16 @@ def read(text, running=False, phase="", context=False, llm=True, ask=None):
     return Reading(None, "none", 0.0)
 
 
+AGAIN_YES = re.compile(r"^\W*(?:(?:네|예|응|어|그래요?|좋아요?)\W*)*(?:주세요|줘|줘요|주십시오|주실래요|다시 ?(?:주세요|줘|줘요)|"
+                       r"부탁(?:해요|해|합니다|드려요|드립니다)|네|예|응|좋아요|좋아|그래요|그래|yes|yeah|sure|please|"
+                       r"(?:yes,? )?(?:again|please))\W*$", re.I)
+
+
+def again_yes(text):
+    """A yes to the skill's "다시 드릴까요?" ("네", "주세요", "네 다시 주세요"), not a no."""
+    return bool(AGAIN_YES.match(text or "")) and not NO_ANSWER.match(text or "")
+
+
 def yes(text):
     return bool(YES.match(text or "")) and not NO_ANSWER.match(text or "")
 

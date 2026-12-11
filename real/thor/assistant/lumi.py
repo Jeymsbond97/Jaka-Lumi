@@ -2576,6 +2576,9 @@ class Lumi:
                 self.fetch_say(*fv.SAY["no"])
                 self.keep_listening()
                 return True
+        if running and phase == "put_down" and fv.again_yes(text):   # the skill asked "다시 드릴까요?" (the guest put
+            log(f"  flower voice: {text!r} -> repick (a yes to the skill's question)")   # the rose down): a yes picks again
+            return self.flower_do("repick", running, phase)
         if flower.is_thanks(text) and running and phase in fv.OFFERING and not fv.DECLINE.fullmatch(fv.norm(text)):
             r = _api("/skills/flower/heard", {"text": text}) or {}
             log(f"  flower: thank you while offering: {r}")
@@ -3274,7 +3277,12 @@ class Lumi:
                 getattr(self, "reached_at", 0.0):
             return True
         if flower_running():
+            from assistant import flower_voice as fv
             from manipulation import flower
+            if fv.again_yes(text):                         # the answer to the skill's "다시 드릴까요?" needs no name
+                st = _api("/skills/state", timeout=1.0) or {}
+                if st.get("skill") == "flower" and (st.get("flower") or {}).get("phase") == "put_down":
+                    return True
             return bool(flower.is_thanks(text))
         return False
 
