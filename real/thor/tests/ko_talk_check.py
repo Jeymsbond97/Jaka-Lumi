@@ -20,6 +20,18 @@ POLITE_END = re.compile(r"(?:요|니다|니까|까요|죠|세요|십시오|습�
 BAD_NAME = re.compile(r"컷션|커션|컷시온|커치션")
 
 
+def _flat(t):
+    return re.sub(r"[\s?!.,~]+", "", t or "").lower()
+
+
+def bank_texts():
+    """Every wording the fast lanes hold (quick answers and the intent bank), flattened: a case found here is not
+    unseen, it is scored apart ("unseen")."""
+    from assistant import intent_bank
+    out = {_flat(t) for texts, _ in quick_answers.KINDS.values() for t in texts}
+    return out | {_flat(t) for texts in intent_bank.KINDS.values() for t in texts}
+
+
 def way(text, marks, b):
     """(way, data) without the LLM: ("action:<x>", data) / ("quick:<kind>", answer) / ("talk", None)."""
     kind, data = lumi.route(text, marks, b)
@@ -43,6 +55,7 @@ def main():
     marks = markers()
     b = brain.Brain()
     rows, t_fast, t_llm = [], [], []
+    known = bank_texts()
     for words, expect, must in (CASES2 if "--set2" in sys.argv else CASES):
         t0 = time.perf_counter()
         got, data = way(words, marks, b)
@@ -60,13 +73,16 @@ def main():
         polite = bool(POLITE_END.search(reply)) if checked and re.search(r"[가-힣]", reply) else None
         name_ok = not BAD_NAME.search(reply or "")
         rows.append(dict(words=words, expect=expect, got=got, reply=reply, way_ok=way_ok, answer_ok=ans_ok,
+                         unseen=_flat(words) not in known,
                          polite=polite, name_ok=name_ok))
     n = len(rows)
     out = {"cases": n, "way_right": sum(r["way_ok"] for r in rows),
            "answers_checked": sum(r["answer_ok"] is not None for r in rows),
            "answers_right": sum(bool(r["answer_ok"]) for r in rows),
-           "both_right": sum(r["way_ok"] and r["answer_ok"] is not False and (r["answer_ok"] or not use_llm or r["expect"].startswith("action"))
-                             for r in rows),
+           "unseen_cases": sum(r["unseen"] for r in rows),
+           "unseen_way_right": sum(r["way_ok"] for r in rows if r["unseen"]),
+           "right_overall": sum(r["way_ok"] and r["answer_ok"] is not False for r in rows),
+           "unseen_right_overall": sum(r["way_ok"] and r["answer_ok"] is not False for r in rows if r["unseen"]),
            "polite_of_korean": f"{sum(bool(r['polite']) for r in rows)}/{sum(r['polite'] is not None for r in rows)}",
            "wrong_company_spelling": sum(not r["name_ok"] for r in rows),
            "fast_ms_median": round(sorted(t_fast)[n // 2] * 1000, 1),
