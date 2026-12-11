@@ -728,6 +728,14 @@ def safe(fn, *args, default=None):
 
 NOISE_WORDS = re.compile(r"\W*(?:u+m+|h?m+|uh+|ah+|oh+|ahem|a?choo|cough|boom|beep|ding|bang|pop|knock|음+|어+|아+|크?흠+|큼+|"
                          r"콜록\S*|에?[취츄]|엣취)\W*", re.I)   # whisper for room sounds
+FILLER = re.compile(r"\W*(?:(?:okay|ok|oh|uh|um|wow|whoa|yeah|yep|yes|no|nope|hmm|huh|ah|eh|mm|right|alright|well|so|"
+                    r"come|go|this evening|네|예|응|어|음|와|오|아|흠)\W*){1,2}", re.I)
+# ^ what the mic makes of noise in the room ("Okay.", "Wow.", "This evening.", "Come."): answered, it was "Impressive,
+#   right?" with nobody talking to Lumi (owner, 2026-12-11)
+YES_NO = re.compile(r"\W*(?:yes|yeah|yep|no|nope|okay|ok|네|예|응|아니요|아뇨)\W*", re.I)
+SHORT_WORDS = 2                    # this many words or fewer heard unclearly: no reply, no "say it again"
+EN_SWITCH_WORDS = 3                # English words of a sentence that switches the talk from Korean to English
+EN_SWITCH_PROB = 0.6               # whisper's language probability it needs, when it gives one
 _doa_fit = threading.Lock()        # one sound-direction refit at a time
 
 class Track:
@@ -1815,7 +1823,7 @@ class Lumi:
         ok = ears.understood()
         log(f"  answer: {text!r} [{ears.last_stt.get('language')}, confidence {ears.last_stt.get('logprob')}]")
         if ok:
-            self.lang = ears.heard_lang(self.lang)
+            self.lang = self.heard_lang(text)              # "Yes." alone does not turn a Korean talk English
         return text, ok
 
     def fetch_request(self, text):
@@ -3086,6 +3094,9 @@ class Lumi:
         if text and NOISE_WORDS.fullmatch(text.strip()):     # a cough, a beep, "um": not worth "say it again"
             log(f"  ignored a sound: {text!r}")
             text = None
+        if text and (why := self.not_to_me(text)):
+            log(f"  ignored {text!r}: {why}")
+            text = None
         if not text and self.closing_pending and time.time() - self.closing_pending > CLOSING_WAIT_S:
             from tasks import follow                       # following: "okay" was to the follow, no goodbye
             here = (self.current is not None or self.vision is None or self.vision.anyone_near()) and not follow.running()
@@ -3108,6 +3119,35 @@ class Lumi:
             self.asked_go_on = True                        # answered while halted for them: may I go on?
             self.fetch_say("Can I go on with my task?", "하던 일 계속해도 될까요?")
         return True
+
+    def not_to_me(self, text):
+        """Why heard words in a talk get no reply, or None: a filler or an interjection ("Okay.", "Wow.") unless it
+        answers Lumi's own question, or two words or fewer heard unclearly. A call, a stop or an order always counts.
+        (owner, 2026-12-11: Lumi answers only real speech to it, never "I didn't understand" to noise.)"""
+        if WAKE.search(text) or stop_order(text, self.markers) or brain_mod.intent(text, self.markers):
+            return None
+        history = getattr(getattr(self, "brain", None), "history", None) or []
+        last = history[-1][1] if history else ""
+        if FILLER.fullmatch(text) and not (YES_NO.fullmatch(text) and last.rstrip().endswith("?")):
+            return "a filler, not said to me"
+        if len(text.split()) <= SHORT_WORDS and not ears.heard_clearly() and not own_command(text, last):
+            return "short and unclear"
+        return None
+
+    def heard_lang(self, text):
+        """The language to talk in after `text`: Korean is the default; English only after a real English sentence
+        (EN_SWITCH_WORDS words or more, whisper sure enough of it), never one or two words or a filler ("Wow.",
+        "Okay." from noise turned the talk English, owner 2026-12-11)."""
+        lang = ears.heard_lang(mouth.lang_of(text))
+        if lang != "en" or self.lang == "en":
+            return lang
+        words = re.findall(r"[A-Za-z']+", text)
+        prob = ears.last_stt.get("lang_prob")
+        sure = prob is None or prob >= EN_SWITCH_PROB
+        if sure and len(words) >= EN_SWITCH_WORDS and not FILLER.fullmatch(text):   # one or two words never
+            return "en"
+        log(f"  {text!r}: not a real English sentence, the talk stays in Korean")
+        return self.lang
 
     def _doa_sample(self, mics, true_deg, ref=None):
         try:
@@ -3524,7 +3564,7 @@ class Lumi:
         if not part and self.chain_busy() and not brain_mod.is_backchannel(text):
             log("  chain: new words, the rest is not done")
             self.chain_stop.set()
-        self.lang = ears.heard_lang(mouth.lang_of(text))   # answer in the language just spoken
+        self.lang = self.heard_lang(text)                  # answer in the language just spoken (English: a sentence)
         brain_mod.FORCED_LANG["lang"] = self.lang
         self.heard = text                                  # what the person said, for a fetch the LLM recognised
         log(f"visitor #{self.current.id if self.current else 'voice'}: {text}  "
@@ -3831,7 +3871,7 @@ class Lumi:
                 log(f"  heard {text!r} (no wake word)")
             return False
         rest = re.sub(r"^(?:야|아)(?![가-힣])", "", text[m.end():]).strip(" ,.!?")   # "루미야, 뭐 보여?"
-        lang = ears.heard_lang("ko" if re.search(r"[가-힣]", text) else "en")
+        lang = self.heard_lang(rest) if rest else self.lang   # a bare "Lumi." is no English sentence: Korean stays
         self.lang = lang
         cal = doa.load_calib()
         ang, conf, raw = doa.estimate(u.mics, cal, doa.clip_ref(u))   # with the clip mic: its wearer's voice
@@ -3991,10 +4031,10 @@ class Lumi:
         log(f"COME to person #{track.id} at {track.distance:.2f} m {track.angle:+.0f} deg -> map ({px:.2f}, {py:.2f}),"
             f" goal {goal}")
         if goal == "close":
-            mouth.say("I'm right here.")
+            self.fetch_say("I'm right here.", "저 여기 있습니다.")
             return
         if goal is None:
-            mouth.say("Sorry, I can't get closer from here.")
+            self.fetch_say("Sorry, I can't get closer from here.", "죄송합니다, 여기서는 더 가까이 갈 수 없습니다.")
             return
         if not waist_home("coming to a person", fold=True):         # every drive starts with the waist at the front
             mouth.say(WAIST_BACK_SAY[0 if self.lang == "en" else 1])
@@ -4002,7 +4042,7 @@ class Lumi:
         ok, msg = safe(agv.go_point, *goal, default=(False, "error"))
         if not ok:
             log(f"  base refused: {msg}")
-            mouth.say("Sorry, I can't get closer from here.")
+            self.fetch_say("Sorry, I can't get closer from here.", "죄송합니다, 여기서는 더 가까이 갈 수 없습니다.")
             return
         if say:
             threading.Thread(target=mouth.say, args=("Okay, I'm coming." if self.lang == "en" else "네, 갈게요.",),

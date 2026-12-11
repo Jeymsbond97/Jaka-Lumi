@@ -3314,7 +3314,8 @@ class Brain:
         try:
             out = json.loads(_chat(messages, RESPONSE_SCHEMA))
         except (json.JSONDecodeError, KeyError):
-            out = {"action": "none", "target": "", "say": "Sorry, could you say that again?"}
+            out = {"action": "none", "target": "", "say": "Sorry, could you say that again?" if
+                   language(text) == "English" else "죄송합니다, 다시 한번 말씀해 주시겠습니까?"}
         if out.get("action") == "go_to" and out.get("target") not in markers:
             out["action"] = "none"
         if re.search(r"\b(bye|goodbye|(?<!can't )(?<!cant )(?<!cannot )(?<!not )(?<!to )see you|good night|i have to go|i'?m leaving)\b|안녕히|잘 ?가|잘 ?있어|"
