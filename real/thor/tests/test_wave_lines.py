@@ -101,6 +101,27 @@ def test_morning_never_evening():
         assert w.door_line(t, rng) not in other
 
 
+PART_HOURS = ((re.compile(r"morning|아침|오전", re.I), range(5, 12)),
+              (re.compile(r"lunch|점심", re.I), range(11, 14)),
+              (re.compile(r"afternoon|오후", re.I), range(12, 18)),
+              (re.compile(r"evening|night|tonight|저녁|밤", re.I), [*range(17, 24), *range(0, 5)]))
+
+
+def test_every_hour_the_right_part_of_the_day():
+    """Every hour 0-23: no line picked names a part of the day other than the clock's ("Good afternoon!" was heard at
+    10:50, owner 2026-12-11), in English or in Korean."""
+    for hour in range(24):
+        t = time.mktime((2026, 12, 11, hour, 20, 0, 0, 0, -1))
+        rng = random.Random(hour)
+        for _ in range(400):
+            for text in w.door_line(t, rng):
+                for words, hours in PART_HOURS:
+                    assert not words.search(text) or hour in hours, (hour, text)
+        for bank in ("ROOM", "INTRO", "GREET", "LONG", "BYE", "ASKED"):   # the untimed picks of wave_greet
+            for pair in getattr(w, bank):
+                assert not any(words.search(x) for x in pair for words, _ in PART_HOURS), (bank, pair)
+
+
 def test_no_repeat():
     rng = random.Random(1)
     said = [w.door_line(rng=rng) for _ in range(500)]
