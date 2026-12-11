@@ -940,9 +940,9 @@ if DATA.exists():
         w, n, hit, k = waving.Watcher(), 0, 0, 3 / 10
         for line in open(DATA / f"{name}.jsonl"):
             d = json.loads(line)
-            g = cv2.imread(str(DATA / name / f"{d['n']:04d}.jpg"), cv2.IMREAD_GRAYSCALE)
-            far = np.full_like(g, 128)
-            small = cv2.resize(g, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+            gray = cv2.imread(str(DATA / name / f"{d['n']:04d}.jpg"), cv2.IMREAD_GRAYSCALE)
+            far = np.full_like(gray, 128)
+            small = cv2.resize(gray, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
             far[:small.shape[0], :small.shape[1]] = small
             n += 1
             hit += any(v for _, v in w.update(d["t"], far, [{**p, "kp": np.array(p["kp"]) * [k, k, 1]}
