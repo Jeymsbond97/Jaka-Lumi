@@ -247,12 +247,14 @@ run(691.5, 700.0)
 assert done == ["up route"], done                       # held up, still: nobody new, keep alive not allowed
 g._home = lambda: True
 person, marked = {"p": (25.0, 3.0, None, None)}, []
-real_new, real_mark = g._new_passer, g._mark_passed
-g._new_passer = lambda now=None: person["p"]
-g._mark_passed = lambda now=None: marked.append(1) or person.update(p=None)
+real_new, real_mark, real_room = g._new_passer, g._mark_passed, g._room_person
+g._room_person = lambda now=None: person["p"]      # someone in the room comes toward Lumi: a hello from the room bank
+g._mark_passed = lambda now=None: marked.append(1) or person.update(p=None)   # (never the door's), with the swings
 done.clear()
 run(701.0, 702.0)
-assert done[0] == "head +25" and done.count("swing") == g.IDLE_SWINGS and marked == [1] and said == [], done
+assert done[0] == "head +25" and done.count("swing") == g.IDLE_SWINGS and marked == [1], done
+assert len(said) == 1 and said[0] in [ko for _, ko in g.wave_lines.ROOM], said
+said.clear()
 done.clear()
 run(702.5, 710.0)
 assert "swing" not in done, done                        # the same person: not again
@@ -284,7 +286,42 @@ g._idle = g._home = lambda: True
 run(1200.0, 1300.0)
 assert done == [], done
 g._welcome, g._home, g._idle, g._rest_arm = (lambda: False), (lambda: False), (lambda: False), g.arm_route.rest_pose
-g._new_passer, g._mark_passed, g._nearest_any = real_new, real_mark, real_any
+g._new_passer, g._mark_passed, g._nearest_any, g._room_person = real_new, real_mark, real_any, real_room
+
+# who is greeted in the room (owner, 2026-12-11): only someone facing Lumi (nose, eyes, the shoulders seen from the
+# front) FACING_LOOKS looks in a row, and not walking away; never a back, never twice while in view
+import numpy as np                                  # noqa: E402
+front, back = np.zeros((17, 3)), np.zeros((17, 3))
+for name, xy in (("nose", (640, 200)), ("left_eye", (650, 190)), ("right_eye", (630, 190)),
+                 ("left_shoulder", (700, 320)), ("right_shoulder", (580, 320))):
+    front[g.pose.K[name]] = (*xy, 1.0)
+for name, xy in (("left_shoulder", (580, 320)), ("right_shoulder", (700, 320))):   # seen from behind: no face, the
+    back[g.pose.K[name]] = (*xy, 1.0)                                               # shoulders the other way round
+assert g._facing(front) and not g._facing(back)
+
+
+def room_walk(path, faces, t0, cam="head"):
+    """Someone at `path` [(right, ahead) m] facing or not at each look: whether they count as coming, per look."""
+    g._room_tracks[cam] = []
+    return [g._room_look(cam, [(spot, math.hypot(*spot), f)], t0 + i * 0.2)[0] for i, (spot, f) in
+            enumerate(zip(path, faces))]
+
+
+toward = [(0.5, 4.0), (0.5, 3.6), (0.4, 3.2), (0.4, 2.8), (0.3, 2.4)]
+assert room_walk(toward, [True] * 5, 100.0) == [False, True, True, True, True]          # comes toward Lumi
+assert not any(room_walk(toward, [False] * 5, 110.0))                                    # walks backward / back turned
+assert not any(room_walk(toward[::-1], [False] * 5, 120.0))                              # walks away, back turned
+assert room_walk(toward[::-1], [True] * 5, 130.0)[-1] is False                           # walks away facing (looking
+across = [(-2.0, 3.0), (-1.4, 3.0), (-0.8, 3.0), (-0.2, 3.0), (0.4, 3.0), (1.0, 3.0)]   # back): no
+assert not any(room_walk(across, [False] * 6, 140.0))                                    # walks past, in profile
+g._seen["head"].update(t=200.0, people=[(10.0, 2.5, A, None, False, True), (-5.0, 2.0, B, None, False, False)])
+g._seen["torso"].update(t=0.0, people=[])
+g._passed.known = []
+assert g._room_person(200.0)[0] == 10.0             # the one coming, not the nearer one walking away
+g._mark_passed(200.0)
+assert g._room_person(200.1) is None                # greeted once while in view
+g._seen["head"].update(t=0.0, people=[])
+g._passed.known = []
 
 # the door (owner, 2026-12-09): where people stand, who is behind the glass, who came in
 real_door, g.DOOR = g.DOOR, ((0.84, 3.63), (1.94, 1.61))
@@ -915,5 +952,16 @@ if DATA.exists():
     assert not any(any(w) for t, w in r if t - r[0][0] > 8.5)
 else:
     print("(no recordings here: detector not checked)")
+
+# every greeting says in the log what was said, or why nothing was (owner, 2026-12-11: waves with no words)
+logs, real_log, real_talk, real_msay, fake_say = [], g.log, g._talk, mouth.say, g._say
+g.log, mouth.say = (lambda *a: logs.append(" ".join(map(str, a)))), (lambda *a, **k: None)
+g._talk, g._say = (lambda: False), real_say
+assert g._say(g.wave_lines.ROOM, 1, True) and logs[-1][len("said: '"):-1] in [ko for _, ko in g.wave_lines.ROOM], logs
+assert not g._say(g.wave_lines.LONG, 1) and logs[-1].startswith("skipped: ") and "talk is off" in logs[-1], logs
+g._speaking.acquire()
+assert not g._say(g.wave_lines.ROOM, 1, True) and "still saying" in logs[-1], logs
+g._speaking.release()
+g.log, g._talk, mouth.say, g._say = real_log, real_talk, real_msay, fake_say
 
 print("wave greeting: ok")

@@ -103,6 +103,10 @@ HEAD_CAM_H_M = 1.38          # m above the floor of the head camera, the lift do
 FACE_H_M = 1.6               # m above the floor of a standing adult's face (estimate)
 HEAD_BACK_GONE_S = 3.0       # s after the head turned to someone at home before it may go back to the door because
                              # nobody is in view any more (else after HOLD_S)
+FACING_LOOKS = 2             # looks in a row a person faces Lumi (nose and both eyes seen, the shoulders the right way
+                             # round) before the room greeting: never someone whose back is turned (owner, 2026-12-11)
+AWAY_M = 0.3                 # m further than the nearest Lumi saw them: walking away, not greeted (estimate; the depth of a
+                             # person +-0.2 m)
 GREET_SWINGS = 3             # swings at least for someone who starts waving, more while they go on (owner: one too few)
 TALK_SWINGS_MAX = 4 * GREET_SWINGS   # swings at most while a greeting's sentence is still being said (as answer_waver)
 IDLE_CLEAR_M = 0.8           # m; nobody this near in either camera when such a wave starts (one coming closer while the
@@ -118,6 +122,7 @@ LINK_RETRY_S = 3.0           # s before trying again when the arm controller or 
 _seen = {c: {"t": 0.0, "wavers": []} for c in CAMERAS}   # wavers: [(bearing deg from the waist's front, + left;
                                                           # distance m)] in that camera, nearest first
 _door_tracks = {c: [] for c in CAMERAS}   # people each camera follows near the door (_door_look)
+_room_tracks = {c: [] for c in CAMERAS}   # people each camera follows for the room greeting (_room_look)
 _door_in = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}   # the last arrival through the door
 _door_out = {"t": 0.0, "bearing": 0.0, "d": 0.0, "said": True}  # the last leave through the door
 _bye_said = {"t": 0.0}               # when the last goodbye was said, for a leave or for a spoken goodbye (_bye)
@@ -270,7 +275,7 @@ def _watch(cam):
             continue
         depth, yaw = camview.depth(cam), _head_yaw(cam)
         gray = cv2.cvtColor(cv2.resize(img, None, fx=waving.SCALE, fy=waving.SCALE), cv2.COLOR_BGR2GRAY)
-        wavers, people, spots, now, waist = [], [], [], time.time(), _waist_deg()
+        wavers, people, spots, facing, now, waist = [], [], [], [], time.time(), _waist_deg()
         for p, is_waving in watcher.update(m, gray, pose.detect(img)):
             ls, rs = pose.seen(p["kp"], "left_shoulder"), pose.seen(p["kp"], "right_shoulder")
             if not (ls and rs):
@@ -286,8 +291,9 @@ def _watch(cam):
             bearing = yaw - math.degrees(math.atan((at[0] - intr["cx"]) / intr["fx"]))
             if d is not None:
                 spot = _floor(bearing, d, yaw, waist)
-                people.append((bearing, d, look, None, _behind_door(spot)))
+                people.append([bearing, d, look, None, _behind_door(spot), False])
                 spots.append((bearing, d, spot))
+                facing.append(_facing(p["kp"]))
                 with _met_lock:                      # someone already waved at, still in view: stays known
                     _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
                     known = _passed.recall(look, None, now)
@@ -296,8 +302,38 @@ def _watch(cam):
             if is_waving and d is not None and GREET_MIN_M <= d <= GREET_M:
                 wavers.append((bearing, d, look, face))
         _door_look(cam, spots, now)
+        for person, coming in zip(people, _room_look(cam, [(s[2], s[1], f) for s, f in zip(spots, facing)], now)):
+            person[5] = coming
+        people = [tuple(p) for p in people]
         _seen[cam].update(t=time.time(), wavers=sorted(wavers, key=lambda w: w[1]),
                           people=sorted(people, key=lambda w: w[1]))
+
+
+def _facing(kp):
+    """The person faces the camera: the nose and both eyes seen, and their left shoulder on the image's right (seen
+    from the front). A back, a profile walking past: False."""
+    nose, le, re_ = pose.seen(kp, "nose"), pose.seen(kp, "left_eye"), pose.seen(kp, "right_eye")
+    ls, rs = pose.seen(kp, "left_shoulder"), pose.seen(kp, "right_shoulder")
+    return bool(nose and le and re_ and ls and rs and ls[0] > rs[0])
+
+
+def _room_look(cam, people, now):
+    """One look of camera `cam` at the people in the room, [(floor spot, distance, facing)]: each is followed from look
+    to look (the nearest spot within DOOR_TRACK_M, DOOR_TRACK_S). For each: coming toward Lumi or facing it, FACING_LOOKS
+    looks in a row, and not walking away (not AWAY_M further than the nearest it was seen)."""
+    tracks = [k for k in _room_tracks[cam] if now - k["t"] < DOOR_TRACK_S]
+    free, out = list(tracks), []
+    for spot, d, facing in people:
+        k = min(free, key=lambda k: math.dist(k["spot"], spot), default=None)
+        if k is None or math.dist(k["spot"], spot) > DOOR_TRACK_M:
+            k = {"near": d, "facing": 0}
+            tracks.append(k)
+        else:
+            free.remove(k)
+        k.update(spot=spot, t=now, near=min(k["near"], d), facing=k["facing"] + 1 if facing else 0)
+        out.append(k["facing"] >= FACING_LOOKS and d - k["near"] <= AWAY_M)
+    _room_tracks[cam] = tracks
+    return out
 
 
 def _waist_deg():
@@ -471,11 +507,14 @@ def _say(lines, lang, always=False):
     when talk is not allowed (only Wave / Welcome on: Lumi only waves, owner 2026-11-16) unless `always` (Welcome at
     home: the hello for someone who comes in through the door, the goodbye, the greeting of someone who waves; owner
     2026-12-09)."""
-    if not (always or _talk()):
-        return
-    if not _speaking.acquire(blocking=False):  # taken here, not in the thread: the swings that follow at once see
-        return                                 # the sentence running (_talking) and go on while it is said
     line = random.choice(lines)[lang]
+    if not (always or _talk()):
+        log(f"skipped: {line!r} (talk is off: only Wave / Welcome away from the charger)")   # every greeting says
+        return False                                                                       # why it is silent
+    if not _speaking.acquire(blocking=False):  # taken here, not in the thread: the swings that follow at once see
+        log(f"skipped: {line!r} (still saying the last one)")   # the sentence running (_talking) and go on while
+        return False                                            # it is said
+    log(f"said: {line!r}")
 
     def run():
         try:
@@ -486,6 +525,7 @@ def _say(lines, lang, always=False):
         finally:
             _speaking.release()
     _bg(run)
+    return True
 
 
 def _talking():
@@ -849,6 +889,16 @@ def _new_passer(now=None):
         return next((p for p in _in_range(now) if _passed.recall(p[2], p[3], now) is None), None)
 
 
+def _room_person(now=None):
+    """Someone in the room to greet at home (Welcome): in range, not behind the door's glass, not greeted or waved at
+    yet (each once until out of view GONE_S, _passed), coming toward Lumi or facing it and not walking away (_room_look);
+    the nearest, else None."""
+    now = time.time() if now is None else now
+    with _met_lock:
+        _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
+        return next((p for p in _in_range(now) if len(p) > 5 and p[5] and _passed.recall(p[2], p[3], now) is None), None)
+
+
 def _mark_passed(now=None):
     """Everyone in range now has been waved at (they saw the wave): no stop for them again while in view."""
     now = time.time() if now is None else now
@@ -1028,9 +1078,11 @@ def step(now):
                 if now - t <= DOOR_FRESH_S and not _someone_within(IDLE_CLEAR_M):
                     _held_swings(b, _home, now)
                     st["people_wave"] = st["idle_at"] = now
-            elif _home() and not _someone_within(IDLE_CLEAR_M) and (p := _new_passer()) is not None:
-                log(f"Welcome: someone new at {p[0]:+.0f} deg, {p[1]:.1f} m: a wave")
-                _held_swings(p[0], _home, now)
+            elif _home() and (p := _room_person(now)) is not None:          # someone in the room comes toward
+                log(f"Welcome: someone in the room at {p[0]:+.0f} deg, {p[1]:.1f} m comes my way: hello")   # Lumi
+                _say([wave_lines.room_line()], _lang(), True)    # a hello, the introduction, an offer to help: never
+                if not _someone_within(IDLE_CLEAR_M):           # the door's welcome (owner, 2026-12-11); the swings
+                    _held_swings(p[0], _home, now)              # only with nobody by the arm
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
             elif st["head_out"] and _home() and (now - st["head_out"] >= HOLD_S or
