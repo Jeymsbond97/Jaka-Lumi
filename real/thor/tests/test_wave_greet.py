@@ -486,6 +486,19 @@ done.clear()
 said.clear()
 run(6030.5, 6032.0)
 assert done == [] and said == [], (done, said)
+g._door_home = lambda: True                         # Wave + Greeter docked on the charger, Welcome off: the same hello
+g._door_in.update(t=6033.0, bearing=-20.0, d=2.5, said=False)          # from the door bank, with the swings (owner,
+run(6033.5, 6035.0)                                                     # 2026-12-11)
+assert len(said) == 1 and said[0] in [ko for _, ko in g.wave_lines.DOOR], said
+assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done
+g._door_home = lambda: False                        # off the charger (DOOR is measured from it), or in a talk: nothing
+g._door_in.update(t=6036.0, bearing=-20.0, d=2.5, said=False)
+done.clear()
+said.clear()
+run(6036.5, 6038.0)
+assert done == [] and said == [], (done, said)
+g._door_home = None
+g._door_in.update(t=0.0, said=True)                 # that one is not greeted later either
 
 # Welcome, the hand held: someone leaves through the door: a goodbye at once (with talk off too) and IDLE_SWINGS swings
 # to them; with someone by the arm only the goodbye; one goodbye per DOOR_BYE_SAME_S; none late, in a talk or with
@@ -539,6 +552,15 @@ done.clear()
 said.clear()
 run(6210.5, 6212.0)
 assert done == [] and said == [], (done, said)
+g._door_home = lambda: True                         # Wave + Greeter docked: the door's goodbye with the swings
+g._bye_said["t"] = 0.0
+g._door_out.update(t=6220.0, bearing=-25.0, d=3.0, said=False)
+run(6220.5, 6222.0)
+assert len(said) == 1 and said[0] in DOOR_BYES and done.count("swing") == g.IDLE_SWINGS, (said, done)
+assert not g.heard_bye(0, 6300.0)                   # a goodbye heard still needs _home (Welcome)
+g._door_home = None
+done.clear()
+said.clear()
 g._nearest_any = real_any2
 
 # someone waves: Welcome at home greets them aloud, with only Welcome on too (talk off), the first time and when they

@@ -4347,6 +4347,9 @@ class Lumi:
                              welcome=lambda: on_charger() or wave_only(),   # the hand held up: at home, or Wave alone
                              home=lambda: welcome_on() and on_charger() and self.current is None and
                              time.time() >= self.voice_until,
+                             door_home=lambda: (welcome_on() or _switch("greeter")) and on_charger() and
+                             self.current is None and time.time() >= self.voice_until,   # Wave + Greeter too: DOOR
+                             # is measured from the charger, so only docked (charging, not driving)
                              rest=lambda: home_waist() if on_charger() else 0.0,   # toward the door with Welcome
                              rest_arm=lambda: wave_mod.START if on_charger() else arm_route.rest_pose(),
                              idle=lambda: welcome_on() and on_charger() and time.time() >= self.voice_until and

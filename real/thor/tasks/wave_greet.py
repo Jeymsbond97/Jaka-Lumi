@@ -142,6 +142,8 @@ _home = lambda: False                # Welcome, on the charger, nobody talked to
 _drive_on = None                     # the hand rides up on drives only with this on (Wave; Welcome alone: down);
                                      # _on when not set by start()
 _at_dock = lambda: False             # Lumi stands on its charger facing the door: the head rests toward DOOR; set by start()
+_door_home = None                    # the door's hello and goodbye: docked on the charger (DOOR is measured from there),
+# nobody talked to, with Welcome or Greeter on (owner, 2026-12-11); _home unless set by start()
 _lang = lambda: 1                    # the language to greet in, 0 English / 1 Korean: Korean unless the person has spoken
                                      # English to Lumi (owner, 2026-12-11: no random pick); set by start()
 
@@ -547,6 +549,11 @@ def _bye(lang, now, door=True):
     else:                                # a goodbye heard: a short one back
         _say(wave_lines.BYE, lang, True)
     return True
+
+
+def _door_ok():
+    """The door's hello and goodbye may be said: start(door_home=...), else as _home()."""
+    return (_door_home or _home)()
 
 
 def heard_bye(lang, now=None):
@@ -1023,7 +1030,7 @@ def step(now):
     if not st["up"] and now - st["home_at"] >= HOME_CHECK_S:
         st["home_at"] = now
         _back_to_start(now)
-    if (e := _door_exit(now)) is not None and _home() and _bye(_lang(), now):
+    if (e := _door_exit(now)) is not None and _door_ok() and _bye(_lang(), now):
         log(f"Welcome: someone left through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: goodbye")   # said at once,
         st["bye"] = (e[0], now)          # they are out of hearing in a second or two; the swings when the hand is held,
         st["held_at"] = 0.0              # in this same step: while the goodbye is said
@@ -1071,17 +1078,17 @@ def step(now):
             st["held_at"] = now
             if arm_route.where() not in (wave.START, wave.SWING):
                 st["up"] = st["held"] = False    # an order moved the arm meanwhile (Welcome raises it again)
-            elif _home() and (e := _door_entry(now)) is not None:
+            elif _door_ok() and (e := _door_entry(now)) is not None:
                 log(f"Welcome: someone came in through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: hello")
                 _say([wave_lines.door_line(now)], _lang(), True)    # every time someone comes in, known or not
                 if not _someone_within(IDLE_CLEAR_M):               # (owner, 2026-12-09); the swings only with
-                    _held_swings(e[0], _home, now)                  # nobody by the arm
+                    _held_swings(e[0], _door_ok, now)               # nobody by the arm
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
-            elif st["bye"] is not None and _home():                 # the goodbye was said (above): the swings to
+            elif st["bye"] is not None and _door_ok():                 # the goodbye was said (above): the swings to
                 (b, t), st["bye"] = st["bye"], None                 # the one who left, like the hello's
                 if now - t <= DOOR_FRESH_S and not _someone_within(IDLE_CLEAR_M):
-                    _held_swings(b, _home, now)
+                    _held_swings(b, _door_ok, now)
                     st["people_wave"] = st["idle_at"] = now
             elif _home() and (p := _room_person(now)) is not None:          # someone in the room comes toward
                 log(f"Welcome: someone in the room at {p[0]:+.0f} deg, {p[1]:.1f} m comes my way: hello")   # Lumi
@@ -1220,17 +1227,18 @@ def lower(wait_s=10.0, speed=None):
 
 
 def start(on, free, off, free_every=FREE_EVERY_S, rest=None, rest_arm=None, idle=None, talk=None, welcome=None,
-          home=None, drive_on=None, lang=None, at_dock=None):
+          home=None, drive_on=None, lang=None, at_dock=None,
+          door_home=None):
     """`on()`: the switch is on; `free()`: nothing else has the robot (asked every `free_every` s); `off()`: turn the
     switch off; `rest()`: the waist's angle when the hand is down (the front unless given); `rest_arm()`: the arm's
     pose then (arm_route.rest_pose unless given); `idle()`: nothing asked for a while, a wave every IDLE_WAVE_EVERY_S
     (never unless given); `talk()`: the greeting may speak (always unless given); `welcome()`: the hand up and held;
     `home()`: wave at someone new (both never unless given); `drive_on()`: the hand up on drives (`on` unless given);
     `lang()`: 0 English / 1 Korean to greet in (Korean unless given); `at_dock()`: on the charger facing the door, the
-    head rests toward DOOR (never unless given)."""
+    head rests toward DOOR (never unless given); `door_home()`: the door's hello and goodbye (`home` unless given)."""
     global _on, _free, _off, FREE_EVERY_S, _rest, _rest_arm, _idle, _talk, _welcome, _home
-    global _drive_on, _lang, _at_dock
-    _lang, _at_dock = lang or _lang, at_dock or _at_dock
+    global _drive_on, _lang, _at_dock, _door_home
+    _lang, _at_dock, _door_home = lang or _lang, at_dock or _at_dock, door_home
     _welcome, _home, _drive_on = welcome or _welcome, home or _home, drive_on or _drive_on
     _on, _free, _off, FREE_EVERY_S = on, free, off, free_every
     _rest, _rest_arm, _idle, _talk = rest or _rest, rest_arm or _rest_arm, idle or _idle, talk or _talk

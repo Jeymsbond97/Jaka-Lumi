@@ -155,6 +155,8 @@ def test_wave_greet_follows_the_talk():
     assert wave_greet._lang() == 1 and wave_greet._st["lang"] == 1
     src = Path(lumi.__file__).read_text()
     assert 'lang=lambda: 0 if self.lang == "en" else 1' in src
+    assert 'door_home=lambda: (welcome_on() or _switch("greeter")) and on_charger() and' in src   # the door also with
+    # Wave + Greeter, only docked: DOOR is measured from the charger (owner, 2026-12-11)
     assert "random.randrange(2)" not in Path(wave_greet.__file__).read_text()
 
 
