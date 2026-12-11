@@ -2123,3 +2123,27 @@ def test_a_waist_that_stays_turned_is_refused(fast):
     robot = _WaistRobot(w, 0.8, stuck=True)
     with pytest.raises(skills.SkillError, match=flower.NO_FRONT):
         flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+
+
+def test_the_offer_waits_40_s_with_a_reminder_before():
+    assert flower.OFFER_TIMEOUT_S == 40.0 and 28.0 <= flower.REMIND_S <= 30.0 < flower.OFFER_TIMEOUT_S
+
+
+def test_the_put_back_is_said_as_it_starts(fast, monkeypatch):
+    monkeypatch.setattr(flower, "OFFER_TIMEOUT_S", 0.0)
+    w = World(NEAR, people=[0.0])
+    robot = _SpeechRobot(w, [None] * 20, stop_after=("close", 2))
+    flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    k = next(i for i, c in enumerate(robot.calls) if c[0] == "say" and c[1] == "put_back")
+    assert robot.calls[k][2] == "putting_back"                 # the rose still in the hand: the motion starts next
+    assert any(c[0] in ("joints", "line") for c in robot.calls[k + 1:k + 3])   # the motion goes on at once
+    assert len(flower.PUT_BACK) >= 40 and flower.RECENT_LINES >= 15
+
+
+def test_every_line_is_a_whole_sentence():
+    for bank in _banks():
+        for en, ko in bank:
+            assert re.search(r"(?:다|요|까|시오|세요)[.?!]$", ko), ko
+            assert re.search(r"[.?!]$", en), en
+            for x in _sentences(ko):
+                assert re.search(r"(?:다|요|까|시오|세요)[.?!]$", x), x

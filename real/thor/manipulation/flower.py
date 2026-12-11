@@ -233,11 +233,11 @@ LEAN_OK = False              # FIRST_TEST with leaned grasps too (straight down 
 
 # ---------- the loop ----------
 MAX_FAILS = 3                # misses, drops or "can't tell" in_hand() in a row, then the skill stops (a reason)
-OFFER_TIMEOUT_S = 60.0       # s held out without a thank you: the rose back on the table, then looking again
+OFFER_TIMEOUT_S = 40.0       # (owner, 2026-12-11; was 60) s held out without a thank you: the rose back on the table, then looking again
 HOME_NEAR_DEG = 5.0          # the arm must stand this near its home pose at the start (else a held rose could drop)
 LOOK_EVERY_S = 3.0           # nothing on the table: look again this often
 HEAR_S = 6.0                 # s one listen for "thank you" lasts
-REMIND_S = 45.0              # s offering without a thank you before Lumi says how to take it (again)
+REMIND_S = 29.0              # (was 45; before OFFER_TIMEOUT_S) s offering without a thank you before Lumi says how to take it (again)
 SETTLE_S = 0.5               # s after the fingers opened before looking between them
 GRIP_RETRIES = 3             # a gripper command lost by the controller is sent again
 READ_TRIES = 6               # a controller read that drops (it closes the JSON connection now and then) is asked again
@@ -398,17 +398,21 @@ REMIND = Bank("remind", [
     ("I'm holding it out for you.", "고객님께 장미를 내밀고 있습니다."),
     ("Please reach for the stalk, I'll hold it steady.", "줄기를 잡아 주십시오. 제가 단단히 들고 있겠습니다."),
 ])
-PUT_BACK = Bank("put_back", [
-    ("I'll put the rose back on the table.", "장미를 테이블에 다시 놓겠습니다."),
-    ("I'll set the rose down for now.", "장미를 잠시 내려놓겠습니다."),
-    ("I'll put it back for now. It's still here for you.", "잠시 내려놓겠습니다. 장미는 언제든 기다리고 있습니다."),
-    ("Let me rest the rose on the table.", "장미를 테이블에 살며시 내려놓겠습니다."),
-    ("I'll put it down and offer it again soon.", "내려놓았다가 곧 다시 드리겠습니다."),
-    ("I'll lay the rose back carefully.", "장미를 조심스럽게 다시 내려놓겠습니다."),
-    ("No rush. I'll put it back for now.", "서두르지 않으셔도 됩니다. 잠시 내려놓겠습니다."),
-    ("I'll return the rose to the table.", "장미를 테이블로 돌려놓겠습니다."),
-    ("Let me put it back, then I'll offer it again.", "다시 내려놓고 한 번 더 드리겠습니다."),
-    ("I'll set it down gently for now.", "지금은 장미를 살며시 내려놓겠습니다."),
+PUT_BACK = Bank("put_back", firsts=[      # said as the put-back starts, the rose still in the hand
+    ("That's all right.", "괜찮습니다."),
+    ("No rush at all.", "전혀 서두르지 않으셔도 됩니다."),
+    ("I'll set the rose back on the table for now.", "지금은 장미를 테이블에 다시 놓겠습니다."),
+    ("I'll put the rose back in its place.", "장미는 제자리에 두겠습니다."),
+    ("I'll lay the rose down gently.", "장미를 조심스럽게 내려놓겠습니다."),
+], seconds=[
+    ("Just let me know whenever you'd like it.", "필요하시면 언제든 말씀해 주십시오."),
+    ("I'll offer it again whenever you like.", "원하실 때 다시 드리겠습니다."),
+    ("It will be waiting right here.", "이곳에서 기다리고 있겠습니다."),
+    ("Please come back whenever it suits you.", "편하실 때 다시 찾아 주십시오."),
+    ("I hope you have a relaxing time at Cutshion.", "쿳션에서 편안한 시간 보내시길 바랍니다."),
+    ("You can call me anytime.", "언제든 다시 불러 주셔도 좋습니다."),
+    ("I'll offer it again in a little while.", "조금 뒤에 다시 한번 드려 보겠습니다."),
+    ("I hope you have a good day.", "좋은 하루 보내시길 바랍니다."),
 ])
 STOP_SAID = Bank("stop", [
     ("I'll stop here.", "여기서 멈추겠습니다."),
@@ -3152,7 +3156,6 @@ class FlowerSkill:
         self._offering = (plan, jo)
         if not self._wait_thanks(facing):
             log(f"no thank you within {OFFER_TIMEOUT_S:.0f} s: the rose back on the table")
-            self.robot.say(PUT_BACK.pick())
             self._take_back(plan, jo)
             return None
         return self._release(jo)
@@ -3307,6 +3310,7 @@ class FlowerSkill:
     def _take_back(self, plan, jo):
         """Nobody took it: the rose back on the table where it was picked, looking again from over it."""
         self._phase("putting_back")
+        self.robot.say(PUT_BACK.pick())                     # as the motion starts; say() does not wait for the voice
         self._to_raise(plan, jo, NO_PUT_BACK)
         self._put_back(plan)
         self.near = plan.point[:2].copy()
