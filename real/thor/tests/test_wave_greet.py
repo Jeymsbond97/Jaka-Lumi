@@ -873,8 +873,8 @@ said.clear()
 done.clear()
 
 # the head rests toward the door on the charger (owner, 2026-12-11): its yaw at the door's middle (+ left), its pitch at
-# the faces there; after a hello at the door it goes back there after HOLD_S, or sooner once nobody is in view; after
-# a waver, with the waist; switched off, with the waist. DOOR None or off the charger: as before
+# the faces there; after a hello at the door it goes straight back there once the hello and its swings end (owner,
+# 2026-12-11: never linger on them, they pass Lumi's side or go behind it); after a waver, with the waist; switched off, with the waist. DOOR None or off the charger: as before
 assert g.door_head() == (-27.9, 4.2), g.door_head()
 assert g.door_head(10.0) == (-37.9, 4.2)            # the waist 10 deg left: the head that much more to the right
 assert g.rest_head(False) == (0.0, head.HEAD_REST_PITCH) and g.rest_head(True) == (-27.9, 4.2)
@@ -900,30 +900,24 @@ def held_at_home():
 held_at_home()
 arrive("in", 9000.0, -20.0, 2.5)
 run(9000.5, 9002.0)
-assert done[0] == "head -20" and len(said) == 1, (done, said)
-done.clear()
-run(9002.5, 9000.5 + g.HOLD_S - 0.5)
-assert done == [], done                             # still on them
-run(9000.5 + g.HOLD_S, 9000.5 + g.HOLD_S + 2.0)
-assert done == ["head -28"], done                   # HOLD_S over: back to the door (pitch 4.2, not the rest's -5)
-run(9020.0, 9030.0)
-assert done == ["head -28"], done                   # once
-
-held_at_home()                                      # they walked out of view: back sooner
-arrive("in", 9100.0, -20.0, 2.5)
-run(9100.5, 9100.5)
-done.clear()
-for c in g.CAMERAS:
-    g._seen[c].update(t=9101.5, people=[(-20.0, 2.0, A, None, False)])
-g._tick(9101.5)
-assert done == [], done                             # still in view
-for c in g.CAMERAS:
-    g._seen[c].update(t=9100.5 + g.HEAD_BACK_GONE_S + 0.5, people=[])
-g._st["held_at"] = 0.0
-g._tick(9100.5 + g.HEAD_BACK_GONE_S + 0.5)
-assert done == ["head -28"], done
+assert done == ["head -20"] + ["swing"] * g.IDLE_SWINGS + ["head -28"] and len(said) == 1, (done, said)
+done.clear()                                        # back to the door at once (pitch 4.2, not the rest's -5) ...
+for c in g.CAMERAS:                                 # ... though they are still in view, and not again
+    g._seen[c].update(t=9010.0, people=[(-20.0, 2.0, A, None, False)])
+run(9002.5, 9000.5 + g.HOLD_S + 5.0)
+assert done == [], done
 for c in g.CAMERAS:
     g._seen[c].update(t=0.0, people=[])
+held_at_home()                                      # a goodbye: back at once too
+arrive("out", 9100.0, -35.0, 2.5)
+run(9100.5, 9101.0)
+assert done == ["head -35"] + ["swing"] * g.IDLE_SWINGS + ["head -28"], done
+# a passer-by at Lumi's side (in profile, close, walking past): no greeting at all, the head stays on the door
+held_at_home()
+side_walk = [(-1.0 + 0.4 * i, 0.6) for i in range(6)]            # right in front of the base, across
+assert not any(room_walk(side_walk, [False] * 6, 9150.0))
+t = walk(side_walk, 9150.0)
+assert not came_in(t) and not left(t) and done == [] and said == [], (done, said)
 
 fresh()                                             # a waver at home: after HOLD_S the waist to its rest, the head to
 waver["w"] = W(30.0)                                # the door
@@ -966,13 +960,13 @@ waver["w"] = None
 done.clear()
 run(9500.5 + g.HOLD_S, 9500.5 + g.HOLD_S)
 assert done == ["waist -28 look None", "head +0"] and waist["at"] == -27.9, done   # waist and head on the door
-held_at_home()                                      # someone comes in: the head to them, then back after HOLD_S
+held_at_home()                                      # someone comes in: the head to them, then back at once
 arrive("in", 9600.0, -20.0, 2.5)
 run(9600.5, 9600.5)
-assert done[0] == "head -20", done
+assert done[0] == "head -20" and done[-1] == "head +0", done   # the waist rests there already: the head only
 done.clear()
 run(9601.0, 9600.5 + g.HOLD_S + 1.0)
-assert done == ["head +0"], done                    # the waist rests there already: the head only
+assert done == [], done
 fresh()                                             # the rest turn refused: the head aims at the door from where the
 waver["w"] = W(30.0)                                # waist stands
 run(9700.0, 9700.0)

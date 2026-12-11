@@ -837,12 +837,16 @@ def _idle_wave():
 
 def _held_swings(bearing, allowed, now=None):
     """The held hand: the head to `bearing` and IDLE_SWINGS swings while `allowed()` (_idle_swings ends them for a
-    waver or a talk). The head goes back to the door later (step, _st["head_out"])."""
+    waver or a talk), on while the sentence is said. On the charger the waist and the head then go straight back to
+    the door (owner, 2026-12-11: never linger following them, they walk past Lumi's side or behind it); elsewhere the
+    head goes back later (step, _st["head_out"])."""
     _st["head_out"] = time.time() if now is None else now
     _busy.set()
     _head_to(bearing)
     try:
         _idle_swings(allowed)
+        if _back_to_door():
+            _st["head_out"] = 0.0
     finally:
         _busy.clear()
 
