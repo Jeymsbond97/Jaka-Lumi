@@ -472,6 +472,20 @@ def _ollama_pieces(messages):
                 return
 
 
+KO_DONE = re.compile(r"(?:요|다|까|죠|네|니다|세요|군|구나|어|아|야|지|래|게|자|오|소|나|라|해|봐|줘|함|임|음|워|와|돼|데|냐|니|노|걸|께)\W*$")
+
+
+def finished(words):
+    """The last words of a reply end a sentence: a stop mark, or (Korean, whose last sentence may come without one) a
+    sentence ending such as 요 / 니다 / 까. "쿳션은 2022년에 설립된" and "The office is in" are not."""
+    w = (words or "").strip().strip("\"'*)")
+    if not w or re.search(r"[.!?。…~]$", w):
+        return bool(w)
+    if re.search(r"[가-힣]", w[-3:]):
+        return bool(KO_DONE.search(w))
+    return not re.search(r"\b(?:the|a|an|of|in|at|to|and|or|is|are|for|with|on|my|your|its)$", w, re.I)
+
+
 def _stream(messages):
     """Yield text pieces as they are generated: from the model's runner directly (llm_direct), else Ollama."""
     pieces = llm_direct.stream(messages, MODEL) or _ollama_pieces(messages)
@@ -3471,6 +3485,9 @@ class Brain:
                     buf = full = again
             except Exception:                              # noqa: BLE001 - say the first reply then
                 pass
+        if said and buf.strip() and not finished(buf):     # the reply cut off mid-sentence (the token limit, a broken
+            print(f"  [brain] unfinished last words dropped: {buf.strip()!r}", flush=True)   # stream): the sentences
+            buf = ""                                       # before it are the answer; half a Korean sentence is never said
         if buf.strip() and not (said and HELP_OFFER.search(buf)):
             said.append(spoken(buf.strip(), lang))
             cut = muted and self._unpromise(said, lang)
