@@ -135,6 +135,11 @@ def refused_check(L, said):
     one_voice_check(L)
     decline_check(L)
     pause_check(L)
+    for words in ("장미 나 하나만", "꽃 하나 얻을 수 있을까요", "장미 하나 가져가도 돼요?", "꽃 하나 쏴줘", "플라워 플리즈",
+                  "루미야 장미 하나만요", "꽃 받아도 돼요?"):                  # review, 2026-12-11: layers 1-2, no model
+        assert fv.read(words, ask=lambda *a: (_ for _ in ()).throw(AssertionError(words))).intent == "start", words
+    for words in ("장미 받아도 좋겠다", "꽃 예쁘다", "장미 주지 마"):
+        assert fv.read(words, llm=False).intent is None, words
 
 
 def pause_check(L):
