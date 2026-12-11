@@ -484,7 +484,7 @@ def test_run_drop_korean_thanks_put_back_stop(fast):
     flower.FlowerSkill._phase = lambda self, p: (phases.append(p), real(self, p))
     try:
         w = World(NEAR, people=[20.0], drop_on_lift=1, put_back=rose((80.0, 300.0), (80.0, 740.0)))
-        out, robot = run_skill(w, heard=["hello", "what a nice rose", "감사합니다", "lovely", "is it real?"])
+        out, robot = run_skill(w, heard=["hello", "what a nice rose", "감사합니다", "네", "lovely", "is it real?"])
     finally:
         flower.FlowerSkill._phase = real
     assert out["stopped"] and flower.state["stopped"]
@@ -523,9 +523,9 @@ def test_nobody_there_then_someone(fast):
 
 def test_fell_on_release_is_picked_again(fast):
     w = World(NEAR, people=[10.0], fall_on_release=1)
-    out, robot = run_skill(w, heard=["thank you", "thank you"])
-    assert flower.FELL in robot.said
-    assert out["given"] == 1 and out["picks"] == 2
+    out, robot = run_skill(w, heard=["thank you", "네", "thank you"])
+    assert flower.FELL not in robot.said and flower.PUT_DOWN_ASK in robot.said   # given: the guest put it down
+    assert out["given"] == 2 and out["picks"] == 2
 
 
 def test_stop_mid_pick(fast):
@@ -849,7 +849,7 @@ def test_first_test_never_turns_while_the_arm_is_out(fast, monkeypatch):
 def test_a_grasp_that_does_not_hold_goes_deeper_then_resets_after_the_hand_over(fast):
     w = World(NEAR, people=[0.0], put_back=NEAR)          # the same rose laid back the same way
     w.grip_max_mm = -0.3                                  # held only with the tips a little into the taught plane
-    out, robot = run_skill(w, heard=["thank you", "thank you"])
+    out, robot = run_skill(w, heard=["thank you", "네", "thank you"])
     assert robot.close_z[:4] == [0.0, -0.5, 0.0, -0.5]    # deeper after the miss, back to 0.0 after the hand-over
     assert out["given"] >= 1 and out["drops"] >= 2
 
@@ -2023,7 +2023,7 @@ def _sentences(ko):
 
 def test_many_warm_lines_for_each_moment():
     sizes = {b.kind: len(b) for b in _banks()}
-    assert set(sizes) == {"offer", "welcome", "fell", "remind", "put_back", "stop"}
+    assert set(sizes) == {"offer", "welcome", "fell", "remind", "put_back", "put_down", "stop"}
     assert sizes["offer"] >= 100 and sizes["welcome"] >= 100 and sizes["fell"] >= 20
     for bank in _banks():
         lines = list(bank)
@@ -2266,3 +2266,22 @@ def test_a_guidance_line_at_most_once_per_10_s(monkeypatch):
         skill._guide(flower.CLOSER)
     assert robot.said.count(flower.YOUR_LEFT) == 2 and robot.said.count(flower.CLOSER) == 2
     assert flower.GUIDE_EVERY_S == 10.0 and "손님 쪽에서 보시기에 왼쪽" in flower.YOUR_LEFT[1]
+
+
+def test_a_rose_put_down_after_it_was_given_is_asked_about_first(fast):
+    w = World(NEAR, people=[10.0], fall_on_release=1)
+    out, robot = run_skill(w, heard=["thank you", "lovely", "is it real?"])     # no yes: never picked again
+    assert flower.PUT_DOWN_ASK in robot.said and flower.FELL not in robot.said
+    assert out["given"] == 1 and out["picks"] == 1
+
+
+def test_a_yes_to_the_question_comes_through_the_api(monkeypatch):
+    monkeypatch.setitem(flower.state, "phase", "put_down")
+    flower._running.set()
+    try:
+        assert server.skill_flower_heard(server.HeardBody(text="네")) ["release"] is True
+        assert flower.wait_heard(0.0) == "네"
+        assert not flower.heard("아니요") and not flower.heard("is it real?")
+        assert flower.repick_now()["ok"] and flower._take_command("repick")   # the talk agent's yes in put_down
+    finally:
+        flower._running.clear()

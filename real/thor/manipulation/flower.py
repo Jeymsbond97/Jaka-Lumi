@@ -422,6 +422,14 @@ PUT_BACK = Bank("put_back", firsts=[      # said as the put-back starts, the ros
     ("I'll offer it again in a little while.", "조금 뒤에 다시 한번 드려 보겠습니다."),
     ("I hope you have a good day.", "좋은 하루 보내시길 바랍니다."),
 ])
+PUT_DOWN_ASK = Bank("put_down", [        # a rose on the table after one was given: the guest put it down (review)
+    ("You put the rose down. Shall I give it to you again?", "장미를 내려놓으셨습니다. 다시 드려도 되겠습니까?"),
+    ("I see the rose on the table. Would you like it again?", "장미가 테이블에 있습니다. 다시 받으시겠습니까?"),
+    ("The rose is back on the table. Shall I bring it again?", "장미가 다시 테이블에 있습니다. 다시 가져다 드려도 되겠습니까?"),
+    ("Would you like the rose again?", "장미를 다시 받으시겠습니까?"),
+    ("Shall I hand you the rose again?", "장미를 다시 건네 드려도 되겠습니까?"),
+    ("The rose is on the table. Just say yes if you'd like it.", "장미가 테이블에 있습니다. 원하시면 네라고 말씀해 주십시오."),
+])
 STOP_SAID = Bank("stop", [
     ("I'll stop here.", "여기서 멈추겠습니다."),
     ("Okay, I'm stopping now.", "알겠습니다. 지금 멈추겠습니다."),
@@ -597,6 +605,9 @@ def offering():
 def heard(text):
     """Words heard elsewhere (the assistant, POST /skills/flower/heard). Taken only while offering (a plain "thanks"
     anywhere else is small talk, assistant/brain.py). True when it was a thank you that will open the hand."""
+    if _running.is_set() and state.get("phase") == "put_down" and wants_again(text):
+        _heard.put(text)                                    # the yes to "다시 드릴까요?"
+        return True
     if not offering() or not is_thanks(text):
         return False
     _heard.put(text)
@@ -674,6 +685,15 @@ def repick_now():
     _set_command("repick")
     log("voice: pick it again now")
     return _answer(True)
+
+
+YES_AGAIN = re.compile(r"^\W*(?:(?:루미야?|lumi)\W*)?(?:네|예|응|그래|그래요|좋아|좋아요|좋습니다|부탁\w*|주세요|줘|다시\s*(?:주세요|줘)|"
+                       r"yes|yeah|yep|sure|ok|okay|please)(?![가-힣a-z])", re.I)
+
+
+def wants_again(text):
+    """A yes to PUT_DOWN_ASK, or the flower asked for."""
+    return bool(text) and (bool(YES_AGAIN.search(text)) or is_order(text)) and not NOT_ORDER.search(text)
 
 
 def wait_heard(wait_s):
@@ -2469,6 +2489,21 @@ class FlowerSkill:
             log(f"phase {p}")
         state["phase"] = p
 
+    def _wait_again(self):
+        """After PUT_DOWN_ASK: until a yes (the assistant passes it through heard(), or Lumi hears it) or a voice / app
+        repick; STOP ends it (raises)."""
+        while True:
+            skills._go_on()
+            if _take_command("repick"):
+                log("voice: pick it again")
+                return
+            text = self.robot.hear(HEAR_S)
+            skills._go_on()
+            if text and text != RELEASE_MARK:
+                log(f"heard while asking: {text!r}")
+                if wants_again(text):
+                    return
+
     def _look_wait(self, s):
         """_wait while no rose is seen; ends early on a voice repick."""
         end = time.time() + s
@@ -2574,7 +2609,7 @@ class FlowerSkill:
         skills._go_on()
         if _take_command("repick"):                         # "떨어졌어, 다시 줘": a fresh look and a pick, as after a drop
             log("voice: looking again to pick it again")
-            self.waiting = None
+            self.waiting, self.ask_first = None, False
             rose = None
         if rose is None and self.waiting is not None and self._still_there():
             return self._wait_moved()                       # from where the arm is: no trip home and back
@@ -2586,6 +2621,14 @@ class FlowerSkill:
             self._phase("no_rose")
             self._look_wait(LOOK_EVERY_S)
             return None
+        if getattr(self, "ask_first", False):              # given, and a rose on the table again: the guest put it
+            log("a rose on the table after it was given: the guest put it down; asking before picking it again")
+            self._phase("put_down")                         # down (15:30-15:36): no "it fell", no pick of its own
+            self.robot.say(PUT_DOWN_ASK.pick())
+            self._wait_again()
+            self.ask_first = False
+            self._phase("repicking")
+            return None                                     # a fresh look: it may have been moved meanwhile
         if self.waiting is not None:
             if not rose_moved(self.waiting, (rose.free, rose.head)):
                 return self._wait_moved()
@@ -3505,14 +3548,8 @@ class FlowerSkill:
         self._back_home(jo)
         self._phase("looking")
         self.wrist_looked = -1e9                            # did it fall near Lumi? the wrist camera looks too
-        rose = self.look()
-        if rose is not None:
-            state["given"] -= 1
-            log(f"the rose lies on the table again: not given after all ({state['given']}), picking it again")
-            self._phase("repicking")
-            self.robot.say(FELL.pick())
-            return rose
-        return None
+        self.ask_first = True                               # a rose seen from now on: the guest put it down
+        return self.look()
 
     def _back_home(self, j_from):
         """From the offer back home: the arm in first (a checked joint move, else arm_route's way), away from the
