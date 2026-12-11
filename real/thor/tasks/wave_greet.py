@@ -109,8 +109,10 @@ DOOR_SPLIT_DEG = 5.0         # ... deg between two events of one kind in the sam
                              # in distance and count apart
 DOOR_GATHER_S = 0.5          # s after the last of people coming in (leaving) together before Lumi speaks: one group ...
 DOOR_GATHER_MAX_S = 2.0      # ... but never longer than this after the first of them
-DOOR_GROUP_S = 15.0          # s after the door's last welcome (goodbye) that more people coming in (leaving) are the
-                             # same group: a short welcome (goodbye) each, the shared part not again (owner, 2026-12-11)
+DOOR_JOIN_S = 8.0            # s after the last of a group welcomed (seen off) that someone coming in (leaving) is one
+                             # more of it: a short word without address; later a new guest (owner review, 2026-12-11)
+DOOR_UNSURE_S = 3.0          # s between two arrivals (leaves) from the two cameras within which their count is unsure:
+                             # a line without address or number (owner review, 2026-12-11)
 DOOR_FRESH_S = 6.0           # s an arrival waits for its hello after it came in, or after the sentence Lumi was saying
                              # (never cut: they are welcomed after it), then it is late
 DOOR_VIEW_MAX_S = 30.0       # s after coming in that someone still in view is welcomed at most (owner review: keep an
@@ -162,7 +164,7 @@ _door_lost = {c: [] for c in CAMERAS}     # ... and those it lost lately (DOOR_R
 _room_tracks = {c: [] for c in CAMERAS}   # people each camera follows for the room greeting (_room_look)
 _door_events = []                    # who came in or left through the door: {kind ("in" / "out"), t, bearing, d, spot,
                                      # cam, said, twin}, one per person (_door_note), the last DOOR_KEEP_S
-_door_said = {"in": 0.0, "out": 0.0}   # when the door's last welcome / goodbye was said
+_door_said = {"in": 0.0, "out": 0.0}   # the last arrival / leave of the last group welcomed / seen off
 _spoke = {"end": 0.0, "until": 0.0}   # when the last sentence (_say) ended, when it should end (estimate)
 _bye_said = {"t": 0.0, "heard": 0.0}   # when the last goodbye was said (for a leave or a spoken goodbye), and the last
                                      # one back to a goodbye heard (_bye)
@@ -736,19 +738,21 @@ def _talking():
     return _speaking.locked()
 
 
-def _bye(lang, now, door=True, n=1):
+def _bye(lang, now, door=True, n=1, events=()):
     """A goodbye aloud in language `lang`, with only Welcome on too (owner, 2026-12-09). `door`: for `n` people who
-    left through the door, as a host (door_lines.goodbye: one, the whole goodbye; a group, a short one each and the
-    shared one; more of a group within DOOR_GROUP_S of the last, short ones only), less the one who said goodbye at
-    most DOOR_BYE_SAME_S ago and was answered (heard, then seen leaving). Else a short one back to a goodbye heard,
-    not within DOOR_BYE_SAME_S of any other. False, and nothing said, when nobody is left to see off."""
+    left through the door (`events`), as a host (door_lines.goodbye: one, the whole goodbye; a group, ONE shared line
+    by n; more of a group (_door_more) or a count unsure (_door_sure), without address or number), less the one who
+    said goodbye at most DOOR_BYE_SAME_S ago and was answered (heard, then seen leaving). Else a short one back to a
+    goodbye heard, not within DOOR_BYE_SAME_S of any other. False, and nothing said, when nobody is left to see
+    off."""
     if door:
         if now - _bye_said["heard"] <= DOOR_BYE_SAME_S:
             n, _bye_said["heard"] = n - 1, 0.0
         if n <= 0:
             return False
-        pair = door_lines.goodbye(n, _door_more("out", now))
-        _door_said["out"] = _bye_said["t"] = now
+        events = list(events) or [{"t": now, "cam": ""}]
+        pair = door_lines.goodbye(n, _door_more("out", events), sure=_door_sure(events))
+        _door_said["out"], _bye_said["t"] = max(e["t"] for e in events), now
         _say([pair], lang, True)
         return True
     if now - _bye_said["t"] <= DOOR_BYE_SAME_S:
@@ -758,22 +762,30 @@ def _bye(lang, now, door=True, n=1):
     return True
 
 
-def _door_more(kind, now):
-    """More of the group Lumi just welcomed (`kind` "in") or saw off ("out"): within DOOR_GROUP_S of the end of that
-    sentence."""
-    said = _door_said[kind]
-    return bool(said) and now - max(said, _spoke["end"]) <= DOOR_GROUP_S
+def _door_more(kind, events):
+    """`events` are more of the group Lumi just welcomed (`kind` "in") or saw off ("out"): the first of them came
+    within DOOR_JOIN_S of the group's last (_door_said). Later, someone is a new guest of their own (owner review,
+    2026-12-11: not "함께 오신 손님")."""
+    last = _door_said[kind]
+    return bool(last) and min(e["t"] for e in events) - last <= DOOR_JOIN_S
+
+
+def _door_sure(events):
+    """The count of `events` is sure: no two of them DOOR_UNSURE_S apart or less from the two cameras (one person
+    the fusion missed, or two: owner review, 2026-12-11, then nobody is addressed or counted)."""
+    return not any(a["cam"] and b["cam"] and a["cam"] != b["cam"] and abs(a["t"] - b["t"]) <= DOOR_UNSURE_S
+                   for i, a in enumerate(events) for b in events[i + 1:])
 
 
 def _door_welcome(ins, now):
     """The door's welcome for those who came in together, `ins` [event] (owner, 2026-12-11): one, the whole welcome; a
-    group, a short welcome each and the shared part once; more of the group within DOOR_GROUP_S of the last welcome,
-    short ones only. Said with only Welcome on too."""
-    more = _door_more("in", now)
+    group, ONE shared line by n; more of the group (_door_more) or a count unsure (_door_sure), a welcome without
+    address or number. Said with only Welcome on too."""
+    more, sure = _door_more("in", ins), _door_sure(ins)
     log(f"Welcome: {len(ins)} came in through the door at {ins[0]['bearing']:+.0f} deg, {ins[0]['d']:.1f} m"
-        f"{' (more of the group)' if more else ''}: hello")
-    _door_said["in"] = now
-    _say([door_lines.welcome(len(ins), more, now, talk=_talk())], _lang(), True, ins[0]["bearing"])
+        f"{' (more of the group)' if more else ''}{'' if sure else ' (count unsure)'}: hello")
+    _door_said["in"] = max(e["t"] for e in ins)
+    _say([door_lines.welcome(len(ins), more, now, talk=_talk(), sure=sure)], _lang(), True, ins[0]["bearing"])
 
 
 def _door_ok():
@@ -1257,7 +1269,7 @@ def _door_voice(now):
         if _talking():
             return
         out = _door_take("out", now)
-        if out and _bye(_lang(), now, n=len(out)):
+        if out and _bye(_lang(), now, n=len(out), events=out):
             log(f"Welcome: {len(out)} left through the door at {out[0]['bearing']:+.0f} deg, {out[0]['d']:.1f} m: "
                 "goodbye")
             st["bye"] = (out[0]["bearing"], now)   # said at once, they are out of hearing in a second or two; the

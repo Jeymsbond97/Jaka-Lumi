@@ -3,6 +3,7 @@ waving detector (vision/waving.py) on the recordings of vision/wave_record.py wh
 local only: people in the pictures): python tests/test_wave_greet.py"""
 import json
 import math
+import re
 from pathlib import Path
 import time
 
@@ -615,20 +616,36 @@ assert len([e for e in g._door_events if not e["said"]]) == 3, g._door_events
 run(6040.5, 6043.0)
 assert len(said) == 1 and said[0] in [ko for _, ko in dl.GROUP_WELCOME[3]], said
 assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done
-# one more comes in while Lumi still speaks: nothing cuts the sentence; after it, a short welcome without address or
-# number (they are of the group)
+# one more comes in while Lumi still speaks, within DOOR_JOIN_S of the group's last: nothing cuts the sentence; after
+# it, a short welcome without address or number (they are of the group)
 done.clear()
 said.clear()
 g._speaking.acquire()                                                   # a sentence is being said
-g._door_note("in", 6050.0, -15.0, 2.5)
-run(6050.5, 6060.0)
+g._door_note("in", 6045.0, -15.0, 2.5)
+run(6045.5, 6060.0)
 assert said == [], said
 g._speaking.release()
 g._spoke["end"] = 6060.0
 run(6060.5, 6062.0)
 assert len(said) == 1 and said[0] in [ko for _, ko in dl.NEUTRAL_SHORT], said
+# a late joiner more than DOOR_JOIN_S after the group is a new guest of their own (owner review, 2026-12-11)
+said.clear()
+g._door_note("in", 6045.0 + g.DOOR_JOIN_S + 1.0, -15.0, 2.5)
+run(6045.0 + g.DOOR_JOIN_S + 1.5, 6045.0 + g.DOOR_JOIN_S + 3.0)
+assert len(said) == 1 and said[0] in WELCOMES_KO, said
+# two come in within DOOR_UNSURE_S, one seen by each camera far apart (not one person): the count is unsure, nobody is
+# addressed or counted
+said.clear()
+g._door_said.update({"in": 0.0, "out": 0.0})
+g._door_note("in", 6070.0, -20.0, 2.5, MID, "head")
+g._door_note("in", 6071.0, 25.0, 4.0, (MID[0] - 2.0, MID[1] + 1.0), "torso")
+assert len([e for e in g._door_events if not e["said"]]) == 2
+run(6071.5, 6074.0)
+assert len(said) == 1 and said[0] in [ko for _, ko in dl.NEUTRAL_WELCOME], said
+assert not re.search(r"두 분|세 분|여러분|손님,|, 손님", said[0]), said
 # someone comes in long after: the whole welcome again; someone waits past DOOR_FRESH_S after a sentence: late
 said.clear()
+g._door_said.update({"in": 0.0, "out": 0.0})
 g._door_note("in", 6100.0, -15.0, 2.5)
 run(6100.5, 6102.0)
 assert len(said) == 1 and said[0] in WELCOMES_KO, said
