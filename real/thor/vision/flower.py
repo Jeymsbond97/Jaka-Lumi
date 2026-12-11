@@ -153,8 +153,9 @@ LOOK_TRAVEL_PX = 0.3          # ... a degree of the largest joint turn from it w
 # saw the zone's far corners): flange pose (x, y, z mm, rx, ry, rz deg) and joints (deg), offline IK from `ready`'s
 # configuration, the zone's corners at least 61 px inside the picture. The zone's near edge (y 250) lies at row ~642,
 # where the finger tips hide its middle (u ~470-800). The route from `ready` is checked by manipulation/flower.py.
-LOOK_POSE = [124.02, 329.03, 25.72, -166.18, 14.01, -43.51]
-LOOK_JOINTS = [-236.36, -62.77, -75.52, -259.17, 99.05, -175.52]
+LOOK_POSE = [124.7, 393.7, 39.5, -171.5, 9.3, -44.7]     # plan_look() for the wrist calibration of 2026-12-11 12:27
+LOOK_JOINTS = [-240.6, -87.3, -22.1, -263.8, 105.7, -204.2]   # (camera turned again): 73 px margin; the pose of 12-10
+# ([124.02, 329.03, 25.72, -166.18, 14.01, -43.51]) kept only 18 px of LOOK_MARGIN_PX's 40 with it
 
 
 # ==================================================================================================== results

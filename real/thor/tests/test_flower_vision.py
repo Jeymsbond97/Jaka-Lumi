@@ -754,12 +754,14 @@ def test_the_head_side_from_the_pale_leaves(name):
     cluster at the picture's left end of the stalk, a finger tip near the other end. 15:25 the head side came out
     swapped (a knot's green cut by a finger counted as the leaves) and the rose was offered head-down."""
     path = DATA / name
-    if not path.exists() or not wrist_cam.CALIB.exists():
-        pytest.skip(f"no tests/data/{name} or no wrist calibration on this copy")
+    calib = flower.ROOT / "data" / "wrist_cam_calib_1210.json"         # the camera as it sat when they were taken
+    if not path.exists() or not calib.exists():
+        pytest.skip(f"no tests/data/{name} or no wrist calibration of 2026-12-10 on this copy")
     img = cv2.imread(str(path))
-    c = wrist_cam.load_calib(wrist_cam.CALIB)
-    est = flower.find_rose_wrist(img, flower.LOOK_POSE, TABLE_Z, c)
-    cam = flower.wrist_camera(flower.LOOK_POSE, c, img)
+    c = wrist_cam.load_calib(calib)
+    pose = [124.02, 329.03, 25.72, -166.18, 14.01, -43.51]              # the look pose they were taken from
+    est = flower.find_rose_wrist(img, pose, TABLE_Z, c)
+    cam = flower.wrist_camera(pose, c, img)
     head_u, free_u = cam.project([est.head_end, est.free_end])[:, 0]
     assert head_u < free_u and est.oriented and "head side from the leaves" in est.notes
 
