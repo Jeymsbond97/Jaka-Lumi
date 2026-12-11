@@ -784,6 +784,39 @@ g._home = lambda: False
 g._spoke["end"] = 0.0
 done.clear()
 said.clear()
+# the staff (owner, 2026-12-11): someone back within STAFF_BACK_S of going out, or crossing the door the third time
+# today, hears a staff line only, never the introduction or the visit's thanks; a guest in other clothes is a guest;
+# the memory (numbers in RAM only) is new each day
+g._home = lambda: True
+fresh()
+g._door_memory.day, g._door_memory.people = None, []
+staff_ko = {c: {ko for _, ko in dl.STAFF[c]} for c in dl.STAFF}
+k1 = {"t": 0.0, "look": A, "face": None}
+g._door_note("in", 6300.0, -20.0, 2.5, track=k1)
+run(6300.5, 6302.0)
+assert len(said) == 1 and said[0] in WELCOMES_KO, said                  # the first time: a guest
+said.clear()
+g._door_note("out", 6320.0, -20.0, 2.5, track=k1)
+run(6320.5, 6321.0)
+assert len(said) == 1 and not any(said[0] in v for v in staff_ko.values()), said   # out once: a guest's goodbye
+said.clear()
+g._door_note("in", 6340.0, -20.0, 2.5, track=k1)
+run(6340.5, 6342.0)
+assert len(said) == 1 and said[0] in staff_ko["back"], said              # back after going out: "다녀오셨습니까?"
+assert not any(w in said[0] for w in dl.STAFF_NEVER), said
+said.clear()
+g._door_note("out", 6360.0, -20.0, 2.5, track=k1)                        # the fourth crossing: a staff goodbye
+run(6360.5, 6361.0)
+assert len(said) == 1 and said[0] in staff_ko["out"] | staff_ko["done"], said
+said.clear()
+g._door_note("in", 6380.0, -20.0, 2.5, track={"t": 0.0, "look": B, "face": None})   # someone else: a guest
+run(6380.5, 6382.0)
+assert len(said) == 1 and said[0] in WELCOMES_KO, said
+said.clear()
+assert g._door_memory.find(A, None, 6390.0) is not None
+assert g._door_memory.find(A, None, 6390.0 + 86400.0) is None and g._door_memory.people == []   # a new day
+fresh()
+g._home = lambda: False
 
 # someone waves: Welcome at home greets them aloud, with only Welcome on too (talk off), the first time and when they
 # wave again; no jokes without talk; with only Wave on (not Welcome at home) not a word (owner, 2026-12-09)

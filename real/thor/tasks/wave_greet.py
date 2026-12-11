@@ -111,6 +111,8 @@ DOOR_SPLIT_DEG = 5.0         # ... deg between two events of one kind in the sam
                              # in distance and count apart
 DOOR_GATHER_S = 0.5          # s after the last of people coming in (leaving) together before Lumi speaks: one group ...
 DOOR_GATHER_MAX_S = 2.0      # ... but never longer than this after the first of them
+STAFF_BACK_S = 4 * 3600.0    # s after going out within which someone coming in again is staff ("다녀오셨습니까?")
+STAFF_CROSSINGS = 2          # door crossings today from which someone is staff (owner, 2026-12-11)
 DOOR_JOIN_S = 8.0            # s after the last of a group welcomed (seen off) that someone coming in (leaving) is one
                              # more of it: a short word without address; later a new guest (owner review, 2026-12-11)
 DOOR_UNSURE_S = 3.0          # s between two arrivals (leaves) from the two cameras within which their count is unsure:
@@ -373,8 +375,9 @@ def _cut(box, intr):
 
 
 def door_spots(spots):
-    """The spots the door watch trusts: [(bearing, distance, floor spot)] of people not cut by the frame's edge."""
-    return [s[:3] for s in spots if not (len(s) > 3 and s[3])]
+    """The spots the door watch trusts: [(bearing, distance, floor spot, look, face)] of people not cut by the frame's
+    edge (look and face when the spot has them: the door memory)."""
+    return [s[:3] + tuple(s[4:]) for s in spots if not (len(s) > 3 and s[3])]
 
 
 def look_frame(cam, watcher, t, img, depth, intr, yaw, waist, now):
@@ -389,7 +392,7 @@ def look_frame(cam, watcher, t, img, depth, intr, yaw, waist, now):
             continue
         at, d = a
         look = reid.look(img, p["box"])
-        face = reid.face(img, p["box"]) if is_waving and d <= reid.FACE_MAX_M else None
+        face = reid.face(img, p["box"]) if d <= reid.FACE_MAX_M and (is_waving or _facing(p["kp"])) else None
         with _met_lock:                          # someone greeted, still in view: stays known
             known = _known(look, face, now)
             if known:
@@ -397,7 +400,7 @@ def look_frame(cam, watcher, t, img, depth, intr, yaw, waist, now):
         bearing = yaw - math.degrees(math.atan((at[0] - intr["cx"]) / intr["fx"]))
         spot = _floor(bearing, d, yaw, waist)
         people.append([bearing, d, look, None, _behind_door(spot), False])
-        spots.append((bearing, d, spot, _cut(p["box"], intr)))
+        spots.append((bearing, d, spot, _cut(p["box"], intr), look, face))
         facing.append(_facing(p["kp"]))
         with _met_lock:                          # someone already waved at, still in view: stays known
             _passed.known = [k for k in _passed.known if now - k.last_seen < ROOM_GONE_S]
@@ -510,7 +513,7 @@ def _door_look(cam, spots, now):
                                                  # (not when a track goes on there: them, their depth jumped)
         lost.append(k)
     match = _door_match(tracks, [s[2] for s in spots], now)
-    for j, (bearing, d, spot) in enumerate(spots):
+    for j, (bearing, d, spot, *who) in enumerate(spots):
         s, along = _door_side(spot)
         at_door = s <= DOOR_OUT_M and -DOOR_SIDE_M <= along <= length + DOOR_SIDE_M
         k = match.get(j)
@@ -520,13 +523,18 @@ def _door_look(cam, spots, now):
             old = min(lost, key=lambda o: math.dist(o["spot"], spot), default=None)  # inside (0: never)
             if old is not None and math.dist(old["spot"], spot) <= DOOR_REBORN_M:
                 lost.remove(old)                 # the same person again: what they did so far still counts
-                k.update({n: old[n] for n in ("from_door", "door_t", "out_t", "in", "room_t")})
+                k.update({n: old[n] for n in ("from_door", "door_t", "out_t", "in", "room_t", "look", "face")
+                          if n in old})
             tracks.append(k)
         else:
             dt = max(1e-3, now - k["t"])
             k["v"] = tuple(max(-DOOR_WALK_MPS, min(DOOR_WALK_MPS, 0.5 * v + 0.5 * (b - a) / dt))
                            for v, a, b in zip(k["v"], k["spot"], spot))
         k.update(spot=spot, t=now, at_door=at_door, bearing=bearing, d=d, s=s)
+        if who and who[0] is not None:           # how they look, for the door memory (_door_staff)
+            k["look"] = reid.blend(k.get("look"), who[0])
+        if len(who) > 1 and who[1] is not None:
+            k["face"] = reid.blend_face(k.get("face"), who[1])
         if s >= DOOR_IN_M:
             k["room_t"] = now
         outside = s <= -DOOR_OUTSIDE_M and -DOOR_SIDE_M <= along <= length + DOOR_GLASS_M
@@ -772,7 +780,9 @@ def _bye(lang, now, door=True, n=1, events=()):
         if n <= 0:
             return False
         events = list(events) or [{"t": now, "cam": ""}]
-        pair = door_lines.goodbye(n, _door_more("out", events), sure=_door_sure(events))
+        staff = _door_staff(events, "out", now)
+        pair = door_lines.staff_line(staff) if staff else \
+            door_lines.goodbye(n, _door_more("out", events), sure=_door_sure(events))
         _door_said["out"], _bye_said["t"] = max(e["t"] for e in events), now
         _say([pair], lang, True)
         return True
@@ -781,6 +791,57 @@ def _bye(lang, now, door=True, n=1, events=()):
     _bye_said["t"] = _bye_said["heard"] = now
     _say(wave_lines.BYE, lang, True)
     return True
+
+
+class _DoorMemory:
+    """Who crossed the door today (owner, 2026-12-11: the staff): each person by face, else clothes (vision/reid.py),
+    how often they crossed and their last crossing. In RAM only (numbers, no picture: nothing on the disk), cleared
+    at midnight KST."""
+
+    def __init__(self):
+        self.day, self.people = None, []         # people: [{"who": reid.Person, "n": crossings, "kind", "t"}]
+
+    def find(self, look, face, now):
+        if self.day != door_lines.day(now):
+            self.day, self.people = door_lines.day(now), []
+        hits = [(reid.likeness(look, face, p["who"].look, p["who"].face), p) for p in self.people
+                if reid.alike(look, face, p["who"].look, p["who"].face)]
+        return max(hits, key=lambda h: (h[0][0] == "face", h[0][1]), default=(None, None))[1]
+
+    def crossed(self, look, face, kind, now):
+        """They crossed (`kind` "in" / "out") at `now`: what was known of them before ({"n", "kind", "t"}, None for
+        someone not seen at the door today)."""
+        p = self.find(look, face, now)
+        before = None if p is None else {"n": p["n"], "kind": p["kind"], "t": p["t"]}
+        if p is None:
+            p = {"who": reid.Person(look, face, now), "n": 0}
+            self.people.append(p)
+        else:
+            p["who"].seen(look, face, now)
+        p.update(n=p["n"] + 1, kind=kind, t=now)
+        return before
+
+
+_door_memory = _DoorMemory()
+
+
+def _door_staff(events, kind, now):
+    """The staff case (door_lines.staff_case) of `events` [event] crossing now when they all are staff, else None:
+    staff is someone back within STAFF_BACK_S of going out, or who crossed the door STAFF_CROSSINGS times today
+    already (owner, 2026-12-11). Each crossing is remembered (_door_memory); someone without a look is a guest."""
+    cases = []
+    for e in events:
+        k = e.get("track") or {}
+        if k.get("look") is None and k.get("face") is None:
+            cases.append(None)
+            continue
+        before = _door_memory.crossed(k.get("look"), k.get("face"), kind, now)
+        back = bool(before) and kind == "in" and before["kind"] == "out" and now - before["t"] <= STAFF_BACK_S
+        staff = bool(before) and (back or before["n"] >= STAFF_CROSSINGS)
+        cases.append(door_lines.staff_case(kind, back, now) if staff else None)
+    if cases and all(cases):
+        return cases[0]
+    return None
 
 
 def _door_more(kind, events):
@@ -801,11 +862,15 @@ def _door_sure(events):
 def _door_welcome(ins, now):
     """The door's welcome for those who came in together, `ins` [event] (owner, 2026-12-11): one, the whole welcome; a
     group, ONE shared line by n; more of the group (_door_more) or a count unsure (_door_sure), a welcome without
-    address or number. Said with only Welcome on too."""
-    more, sure = _door_more("in", ins), _door_sure(ins)
+    address or number; the staff (_door_staff), their own short line. Said with only Welcome on too."""
+    more, sure, staff = _door_more("in", ins), _door_sure(ins), _door_staff(ins, "in", now)
     log(f"Welcome: {len(ins)} came in through the door at {ins[0]['bearing']:+.0f} deg, {ins[0]['d']:.1f} m"
-        f"{' (more of the group)' if more else ''}{'' if sure else ' (count unsure)'}: hello")
+        f"{' (more of the group)' if more else ''}{'' if sure else ' (count unsure)'}"
+        f"{f' (staff: {staff})' if staff else ''}: hello")
     _door_said["in"] = max(e["t"] for e in ins)
+    if staff:                                    # the staff: never the introduction or thanks for the visit
+        _say([door_lines.staff_line(staff)], _lang(), True)
+        return
     _say([door_lines.welcome(len(ins), more, now, talk=_talk(), sure=sure)], _lang(), True, ins[0]["bearing"])
 
 
@@ -1311,18 +1376,23 @@ def _door_voice(now):
     if _task_running():
         for kind in ("in", "out"):
             for e in _door_take(kind, now):
+                _door_staff([e], kind, now)      # remembered all the same (the staff's crossings)
                 log(f"door: someone {'came in' if kind == 'in' else 'left'} at {e['bearing']:+.0f} deg during a task "
                     "with the arm: not spoken to")
         return
     if _chat():
         for e in _door_take("out", now):
+            _door_staff([e], "out", now)
             log(f"door: someone left at {e['bearing']:+.0f} deg during a conversation: no goodbye")
         ins = _door_take("in", now)
+        _door_staff(ins, "in", now)
         if ins and not _talking():
             log(f"door: {len(ins)} came in during a conversation: a short welcome between its sentences")
             _say(door_lines.CHAT_WELCOME, _lang(), True)
         return
     for e in _door_events:
+        if not e["said"]:
+            _door_staff([e], e["kind"], now)
         e["said"] = True
 
 

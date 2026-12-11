@@ -66,7 +66,8 @@ def run_spots(clip, every=1):
         watcher = watchers.setdefault(cam, waving.Watcher())
         waist = (f.get("pose") or [0.0, 0.0])[1]
         spots = g.look_frame(cam, watcher, f["t"], img, depth, intr[cam], f.get("yaw") or 0.0, waist, f["t"])
-        out.append([f["t"], cam, [[b, d, list(s), cut] for b, d, s, cut in spots]])
+        out.append([f["t"], cam, [[b, d, list(s), cut] for b, d, s, cut, *_ in spots]])   # no looks: numbers of
+        # people, kept local, are not needed for the door's events
     (clip / "spots.json").write_text(json.dumps(out))
     return out
 
