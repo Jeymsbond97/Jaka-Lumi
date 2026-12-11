@@ -26,7 +26,8 @@ LATE_FROM = 19.0             # KST hour from which "늦은 저녁" (late evening
 TIMED_SHARE = 0.25           # how often a single welcome opens with the time of day (owner: only by the clock)
 RECENT = 20                  # lines of a bank said lately that are not said again (owner, 2026-12-11)
 PART_RECENT = 4              # parts said lately that are not used again in the next lines
-SHORTS_MAX = 3               # short welcomes in one go at most (a bigger group: the shared part covers the rest)
+SHORTS_MAX = 3               # short welcomes in one go at most (a bigger group: the shared part covers the rest); a
+                             # group's later ones get one per way to address them (_HI_NEXT) at most
 
 # ---------- one guest comes in: OPEN + INTRO + HELP ----------
 OPEN = [
@@ -259,7 +260,9 @@ def _join(*pairs):
     return " ".join(p[0] for p in pairs), " ".join(p[1] for p in pairs)
 
 
-SAY_ONCE = ("반갑", "기쁩", "환영", "쿳션", "감사", "루미")   # said in one part only of a line (no "반갑습니다 ... 반갑습니다")
+SAY_ONCE = ("반갑", "기쁩", "환영", "쿳션", "감사", "루미", "어서", "안녕히", "또 뵙", "조심", "발밑", "안녕하",
+            "반가웠", "하루")
+# said in one part only of what is said at once (no "반갑습니다 ... 반갑습니다", owner review 2026-12-11)
 
 
 def _all(*parts):
@@ -303,14 +306,41 @@ def period(now=None):
     return "late"
 
 
-def _line(bank, rng):
+def _says(ko):
+    """The SAY_ONCE words a Korean line says."""
+    return {w for w in SAY_ONCE if w in ko}
+
+
+def _address(ko):
+    """Who a short line speaks to ("함께 오신 손님" of "함께 오신 손님, 어서 오십시오."), None for a longer line."""
+    head = ko.split(".")[0]
+    return head.split(",")[0] if "," in head else None
+
+
+def _line(bank, rng, said=None):
     """A line of the bank `bank` (_COMBOS) not among the last RECENT said, none of its parts among the last ones used
-    when there is such a line."""
-    combos = [c for c in _COMBOS[bank] if c[0] not in _recent[bank]]
-    line, parts = rng.choice([c for c in combos if not any(p in _parts for p in c[1])] or combos or _COMBOS[bank])
+    when there is such a line. `said`: what the utterance it joins said so far ({"words", "to"}): a line that says a
+    SAY_ONCE word again, or speaks to the same "함께 오신 손님" again, only when there is no other (owner review,
+    2026-12-11: never "반갑습니다 ... 반갑습니다" in one go)."""
+    every = _COMBOS[bank]
+    fresh = [c for c in every if c[0] not in _recent[bank]]
+    if said is not None:
+        new = [c for c in every if not _says(c[0][1]) & said["words"] and _address(c[0][1]) not in said["to"]]
+        fresh_new = [c for c in new if c in fresh] if len(new) < len(every) else fresh
+    else:
+        new = fresh_new = fresh
+    pick = [c for c in fresh_new if not any(p in _parts for p in c[1])] or fresh_new or new or fresh or every
+    line, parts = rng.choice(pick)
     _recent[bank].append(line)
     _parts.extend(parts)
+    if said is not None:
+        said["words"] |= _says(line[1])
+        said["to"].add(_address(line[1]))
     return line
+
+
+def _new_said():
+    return {"words": set(), "to": set()}
 
 
 def single_welcome(now=None, rng=random):
@@ -319,44 +349,50 @@ def single_welcome(now=None, rng=random):
     return _line(f"timed_{period(now)}" if rng.random() < TIMED_SHARE else "single", rng)
 
 
-def short_welcome(i=0, rng=random):
+def short_welcome(i=0, rng=random, said=None):
     """A short welcome for the `i`-th guest of a group (0: the first)."""
-    return _line("short" if i == 0 else "short_next", rng)
+    return _line("short" if i == 0 else "short_next", rng, said)
 
 
-def group_welcome(rng=random):
+def group_welcome(rng=random, said=None):
     """The shared part for a group, once: the introduction and the offer to help, plural."""
-    return _line("group", rng)
+    return _line("group", rng, said)
 
 
 def single_bye(rng=random):
     return _line("bye", rng)
 
 
-def short_bye(i=0, rng=random):
-    return _line("sbye" if i == 0 else "sbye_next", rng)
+def short_bye(i=0, rng=random, said=None):
+    return _line("sbye" if i == 0 else "sbye_next", rng, said)
 
 
-def group_bye(rng=random):
-    return _line("group_bye", rng)
+def group_bye(rng=random, said=None):
+    return _line("group_bye", rng, said)
 
 
 def welcome(n, more=False, now=None, rng=random):
     """What to say for `n` people who came in at once, as a host: one alone, the whole welcome; a group, a short
     welcome each (SHORTS_MAX at most) and the shared part once. `more`: others came in just before and heard the
-    shared part already: only the short welcomes (as the next ones of the group)."""
+    shared part already: only the short welcomes (as the next ones of the group, one per way to address them). No
+    SAY_ONCE word and no address twice in what is said in one go."""
+    said = _new_said()
     if more:
-        return _join(*(short_welcome(i + 1, rng) for i in range(min(n, SHORTS_MAX))))
+        return _join(*(short_welcome(i + 1, rng, said) for i in range(min(n, len(_HI_NEXT)))))
     if n <= 1:
         return single_welcome(now, rng)
-    return _join(*(short_welcome(i, rng) for i in range(min(n, SHORTS_MAX))), group_welcome(rng))
+    shared = group_welcome(rng, said)          # picked first: the short ones have more ways round its words
+    return _join(*(short_welcome(i, rng, said) for i in range(min(n, SHORTS_MAX))), shared)
 
 
 def goodbye(n, more=False, rng=random):
     """What to say for `n` people who left at once: one, the whole goodbye; a group, a short goodbye each and the
-    shared goodbye once; `more` (others of the group were seen off just before): only the short goodbyes."""
+    shared goodbye once; `more` (others of the group were seen off just before): only the short goodbyes. No
+    SAY_ONCE word and no address twice in one go."""
+    said = _new_said()
     if more:
-        return _join(*(short_bye(i + 1, rng) for i in range(min(n, SHORTS_MAX))))
+        return _join(*(short_bye(i + 1, rng, said) for i in range(min(n, len(_BYE_NEXT)))))
     if n <= 1:
         return single_bye(rng)
-    return _join(*(short_bye(i, rng) for i in range(min(n, SHORTS_MAX))), group_bye(rng))
+    shared = group_bye(rng, said)
+    return _join(*(short_bye(i, rng, said) for i in range(min(n, SHORTS_MAX))), shared)

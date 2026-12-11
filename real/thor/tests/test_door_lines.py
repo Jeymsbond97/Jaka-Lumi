@@ -110,6 +110,24 @@ def test_no_repeat_within_20():
         assert line not in said[max(0, i - 20):i], (i, line)
 
 
+def test_nothing_twice_in_one_go():
+    """Owner review, 2026-12-11: no SAY_ONCE word in two parts of what is said at once (the short welcomes and the
+    shared part together), never the same address twice ("함께 오신 손님 ... 함께 오신 손님")."""
+    rng = random.Random(7)
+    shorts = {l[1] for l in dl.SHORT_WELCOME + dl.SHORT_BYE}
+    for i in range(600):
+        n, more = 2 + i % 4, i % 3 == 2
+        en, ko = (dl.welcome if i % 2 else dl.goodbye)(n, more=more, rng=rng)
+        said = sentences(ko)
+        parts = [p for p in said if p in shorts]
+        assert parts == said[:len(parts)] and len(parts) >= 1, ko
+        parts.append(" ".join(said[len(parts):]))                # the shared part (empty for `more`)
+        to = [dl._address(p) for p in parts[:-1]]
+        assert len(to) == len(set(to)), ko
+        for w in dl.SAY_ONCE:
+            assert sum(w in p for p in parts) <= 1, (w, ko)
+
+
 def test_group_like_a_host():
     rng = random.Random(5)
     en, ko = dl.welcome(1, rng=rng)
