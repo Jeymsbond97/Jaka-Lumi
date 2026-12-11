@@ -61,7 +61,7 @@ g._head_yaw = lambda: 0.0
 g._too_close = lambda: False
 g._waver = lambda: waver["w"]
 said = []
-real_say, g._say = g._say, (lambda lines, lang, always=False: said.append(lines[0][lang]))
+real_say, g._say = g._say, (lambda lines, lang, always=False, bearing=None: said.append(lines[0][lang]))
 switch = {"on": True, "free": True}
 g._on, g._free = (lambda: switch["on"]), (lambda: switch["free"])
 g._off = lambda: switch.update(on=False)
@@ -726,7 +726,8 @@ g._bye_said["t"] = 0.0
 said.clear()
 g._bye(0, 6400.0)                                   # English asked: English
 assert len(said) == 1 and said[0] in [en for en, _ in dl.SINGLE_BYE], said
-mouth.say, g._talk, g._say = real_mouth, real_talk, (lambda lines, lang, always=False: said.append(lines[0][lang]))
+mouth.say, g._talk = real_mouth, real_talk
+g._say = lambda lines, lang, always=False, bearing=None: said.append(lines[0][lang])
 waver["w"] = None
 fresh()
 arm["at"] = "wave_start"
@@ -1055,7 +1056,7 @@ speech.set()
 while g._speaking.locked():
     time.sleep(0.01)
 mouth.say, g._bg, motion.move_path = real_mouth3, real_bg3, real_mp3
-g._say = lambda lines, lang, always=False: said.append(lines[0][lang])
+g._say = lambda lines, lang, always=False, bearing=None: said.append(lines[0][lang])
 
 g.DOOR = None                                       # no door: the head stays on them, as before
 held_at_home()

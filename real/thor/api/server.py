@@ -2297,6 +2297,16 @@ class ModesBody(BaseModel):
                                                    "who come into view, wave back, keep alive; alone or with the others")
 
 
+@app.get("/greet/invite", tags=["assistant"],
+         summary="The greeting's invite window: until when (epoch s) the guest at bearing_deg may answer without a "
+                 "wake word")
+def greet_invite():
+    """A door, room or wave greeting line that asked for an answer opens it, until INVITE_S after the line ended
+    (tasks/wave_greet.invite); {"until": 0.0, "bearing_deg": null} when none is open. bearing_deg: deg from the
+    waist's front, + left."""
+    return wave_greet.invite()
+
+
 @app.get("/assistant/modes", tags=["assistant"], summary="Greeter / patrol / wave greeting switches")
 def modes_get():
     return {**read_modes(), "running": bool(assistant_pids())}

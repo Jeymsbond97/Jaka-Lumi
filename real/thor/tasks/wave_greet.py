@@ -17,6 +17,8 @@ off: it never moves again by itself after a stop.
 """
 import json
 import math
+import os
+import pathlib
 import random
 import threading
 import time
@@ -139,6 +141,11 @@ RAISE_WAIT_S = 10.0          # s a drive waits for someone right by the arm to s
                              # (else it drives in look); estimate
 IDLE_RETRY_S = 1.0          # s between two asks whether Lumi is idle (it asks the base whether it charges)
 CLOSE_FRESH_S = 1.5          # s a camera service detection counts for the too-close check
+INVITE_S = 8.0               # s after a line that asks for an answer (a question, "불러 주십시오") that the guest's
+                             # answer is taken without a wake word: the invite window (owner review, 2026-12-11)
+INVITE_PATH = pathlib.Path("/dev/shm/lumi_greet_invite.json")   # the window for the talk, in another process
+                             # (assistant/lumi.py) or the API's (GET /greet/invite)
+SYNTH_S = 1.0                # s before the voice starts a line (the speech synthesis; estimate)
 LINK_RETRY_S = 3.0           # s before trying again when the arm controller or the base did not answer (the controller
                              # now and then closes the connection, the base refuses while it loads a map): not a stop
 
@@ -150,7 +157,7 @@ _room_tracks = {c: [] for c in CAMERAS}   # people each camera follows for the r
 _door_events = []                    # who came in or left through the door: {kind ("in" / "out"), t, bearing, d, spot,
                                      # cam, said, twin}, one per person (_door_note), the last DOOR_KEEP_S
 _door_said = {"in": 0.0, "out": 0.0}   # when the door's last welcome / goodbye was said
-_spoke = {"end": 0.0}                # when the last sentence (_say) ended
+_spoke = {"end": 0.0, "until": 0.0}   # when the last sentence (_say) ended, when it should end (estimate)
 _bye_said = {"t": 0.0, "heard": 0.0}   # when the last goodbye was said (for a leave or a spoken goodbye), and the last
                                      # one back to a goodbye heard (_bye)
 _met = reid.People()                 # people greeted (introduced to), forgotten GONE_S after they leave the view
@@ -633,19 +640,29 @@ def _bg(fn, *args):
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
-def _say(lines, lang, always=False):
+def _say(lines, lang, always=False, bearing=None):
     """One line of `lines` in language 0 (English) / 1 (Korean), in the background; skipped while Lumi speaks and
     when talk is not allowed (only Wave / Welcome on: Lumi only waves, owner 2026-11-16) unless `always` (Welcome at
     home: the hello for someone who comes in through the door, the goodbye, the greeting of someone who waves; owner
-    2026-12-09)."""
-    line = random.choice(lines)[lang]
-    if not (always or _talk()):
+    2026-12-09). With talk off only lines that promise and ask nothing (nobody would answer: owner review,
+    2026-12-11). A line that asks for an answer said to someone at `bearing` (deg from the waist's front, + left)
+    opens the invite window (_invite_open) with talk on."""
+    talk = _talk()
+    if not talk:
+        lines = [l for l in lines if not door_lines.promises(l[1])] or lines
+    pair = random.choice(lines)
+    line = pair[lang]
+    asks = talk and bearing is not None and door_lines.asks(pair[1])
+    if not (always or talk):
         log(f"skipped: {line!r} (talk is off: only Wave / Welcome away from the charger)")   # every greeting says
         return False                                                                       # why it is silent
     if not _speaking.acquire(blocking=False):  # taken here, not in the thread: the swings that follow at once see
         log(f"skipped: {line!r} (still saying the last one)")   # the sentence running (_talking) and go on while
         return False                                            # it is said
     log(f"said: {line!r}")
+    _spoke["until"] = time.time() + SYNTH_S + door_lines.speech_s(line)   # when the voice should be done (the swings)
+    if asks:
+        _invite_open(_spoke["until"] + INVITE_S, bearing)
 
     def run():
         try:
@@ -655,9 +672,38 @@ def _say(lines, lang, always=False):
             log(f"say failed: {e!r}")
         finally:
             _spoke["end"] = time.time()
+            if asks:
+                _invite_open(_spoke["end"] + INVITE_S, bearing)
             _speaking.release()
     _bg(run)
     return True
+
+
+def _invite_open(until, bearing):
+    """The invite window: until `until` (epoch s) the guest at `bearing` (deg from the waist's front, + left) may
+    answer the line Lumi said without a wake word. Written for the talk in another process (INVITE_PATH)."""
+    data = json.dumps({"until": round(until, 2), "bearing_deg": round(bearing, 1)})
+    try:
+        tmp = INVITE_PATH.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(data)
+        os.replace(tmp, INVITE_PATH)             # atomic: a reader never sees half a file
+    except OSError as e:
+        log(f"invite not written: {e!r}")
+    log(f"invite open until {time.strftime('%H:%M:%S', time.localtime(until))} at {bearing:+.0f} deg")
+
+
+def invite(now=None):
+    """{"until": epoch s, "bearing_deg": deg from the waist's front (+ left)} of the open invite window (a greeting
+    line asked for an answer, INVITE_S after it ended), {"until": 0.0, "bearing_deg": None} when none is open. GET
+    /greet/invite; the talk (assistant/lumi.py) takes an answer without a wake word while it is open."""
+    now = time.time() if now is None else now
+    try:
+        d = json.loads(INVITE_PATH.read_text())
+        if float(d["until"]) > now:
+            return {"until": float(d["until"]), "bearing_deg": d.get("bearing_deg")}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {"until": 0.0, "bearing_deg": None}
 
 
 def _talking():
@@ -703,7 +749,7 @@ def _door_welcome(ins, now):
     log(f"Welcome: {len(ins)} came in through the door at {ins[0]['bearing']:+.0f} deg, {ins[0]['d']:.1f} m"
         f"{' (more of the group)' if more else ''}: hello")
     _door_said["in"] = now
-    _say([door_lines.welcome(len(ins), more, now)], _lang(), True)
+    _say([door_lines.welcome(len(ins), more, now, talk=_talk())], _lang(), True, ins[0]["bearing"])
 
 
 def _door_ok():
@@ -832,7 +878,7 @@ def _greet(w, lang):
     log(f"someone waves at {bearing:+.0f} deg: arm up")
     _busy.set()
     _head_to(bearing)
-    _say(_greeting(w), lang, _home())    # Welcome at home greets who waves aloud, alone too (owner, 2026-12-09); said
+    _say(_greeting(w), lang, _home(), bearing)   # Welcome at home greets who waves aloud, alone too (owner, 2026-12-09); said
     _up(route)                           # in the background while the arm goes up and swings
     n = 0
     while n < GREET_SWINGS or _talking() and n < TALK_SWINGS_MAX:   # even if they stopped while the arm went up;
@@ -1221,7 +1267,7 @@ def step(now):
             st["refused_until"] = now + REFUSED_S
     elif w or st["owed"] > 0:            # they stopped: the swings owed still run
         if w and new:
-            _say(_greeting(w), st["lang"], _home())
+            _say(_greeting(w), st["lang"], _home(), w[0])
         elif w and now > st["next_joke"]:
             _say(wave_lines.LONG, st["lang"])
             st["next_joke"] = now + JOKE_EVERY_S
@@ -1253,9 +1299,11 @@ def step(now):
                     st["people_wave"] = st["idle_at"] = now
             elif _home() and (p := _room_person(now)) is not None:          # someone in the room comes toward
                 log(f"Welcome: someone in the room at {p[0]:+.0f} deg, {p[1]:.1f} m comes my way: hello")   # Lumi
-                _say([wave_lines.room_line()], _lang(), True)    # a hello, the introduction, an offer to help: never
-                if not _someone_within(IDLE_CLEAR_M):           # the door's welcome (owner, 2026-12-11); the swings
-                    _held_swings(p[0], _home, now)              # only with nobody by the arm
+                # a hello, the introduction, an offer to help: never the door's welcome (owner, 2026-12-11); the
+                # swings only with nobody by the arm
+                _say([wave_lines.room_line(talk=_talk())], _lang(), True, p[0])
+                if not _someone_within(IDLE_CLEAR_M):
+                    _held_swings(p[0], _home, now)
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
             elif st["head_out"] and _home() and (now - st["head_out"] >= HOLD_S or

@@ -332,13 +332,23 @@ ROOM = [
     ("Hello! I'm Lumi. If there is anything I can do for you, please call me.",
      "안녕하세요! 저는 루미입니다. 제가 도와드릴 일이 있으면 불러 주십시오."),
     ("Hello! Nice to see you. I'm the assistant robot Lumi.", "안녕하세요! 반갑습니다. 저는 어시스턴트 로봇 루미입니다."),
+    # with talk off (only Welcome) only these, which offer and ask nothing (room_line)
+    ("Hello! I'm Lumi. Have a pleasant time.", "안녕하세요! 저는 루미입니다. 편안한 시간 보내십시오."),
+    ("Hello! I'm Cutshion's robot Lumi. Have a good day.", "안녕하십니까! 쿳션의 로봇 루미입니다. 좋은 하루 보내십시오."),
+    ("Hello! It's nice to see you. I'm Lumi.", "안녕하세요! 뵙게 되어 반갑습니다. 저는 루미입니다."),
+    ("Hello! I'm Lumi, the robot of this office.", "안녕하십니까! 저는 이곳의 로봇 루미입니다."),
+    ("Hello! I'm Lumi. Have a good time.", "안녕하세요! 루미입니다. 좋은 시간 되십시오."),
+    ("Hello! I'm the assistant robot Lumi. Have a pleasant day.", "안녕하십니까! 어시스턴트 로봇 루미입니다. 즐거운 하루 되십시오."),
 ]
 _room_recent = collections.deque(maxlen=DOOR_RECENT // 2)
 
 
-def room_line(rng=random):
-    """One (English, Korean) room greeting, never one of the last DOOR_RECENT / 2 said."""
-    fresh = [l for l in ROOM if l not in _room_recent] or ROOM
+def room_line(rng=random, talk=True):
+    """One (English, Korean) room greeting, never one of the last DOOR_RECENT / 2 said. `talk` off (only Welcome):
+    one that offers and asks nothing (owner review, 2026-12-11: nobody would answer)."""
+    from tasks import door_lines
+    bank = ROOM if talk else [l for l in ROOM if not door_lines.promises(l[1])]
+    fresh = [l for l in bank if l not in _room_recent] or bank
     line = rng.choice(fresh)
     _room_recent.append(line)
     return line
