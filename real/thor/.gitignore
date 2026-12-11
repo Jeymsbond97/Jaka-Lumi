@@ -77,3 +77,9 @@ sim/sorting/assets/app_cache/
 rl/sorting/assets/
 rl/sorting/media/
 rl/sorting/policies/
+
+# Camera frames of the owner's rose stay on the Thor
+tests/data/flower_*.jpg
+
+# Door greeter replay clips (people at the door): local only
+tests/data/door_clips/
