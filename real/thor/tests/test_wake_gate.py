@@ -5,6 +5,7 @@ from assistant import wake_gate as g
 
 # ---- called by name: (words, the request left after the call) ----
 CALLS = [
+    ("이리 와 Lumi", "이리 와"), ("꽃 하나 주세요, Lumi.", "꽃 하나 주세요"),   # whisper's Latin name after Korean words
     ("Lumi.", ""), ("Lumi?", ""), ("Hey Lumi", ""), ("Hi Lumi.", ""), ("Hello, Lumi!", ""), ("Okay Lumi", ""),
     ("Wake up Lumi.", ""), ("Lumi, wake up.", ""), ("Hey Lumi, wake up!", ""), ("Lumi. Lumi. Lumi.", ""),
     ("루미야.", ""), ("루미야", ""), ("루미!", ""), ("루미?", ""), ("헤이 루미", ""), ("헤이루미", ""), ("하이 루미!", ""),

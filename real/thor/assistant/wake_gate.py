@@ -56,7 +56,8 @@ KO_END = re.compile(r"(?:요|야|니|까|냐|줘|래|해|어|아|지|죠|세요|
 KO_COPULA_BEFORE = re.compile(r"(?:[가-힣](?:이|가|은|는)|이거|저거|그거|이건|저건|그건|얘|쟤|걔|여기|저기|거기|이름|이게|저게|그게)\s*$")
 
 _NORM = [(re.compile(rf"\b{EN_NAME}(?=[가-힣])", re.I), "루미"),   # whisper writes "Lumi가", "Lumi야" in Korean
-         (re.compile(r"(?<![가-힣])(헤이|하이)(?=루미|누미|루비)"), r"\1 ")]
+         (re.compile(r"(?<![가-힣])(헤이|하이)(?=루미|누미|루비)"), r"\1 "),
+         (re.compile(rf"(?<=[가-힣])([\s,.!?~]+){EN_NAME}(?=[\s,.!?~]*$)", re.I), r"\1루미")]   # "이리 와 Lumi": Korean
 _KO_BEFORE = r"(?:(?<![가-힣])|(?<=헤이 )|(?<=하이 ))"   # not inside a word ("일루미네이션")
 _KO_NOT_AFTER = r"(?!나|네이|노|녀|니스|넌스)"             # 루미나리에, 루미네이션, 루미노
 KO_VOC = re.compile(rf"(?<![가-힣]){KO_ANY}\s?{VOC}(?![가-힣])")                           # 루미야, 루미 씨, 루비야
