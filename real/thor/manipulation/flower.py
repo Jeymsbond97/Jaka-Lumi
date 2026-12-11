@@ -708,6 +708,56 @@ def wait_heard(wait_s):
 
 
 _running = threading.Event()
+_paused = threading.Event()             # POST /skills/flower/pause: no new move until /resume (STOP still ends it)
+PAUSE_MOVES = ("move_joints", "move_line", "home", "close", "open", "turn_to", "front")   # held before they start
+
+
+def pause_now():
+    """POST /skills/flower/pause ("잠깐", "잠시만"): no new move starts until resume_now(); the move under way ends
+    where it was going (a stop mid-move would leave the skill not knowing where the arm is). The offer's timeout
+    stands still meanwhile. A pause before the grasp closes looks at the rose again on resume (it may have been
+    moved). Lumi's question ("계속할까요?") is the assistant's."""
+    if not _running.is_set():
+        return _answer(False, NOT_RUNNING_SAID, paused=False)
+    _paused.set()
+    state["paused"] = True
+    log("voice: pause")
+    return _answer(True, paused=True)
+
+
+def resume_now():
+    """POST /skills/flower/resume: go on after pause_now()."""
+    if not _running.is_set():
+        return _answer(False, NOT_RUNNING_SAID, paused=False)
+    was = _paused.is_set()
+    _paused.clear()
+    state["paused"] = False
+    if was:
+        log("voice: resume")
+    return _answer(True, paused=False)
+
+
+class _Pausable:
+    """The skill's robot, each move of PAUSE_MOVES held while paused (FlowerSkill._hold)."""
+
+    def __init__(self, robot, skill):
+        object.__setattr__(self, "_robot", robot)
+        object.__setattr__(self, "_skill", skill)
+
+    def __getattr__(self, name):
+        f = getattr(self._robot, name)
+        if name not in PAUSE_MOVES or not callable(f):
+            return f
+
+        def held(*a, **k):
+            self._skill._hold(relook=True)
+            if name == "close":
+                self._skill.relook_ok = False               # closed on the stalk: no relook from here on
+            return f(*a, **k)
+        return held
+
+    def __setattr__(self, name, value):
+        setattr(self._robot, name, value)
 
 
 # ---------- small geometry ----------
@@ -2446,7 +2496,8 @@ class FlowerSkill:
             raise skills.SkillError(BAD_METHOD)
         if lang != "ko":                                    # the app's language is only a hint: Korean by default
             log(f"the app asked for {lang!r}: speaking Korean until someone says an English sentence")
-        self.method, self.robot = method, robot or Robot("ko", listen)
+        self.method, self.robot = method, _Pausable(robot or Robot("ko", listen), self)
+        self.relook_ok = False                              # a pause now: look at the rose again on resume
         self.robot.lang = "ko"
         self.eyes = eyes or Eyes()
         self.policy = None
@@ -2489,6 +2540,22 @@ class FlowerSkill:
             log(f"phase {p}")
         state["phase"] = p
 
+    def _hold(self, relook=False):
+        """While paused: hold here (STOP ends it, raises). Seconds held. `relook` and a pause before the grasp closed
+        (relook_ok): _Relook, the pick looks at the rose again from the align pose."""
+        if not _paused.is_set():
+            return 0.0
+        t0 = time.time()
+        log(f"paused ({state.get('phase')})")
+        while _paused.is_set():
+            skills._cancel.wait(0.2)
+            skills._go_on()
+        log("going on")
+        if relook and self.relook_ok:
+            self.relook_ok = False
+            raise _Relook("paused before the grasp: looking at the rose again")
+        return time.time() - t0
+
     def _wait_again(self):
         """After PUT_DOWN_ASK: until a yes (the assistant passes it through heard(), or Lumi hears it) or a voice / app
         repick; STOP ends it (raises)."""
@@ -2511,14 +2578,16 @@ class FlowerSkill:
             self._wait(min(0.2, end - time.time()))
 
     def _wait(self, s):
-        """Wait `s`, or end at once on STOP."""
+        """Wait `s` (and while paused), or end at once on STOP."""
         if skills._cancel.wait(s):
             skills._go_on()
+        self._hold()
 
     def run(self):
         """Hand over roses until STOP. Returns {given, picks, drops, stopped}; SkillError for a refusal or fault."""
         skills._cancel.clear()
-        state.update(phase="looking", given=0, picks=0, drops=0, method=self.method, stopped=False)
+        state.update(phase="looking", given=0, picks=0, drops=0, method=self.method, stopped=False, paused=False)
+        _paused.clear()
         _drain_heard()
         self._ready()
         self.fails = 0
@@ -2547,6 +2616,8 @@ class FlowerSkill:
                 log(f"stop line not said: {e2!r}")
         finally:
             _running.clear()
+            _paused.clear()
+            state["paused"] = False
             _set_command(None)
             if hasattr(self.robot, "close_cameras"):
                 self.robot.close_cameras()
@@ -3034,11 +3105,13 @@ class FlowerSkill:
         reached = self.robot.tcp()                          # the align pose the arm is at: back here on a relook
         if self.deeper:
             self._phase("repicking")
+        self.relook_ok = True                               # open over the stalk: a pause looks again on resume
         try:
             if self._pick_once(plan):
                 state["picks"] += 1
                 return True
         except (_Relook, motion.MotionError) as e:
+            self.relook_ok = False
             if isinstance(e, motion.MotionError) and not str(e).startswith("no IK solution"):
                 raise
             log(f"{e}: looking again")
@@ -3046,6 +3119,8 @@ class FlowerSkill:
             if isinstance(e, motion.MotionError):           # the controller refused a move (nothing moved)
                 self._failed("a straight move of the pick out of reach")
             return False
+        finally:
+            self.relook_ok = False
         # closed, lifted, the stalk seen still lying at the grasp spot: open right here (LIFT2_MM up, the hand is
         # empty) and look again from here, straight down; the next try on this lie goes deeper
         state["drops"] += 1
@@ -3491,6 +3566,8 @@ class FlowerSkill:
             self._phase("waiting_thanks")
         while True:
             skills._go_on()
+            held = self._hold()                             # paused: the timeout and the reminder stand still
+            began, reminded, checked = began + held, reminded + held, checked + held
             cmd = _take_command("release", "put_back")
             if cmd:
                 log(f"voice command while offering: {cmd}")

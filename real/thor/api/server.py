@@ -1795,6 +1795,20 @@ def skill_flower_repick():
     return flower.repick_now()
 
 
+@app.post("/skills/flower/pause", tags=["skills"], summary="Pause the hand-over (voice \"잠깐\"): no new move until "
+          "resume; the move under way ends. {ok, paused}; ok false with a reason when it does not run. STOP still ends it")
+def skill_flower_pause():
+    from manipulation import flower
+    return flower.pause_now()
+
+
+@app.post("/skills/flower/resume", tags=["skills"], summary="Go on after a pause (a pause before the grasp closed looks "
+          "at the rose again). {ok, paused}; ok false with a reason when it does not run")
+def skill_flower_resume():
+    from manipulation import flower
+    return flower.resume_now()
+
+
 @app.get("/skills/state", tags=["skills"], summary="The last skill: running / done / refused / stopped, reason, log")
 def skill_state():
     out = {**_skill["state"], "log": list(skills.LOG)[-12:]}

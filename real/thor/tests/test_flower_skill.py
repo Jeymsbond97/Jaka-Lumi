@@ -2285,3 +2285,55 @@ def test_a_yes_to_the_question_comes_through_the_api(monkeypatch):
         assert flower.repick_now()["ok"] and flower._take_command("repick")   # the talk agent's yes in put_down
     finally:
         flower._running.clear()
+
+
+import threading                                     # noqa: E402
+
+
+class _PauseRobot(FakeRobot):
+    """Pauses the skill (as POST /skills/flower/pause) at the `at`-th call of `kind`, resumes it 0.3 s later."""
+
+    def __init__(self, w, heard, kind, at=1):
+        super().__init__(w, heard)
+        self.pause_kind, self.pause_at, self.seen, self.resumed_after = kind, at, 0, []
+
+    def _maybe_pause(self, kind):
+        if kind != self.pause_kind:
+            return
+        self.seen += 1
+        if self.seen == self.pause_at:
+            assert server.skill_flower_pause()["paused"] is True
+            n = len(self.calls)
+
+            def later():
+                time.sleep(0.3)
+                self.resumed_after.append(len(self.calls) - n)   # nothing moved while paused
+                server.skill_flower_resume()
+            threading.Thread(target=later, daemon=True).start()
+
+    def move_line(self, pose, mm_s=None):
+        self._maybe_pause("move_line")
+        return super().move_line(pose, mm_s)
+
+    def hear(self, wait_s):
+        self._maybe_pause("hear")
+        return super().hear(wait_s)
+
+
+def test_a_pause_while_offering_holds_and_goes_on(fast):
+    w = World(NEAR, people=[0.0])
+    robot = _PauseRobot(w, ["thank you"], "hear")
+    out = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert robot.resumed_after == [0] and out["given"] == 1 and not flower._paused.is_set()
+
+
+def test_a_pause_before_the_grasp_looks_again_on_resume(fast):
+    w = World(NEAR, people=[0.0])
+    robot = _PauseRobot(w, ["thank you"], "move_line")    # the first straight move of the pick, before the close
+    out = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert robot.resumed_after == [1] and out["given"] == 1   # the move under way ends, no other starts
+    assert any("paused before the grasp" in l for l in flower.skills.LOG)
+
+
+def test_pause_and_resume_refused_when_not_running():
+    assert server.skill_flower_pause()["ok"] is False and server.skill_flower_resume()["ok"] is False
