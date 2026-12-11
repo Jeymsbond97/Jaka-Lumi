@@ -703,6 +703,54 @@ done.clear()
 said.clear()
 g._home = lambda: False
 
+# the door's words whatever the arm does (owner review, 2026-12-11): a skill has the robot (the hand not free): the
+# welcome all the same, without swings; someone still in view is welcomed after DOOR_FRESH_S, someone gone is not
+g._home = lambda: True
+fresh()
+switch["free"] = False
+arrive("in", 6240.0, -20.0, 2.5)
+run(6240.5, 6242.0)
+assert len(said) == 1 and said[0] in WELCOMES_KO and "swing" not in done, (said, done)
+switch["free"] = True
+said.clear()
+k = {"t": 6250.0}
+g._door_said.update({"in": 0.0, "out": 0.0})
+g._door_note("in", 6250.0, -20.0, 2.5, track=k)
+g._speaking.acquire()                                                   # a sentence is being said
+run(6250.5, 6252.0)
+g._speaking.release()
+g._spoke["end"] = 6252.0
+k["t"] = 6262.0                                                         # still followed by the camera
+run(6262.0, 6263.0)
+assert len(said) == 1 and said[0] in WELCOMES_KO, said
+said.clear()
+g._door_said.update({"in": 0.0, "out": 0.0})
+g._door_note("in", 6270.0, -20.0, 2.5, track={"t": 6270.0})             # out of view since
+g._speaking.acquire()
+run(6270.5, 6271.0)
+g._speaking.release()
+g._spoke["end"] = 6271.0
+run(6271.0 + g.DOOR_FRESH_S + 0.5, 6271.0 + g.DOOR_FRESH_S + 1.0)
+assert said == [], said
+# in Lumi's own conversation: "어서 오십시오" between its sentences, no goodbye; during a flower run a log line only
+g._home = g._door_home = lambda: False
+real_chat, real_task = g._chat, g._task_running
+g._chat, g._task_running = (lambda: True), (lambda: False)
+arrive("in", 6280.0, -20.0, 2.5)
+g._door_note("out", 6280.2, -30.0, 3.0)
+run(6280.5, 6283.0)
+assert said == ["어서 오십시오."] and done == [], (said, done)
+said.clear()
+g._task_running = lambda: True
+arrive("in", 6285.0, -20.0, 2.5)
+run(6285.5, 6288.0)
+assert said == [] and not [e for e in g._door_events if not e["said"]], (said, g._door_events)
+g._chat, g._task_running, g._door_home = real_chat, real_task, None
+g._home = lambda: False
+g._spoke["end"] = 0.0
+done.clear()
+said.clear()
+
 # someone waves: Welcome at home greets them aloud, with only Welcome on too (talk off), the first time and when they
 # wave again; no jokes without talk; with only Wave on (not Welcome at home) not a word (owner, 2026-12-09)
 from audio import mouth                             # noqa: E402  the real _say, a fake voice

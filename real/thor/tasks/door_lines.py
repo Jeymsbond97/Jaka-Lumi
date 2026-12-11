@@ -127,6 +127,8 @@ NEUTRAL_SHORT = [   # one more coming in just after a welcome (a late one of a g
     ("Hello, welcome in.", "안녕하세요, 어서 오세요."),
     ("Welcome, thank you for coming.", "어서 오십시오, 와 주셔서 감사합니다."),
 ]
+CHAT_WELCOME = [("Welcome.", "어서 오십시오.")]   # someone comes in while Lumi talks with someone else: between its
+                                                # sentences, nothing more (owner review, 2026-12-11)
 NEUTRAL_BYE = [
     ("Goodbye, thank you.", "안녕히 가십시오, 감사합니다."),
     ("Goodbye, take care.", "안녕히 가세요, 조심히 들어가십시오."),

@@ -112,6 +112,8 @@ DOOR_GROUP_S = 15.0          # s after the door's last welcome (goodbye) that mo
                              # same group: a short welcome (goodbye) each, the shared part not again (owner, 2026-12-11)
 DOOR_FRESH_S = 6.0           # s an arrival waits for its hello after it came in, or after the sentence Lumi was saying
                              # (never cut: they are welcomed after it), then it is late
+DOOR_VIEW_MAX_S = 30.0       # s after coming in that someone still in view is welcomed at most (owner review: keep an
+                             # arrival while the person is in view, not DOOR_FRESH_S only)
 DOOR_CROSS_M = 0.3           # m outside the door line, within the door, that someone from the room (DOOR_IN_M inside
                              # before) is seen at: they went out, a goodbye (owner, 2026-12-11: only who leaves through
                              # the door, never who walks about inside, also close to the glass: the depth is +-0.2 m)
@@ -179,6 +181,8 @@ _drive_on = None                     # the hand rides up on drives only with thi
 _at_dock = lambda: False             # Lumi stands on its charger facing the door: the head rests toward DOOR; set by start()
 _door_home = None                    # the door's hello and goodbye: docked on the charger (DOOR is measured from there),
 # nobody talked to, with Welcome or Greeter on (owner, 2026-12-11); _home unless set by start()
+_chat = lambda: _at_dock() and not _door_ok()   # Lumi is in its own conversation on the charger (Welcome on, docked,
+                                     # not free for the door: assistant/lumi.py's talk); set by start(chat=...)
 _lang = lambda: 1                    # the language to greet in, 0 English / 1 Korean: Korean unless the person has spoken
                                      # English to Lumi (owner, 2026-12-11: no random pick); set by start()
 
@@ -568,14 +572,23 @@ def _door_note(kind, now, bearing, d, spot=None, cam="", track=None):
     log(f"door: someone {'came in' if kind == 'in' else 'left'} at {bearing:+.0f} deg, {d:.1f} m ({cam or '-'})")
 
 
+def _in_view(e, now):
+    """The one who came in (event `e`) is still followed by the camera that saw them come in."""
+    k = e.get("track")
+    return k is not None and now - k["t"] < DOOR_TRACK_S
+
+
 def _door_take(kind, now):
     """Those who came in (`kind` "in") or left ("out") through the door and got no word yet, once all of a group are
     through (DOOR_GATHER_S after the last, DOOR_GATHER_MAX_S after the first): [event], first first; [] while more
     are coming, or when there is nobody. An arrival is late DOOR_FRESH_S after it came in or after the sentence Lumi
-    was saying then (they waited for it), a leave DOOR_BYE_FRESH_S after it: dropped."""
+    was saying then (they waited for it), unless they are still in view (DOOR_VIEW_MAX_S at most); a leave
+    DOOR_BYE_FRESH_S after it: dropped."""
     wait = [e for e in _door_events if e["kind"] == kind and not e["said"]]
     for e in wait:
         since = max(e["t"], _spoke["end"]) if kind == "in" else e["t"]
+        if kind == "in" and _in_view(e, now) and now - e["t"] <= DOOR_VIEW_MAX_S:
+            continue                             # still in view: welcomed late rather than not at all
         if now - since > (DOOR_FRESH_S if kind == "in" else DOOR_BYE_FRESH_S):
             e["said"] = True
             log(f"door: too late to {'welcome' if kind == 'in' else 'see off'} the one at {e['bearing']:+.0f} deg")
@@ -1223,8 +1236,62 @@ def _down(waist=None, arm_to=None, speed=None, lower=True):
 _st = {"up": False, "last_wave": 0.0, "lang": 1, "next_joke": 0.0, "free": False, "free_at": 0.0, "refused_until": 0.0,
        "waist_out": False, "follow_at": 0.0, "swing_at": 0.0,
        "swing_end": 0.0, "idle_at": 0.0, "held": False, "held_at": 0.0, "owed": 0, "people_wave": 0.0, "any_wave": 0.0,
-       "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0, "bye": None, "head_out": 0.0}   # held: the hand kept up on the charger
+       "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0, "bye": None, "hello": None,
+       "head_out": 0.0}   # held: the hand kept up on the charger
                                                                           # (_idle_wave)                     # swing_end: when the swings sent so far should be done                    # waist_out: the way back to the front was blocked, tried again later
+
+
+def _door_voice(now):
+    """The door's words, whatever the arm does (owner review, 2026-12-11: an arrival was dropped while the arm could
+    not swing or was not held): at home (_door_ok) the goodbye, then the welcome, never cutting a sentence, the
+    swings to them later in step when the hand is held (_st "bye", "hello"). In Lumi's own conversation (_chat) a short
+    "어서 오십시오" between its sentences (audio/mouth.py says one sentence at a time), no goodbye. During a task with
+    the arm (_task_running: a flower run, a fetch) only a log line. Elsewhere (off the charger, the switches off)
+    nobody at the door is spoken to, later either."""
+    st = _st
+    if _door_ok():
+        if _talking():
+            return
+        out = _door_take("out", now)
+        if out and _bye(_lang(), now, n=len(out)):
+            log(f"Welcome: {len(out)} left through the door at {out[0]['bearing']:+.0f} deg, {out[0]['d']:.1f} m: "
+                "goodbye")
+            st["bye"] = (out[0]["bearing"], now)   # said at once, they are out of hearing in a second or two; the
+            st["held_at"] = 0.0                    # swings when the hand is held, in this same step
+            return
+        ins = _door_take("in", now)          # every time someone comes in, known or not (owner, 2026-12-09)
+        if ins:
+            _door_welcome(ins, now)
+            st["hello"], st["held_at"] = (ins[0]["bearing"], now), 0.0
+            _mark_passed()
+            st["people_wave"] = st["idle_at"] = now
+        return
+    if _task_running():
+        for kind in ("in", "out"):
+            for e in _door_take(kind, now):
+                log(f"door: someone {'came in' if kind == 'in' else 'left'} at {e['bearing']:+.0f} deg during a task "
+                    "with the arm: not spoken to")
+        return
+    if _chat():
+        for e in _door_take("out", now):
+            log(f"door: someone left at {e['bearing']:+.0f} deg during a conversation: no goodbye")
+        ins = _door_take("in", now)
+        if ins and not _talking():
+            log(f"door: {len(ins)} came in during a conversation: a short welcome between its sentences")
+            _say(door_lines.CHAT_WELCOME, _lang(), True)
+        return
+    for e in _door_events:
+        e["said"] = True
+
+
+def _task_running():
+    """A task has the arm now (a flower run, a fetch): the door's words would disturb it, a log line only."""
+    try:
+        from manipulation import flower
+        from tasks import fetch
+        return flower._running.is_set() or fetch._busy()
+    except Exception:
+        return False
 
 
 def step(now):
@@ -1235,6 +1302,7 @@ def step(now):
             _down(lower=False)           # owner 2026-11-19: switched off (or an API restart), the arm stays where it is
         st["up"] = st["held"] = False
         return
+    _door_voice(now)                     # the door's words, whatever the arm does
     if now - st["free_at"] > FREE_EVERY_S:
         st["free"], st["free_at"] = _free(), now
     if not st["free"]:                   # the assistant or a task has the robot: it takes the arm from here
@@ -1244,13 +1312,6 @@ def step(now):
     if not st["up"] and now - st["home_at"] >= HOME_CHECK_S:
         st["home_at"] = now
         _back_to_start(now)
-    if not _door_ok():                   # in a talk, off the charger: nobody at the door is spoken to, later either
-        for e in _door_events:
-            e["said"] = True
-    elif not _talking() and (out := _door_take("out", now)) and _bye(_lang(), now, n=len(out)):
-        log(f"Welcome: {len(out)} left through the door at {out[0]['bearing']:+.0f} deg, {out[0]['d']:.1f} m: goodbye")
-        st["bye"] = (out[0]["bearing"], now)   # said at once, they are out of hearing in a second or two; the swings
-        st["held_at"] = 0.0              # when the hand is held, in this same step: while the goodbye is said
     w = _waver()
     new = bool(w) and now - st["last_wave"] > NEW_WAVE_S
     if new:
@@ -1295,12 +1356,11 @@ def step(now):
             st["held_at"] = now
             if arm_route.where() not in (wave.START, wave.SWING):
                 st["up"] = st["held"] = False    # an order moved the arm meanwhile (Welcome raises it again)
-            elif _door_ok() and not _talking() and (ins := _door_take("in", now)):   # every time someone comes
-                _door_welcome(ins, now)                              # in, known or not (owner, 2026-12-09); after
-                if not _someone_within(IDLE_CLEAR_M):               # the sentence said now, never cutting it; the
-                    _held_swings(ins[0]["bearing"], _door_ok, now)  # swings only with nobody by the arm
-                _mark_passed()
-                st["people_wave"] = st["idle_at"] = now
+            elif st["hello"] is not None and _door_ok():               # the door's welcome was said (_door_voice):
+                (b, t), st["hello"] = st["hello"], None             # the swings to them while it is said, only
+                if now - t <= DOOR_FRESH_S and not _someone_within(IDLE_CLEAR_M):   # with nobody by the arm
+                    _held_swings(b, _door_ok, now)
+                    st["people_wave"] = st["idle_at"] = now
             elif st["bye"] is not None and _door_ok():                 # the goodbye was said (above): the swings to
                 (b, t), st["bye"] = st["bye"], None                 # the one who left, like the hello's
                 if now - t <= DOOR_FRESH_S and not _someone_within(IDLE_CLEAR_M):
@@ -1446,17 +1506,19 @@ def lower(wait_s=10.0, speed=None):
 
 def start(on, free, off, free_every=FREE_EVERY_S, rest=None, rest_arm=None, idle=None, talk=None, welcome=None,
           home=None, drive_on=None, lang=None, at_dock=None,
-          door_home=None):
+          door_home=None, chat=None):
     """`on()`: the switch is on; `free()`: nothing else has the robot (asked every `free_every` s); `off()`: turn the
     switch off; `rest()`: the waist's angle when the hand is down (the front unless given); `rest_arm()`: the arm's
     pose then (arm_route.rest_pose unless given); `idle()`: nothing asked for a while, a wave every IDLE_WAVE_EVERY_S
     (never unless given); `talk()`: the greeting may speak (always unless given); `welcome()`: the hand up and held;
     `home()`: wave at someone new (both never unless given); `drive_on()`: the hand up on drives (`on` unless given);
     `lang()`: 0 English / 1 Korean to greet in (Korean unless given); `at_dock()`: on the charger facing the door, the
-    head rests toward DOOR (never unless given); `door_home()`: the door's hello and goodbye (`home` unless given)."""
+    head rests toward DOOR (never unless given); `door_home()`: the door's hello and goodbye (`home` unless given);
+    `chat()`: Lumi is in its own conversation, someone coming in gets a short word between its sentences (docked with
+    Welcome on and not door_home, unless given)."""
     global _on, _free, _off, FREE_EVERY_S, _rest, _rest_arm, _idle, _talk, _welcome, _home
-    global _drive_on, _lang, _at_dock, _door_home
-    _lang, _at_dock, _door_home = lang or _lang, at_dock or _at_dock, door_home
+    global _drive_on, _lang, _at_dock, _door_home, _chat
+    _lang, _at_dock, _door_home, _chat = lang or _lang, at_dock or _at_dock, door_home, chat or _chat
     _welcome, _home, _drive_on = welcome or _welcome, home or _home, drive_on or _drive_on
     _on, _free, _off, FREE_EVERY_S = on, free, off, free_every
     _rest, _rest_arm, _idle, _talk = rest or _rest, rest_arm or _rest_arm, idle or _idle, talk or _talk
