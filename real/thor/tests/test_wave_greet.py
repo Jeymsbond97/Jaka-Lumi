@@ -929,7 +929,9 @@ p = g._new_passer(now + 3)
 assert p is not None and p[1] == 4.0, p              # the other one came near: new
 g._mark_passed(now + 3)
 g._seen["head"].update(t=now + 3 + g.GONE_S + 1, people=[(5.0, 3.0, red, None)])
-assert g._new_passer(now + 3 + g.GONE_S + 1) is not None   # gone longer than GONE_S: waved at again
+assert g._new_passer(now + 3 + g.GONE_S + 1) is None       # back after GONE_S: still known (ROOM_GONE_S, 30 min)
+g._seen["head"].update(t=now + 3 + g.ROOM_GONE_S + 1, people=[(5.0, 3.0, red, None)])
+assert g._new_passer(now + 3 + g.ROOM_GONE_S + 1) is not None   # gone longer than ROOM_GONE_S: waved at again
 g._seen["head"].update(t=0.0, people=[])
 g._passed.known = []
 
@@ -1046,6 +1048,13 @@ held_at_home()                                      # a goodbye: back at once to
 arrive("out", 9100.0, -35.0, 2.5)
 run(9100.5, 9101.0)
 assert done == ["head -35"] + ["swing"] * g.IDLE_SWINGS + ["head -28"], done
+# someone greeted in the room is not greeted again for ROOM_GONE_S (30 min) after they leave the view (owner,
+# 2026-12-11; was 10 s), whatever reid.FORGET_S is
+g._passed.known.clear()
+g._passed.add(A, None, 9110.0)
+assert g._passed.recall(A, None, 9110.0 + 1200.0) is not None and g._passed.recall(B, None, 9110.0 + 1200.0) is None
+assert g._passed.recall(A, None, 9110.0 + 1200.0 + g.ROOM_GONE_S + 1.0) is None and g.ROOM_GONE_S == 1800.0
+g._passed.known.clear()
 # a passer-by at Lumi's side (in profile, close, walking past): no greeting at all, the head stays on the door
 held_at_home()
 side_walk = [(-1.0 + 0.4 * i, 0.6) for i in range(6)]            # right in front of the base, across

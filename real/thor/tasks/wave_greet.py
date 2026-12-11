@@ -44,6 +44,8 @@ PERSON_H_M = 1.65            # m a person's box is tall, for their distance with
 HOLD_S = 15.0                # s the waist stays on the last one who waved, then back to its rest, the hand kept up and
                              # the idle swings at once (owner: every 15 s on the charger, also among many people)
 GONE_S = 10.0                # s a greeted person may be out of both cameras' view and still be known (no new intro)
+ROOM_GONE_S = 1800.0         # s someone greeted in the room (or waved at, welcomed at the door) may be out of view and
+                             # still not be greeted again (owner, 2026-12-11: 30 min, was GONE_S)
 SWING_POLL_S = 0.2           # s between looks at the controller's queue while swinging
 SWING_S = 1.5                # s one swing takes (measured 1.5-1.6 at "swing"); with the queue reading, at most one swing
 SWING_LEAD_S = 0.5           # is queued ahead: the next is sent only when the ones sent end within this
@@ -172,7 +174,22 @@ _spoke = {"end": 0.0, "until": 0.0, "asked": False}   # when the last sentence (
 _bye_said = {"t": 0.0, "heard": 0.0}   # when the last goodbye was said (for a leave or a spoken goodbye), and the last
                                      # one back to a goodbye heard (_bye)
 _met = reid.People()                 # people greeted (introduced to), forgotten GONE_S after they leave the view
-_passed = reid.People()              # people a drive already stopped and waved at (each once), forgotten the same way
+class _Memory(reid.People):
+    """reid.People that forgets someone `forget_s` after they were last seen (reid.FORGET_S otherwise)."""
+
+    def __init__(self, forget_s):
+        super().__init__()
+        self.forget_s = forget_s
+
+    def recall(self, look, face, now, taken=()):
+        self.known = [p for p in self.known if now - p.last_seen < self.forget_s]
+        hits = [(reid.likeness(look, face, p.look, p.face), p) for p in self.known
+                if p not in taken and reid.alike(look, face, p.look, p.face)]
+        return max(hits, key=lambda h: (h[0][0] == "face", h[0][1]), default=(None, None))[1]
+
+
+_passed = _Memory(ROOM_GONE_S)       # people waved at or greeted in the room (each once), forgotten ROOM_GONE_S after
+                                     # they leave the view (a drive's passers too)
 _drive_wave = threading.Lock()       # held while a drive's swings run (passer_wave, keep_alive_wave): no new drive then
 _met_lock = threading.Lock()
 _busy = threading.Event()            # the arm is up or moving for a greeting
@@ -383,7 +400,7 @@ def look_frame(cam, watcher, t, img, depth, intr, yaw, waist, now):
         spots.append((bearing, d, spot, _cut(p["box"], intr)))
         facing.append(_facing(p["kp"]))
         with _met_lock:                          # someone already waved at, still in view: stays known
-            _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
+            _passed.known = [k for k in _passed.known if now - k.last_seen < ROOM_GONE_S]
             known = _passed.recall(look, None, now)
             if known:
                 known.seen(look, None, now)
@@ -1146,20 +1163,20 @@ def _in_range(now):
 
 
 def _new_passer(now=None):
-    """The nearest person in range not waved at yet (each once until they were out of view GONE_S), else None."""
+    """The nearest person in range not waved at yet (each once until they were out of view ROOM_GONE_S), else None."""
     now = time.time() if now is None else now
     with _met_lock:
-        _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
+        _passed.known = [k for k in _passed.known if now - k.last_seen < ROOM_GONE_S]
         return next((p for p in _in_range(now) if _passed.recall(p[2], p[3], now) is None), None)
 
 
 def _room_person(now=None):
     """Someone in the room to greet at home (Welcome): in range, not behind the door's glass, not greeted or waved at
-    yet (each once until out of view GONE_S, _passed), coming toward Lumi or facing it and not walking away (_room_look);
+    yet (each once until out of view ROOM_GONE_S, _passed), coming toward Lumi or facing it and not walking away (_room_look);
     the nearest, else None."""
     now = time.time() if now is None else now
     with _met_lock:
-        _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
+        _passed.known = [k for k in _passed.known if now - k.last_seen < ROOM_GONE_S]
         return next((p for p in _in_range(now) if len(p) > 5 and p[5] and _passed.recall(p[2], p[3], now) is None), None)
 
 
