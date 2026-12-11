@@ -2546,28 +2546,78 @@ class Lumi:
         self.keep_listening()
 
     def flower_voice(self, text):
-        """The flower hand-over runs in the API (manipulation/flower.py): a thank you while it holds the rose out lets
-        it go; "give me the flower" / "꽃 줘" starts it there. A thank you at any other time is small talk as before.
-        True when handled here."""
+        """Voice commands for the flower hand-over the API runs (manipulation/flower.py; assistant/flower_voice.py
+        reads them): start ("꽃 주세요"), release ("이제 놔 주세요"), put back ("테이블에 다시 놔"), pick again ("떨어졌어
+        다시 줘"), continue, STOP (at once, never through a model). A thank you while the rose is held out lets it go
+        (the skill's own rule). An LLM reading under flower_voice.CONFIDENT is asked first ("장미를 드릴까요?") and done
+        only on a yes. True when handled here."""
+        from assistant import flower_voice as fv
         from manipulation import flower
-        thanks, order = flower.is_thanks(text), flower.is_order(text)
-        if not (thanks or order):
-            return False
-        st = _api("/skills/state") or {}
-        running = st.get("skill") == "flower" and st.get("status") == "running"
-        if thanks and running and (st.get("flower") or {}).get("phase") in ("offering", "waiting_thanks", "no_person"):
+        running = flower_running()
+        if running and fv.is_stop(text):                  # the arm moves: stop at once, no model in the way
+            log(f"  flower voice: {text!r} -> stop")
+            self.stop_all(text)
+            return True
+        st = (_api("/skills/state") or {}) if running else {}
+        phase = (st.get("flower") or {}).get("phase", "") if st.get("skill") == "flower" else ""
+        asked, self.flower_asked = getattr(self, "flower_asked", None), None
+        if asked and time.time() - asked[1] < FOLLOWUP_S + 15:
+            if fv.yes(text):
+                log(f"  flower voice: {text!r} -> yes to {asked[0]}")
+                return self.flower_do(asked[0], running, phase)
+            if fv.no(text):
+                log(f"  flower voice: {text!r} -> no to {asked[0]}")
+                self.fetch_say(*fv.SAY["no"])
+                self.keep_listening()
+                return True
+        if flower.is_thanks(text) and running and phase in ("offering", "waiting_thanks", "no_person"):
             r = _api("/skills/flower/heard", {"text": text}) or {}
             log(f"  flower: thank you while offering: {r}")
             return bool(r.get("release"))
-        if not order:
+        last = self.brain.history[-1][1] if getattr(self, "brain", None) and self.brain.history else ""
+        r = fv.read(text, running=running, phase=phase, context=bool(re.search(r"장미|꽃|rose|flower", last, re.I)))
+        if r.intent is None:
+            if r.how != "none" or re.search(r"꽃|장미|flower|rose", text, re.I):
+                log(f"  flower voice: {text!r} -> no command")
             return False
-        if running:
-            mouth.say("I'm already on it." if self.lang == "en" else "이미 하고 있어요.")
-        elif (_api("/skills/flower", {"method": "planned", "lang": self.lang}) or {}).get("ok"):
-            log("  flower: started")
-            mouth.say("Sure, I'll get the rose for you." if self.lang == "en" else "네, 장미를 가져다 드릴게요.")
-        else:
-            mouth.say("I can't do that right now." if self.lang == "en" else "지금은 할 수 없어요.")
+        log(f"  flower voice: {text!r} -> {r.intent} ({r.how}, confidence {r.confidence:.2f}, "
+            f"{'running, ' + phase if running else 'not running'})")
+        if r.intent == "stop":
+            self.stop_all(text)
+            return True
+        if r.how == "llm" and r.confidence < fv.CONFIDENT:  # never an arm motion from a guess: asked first
+            self.flower_asked = (r.intent, time.time())
+            log(f"  flower voice: not sure, asked about {r.intent}")
+            self.fetch_say(*fv.ASK[r.intent])
+            self.brain.history.append((text, f"ACTION: none -\n{fv.ASK[r.intent][self.lang != 'en']}"))
+            self.followup_until = time.time() + FOLLOWUP_S
+            return True
+        return self.flower_do(r.intent, running, phase)
+
+    def flower_do(self, intent, running, phase):
+        """Do a flower command through the API; said and logged. True (handled)."""
+        from assistant import flower_voice as fv
+        say = lambda key: self.fetch_say(*fv.SAY[key])    # noqa: E731
+        offering = phase in ("offering", "waiting_thanks", "no_person")
+        if intent in ("start", "continue", "repick") and not running:
+            ok = (_api("/skills/flower", {"method": "planned", "lang": self.lang}) or {}).get("ok")
+            log(f"  flower voice: {intent}: {'started' if ok else 'the API refused or did not answer'}")
+            say(intent if ok and intent != "continue" else "start" if ok else "cannot")
+        elif intent in ("start", "continue"):
+            say("already")
+        elif intent == "release":
+            if not offering:
+                say("not_offering")
+            else:
+                r = _api("/skills/flower/release", {})    # its own entry when the API has one, else the skill's thank
+                if r is None:                             # you rule (flower.heard lets go only while offering)
+                    r = {"release": (_api("/skills/flower/heard", {"text": "고맙습니다"}) or {}).get("release")}
+                log(f"  flower voice: release: {r}")
+                say("release" if r.get("release", r.get("ok")) else "cannot")
+        else:                                             # put_back, repick while it runs: the API's entry points
+            r = _api(f"/skills/flower/{intent}", {})
+            log(f"  flower voice: {intent}: {r if r is not None else 'no such entry in the API yet'}")
+            say(intent if r and r.get("ok", True) else "cannot")
         self.keep_listening()
         return True
 

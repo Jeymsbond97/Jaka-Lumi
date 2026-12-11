@@ -1,0 +1,117 @@
+"""Self-check of the flower voice commands (assistant/flower_voice.py, lumi.Lumi.flower_voice): generated held-out
+phrasings per intent (tests/flower_voice_cases.py), guests' flower talk that must do nothing, STOP without any model,
+and an unsure LLM reading that is asked, never done. Nothing moves: python tests/test_flower_voice.py"""
+import collections
+import json
+import time
+import types
+
+import no_robot                                     # noqa: F401  any connection to the robot fails the test
+from assistant import flower_voice as fv
+from assistant import lumi
+from assistant import wake_gate
+from tests import flower_voice_cases as fc
+
+RUNNING_FOR = {"release": "offering", "put_back": "offering", "repick": "looking", "continue": "looking", "stop": "offering"}
+
+
+def score(cases):
+    """{intent: (right, wrong, missed, total)} with layers 1 and 2 (no model)."""
+    out = collections.defaultdict(lambda: [0, 0, 0, 0])
+    wrong = []
+    for words, want in cases:
+        phase = RUNNING_FOR.get(want)
+        got = fv.read(words, running=phase is not None, phase=phase or "", llm=False).intent
+        row = out[want or "none"]
+        row[3] += 1
+        if got == want:
+            row[0] += 1
+        elif got is None:
+            row[2] += 1
+        else:
+            row[1] += 1
+            wrong.append((words, want, got))
+    return {k: tuple(v) for k, v in out.items()}, wrong
+
+
+def main():
+    report = {}
+    for name, cases, floor in (("tuned", fc.cases(), {"start": 0.99}), ("held", fc.cases2(), {"start": 0.85})):
+        got, wrong = score(cases)
+        report[name] = got
+        assert not wrong, (name, wrong[:10])                       # a wrong intent is never acted on
+        for intent, (right, _, missed, total) in got.items():
+            assert total >= (10 if intent == "none" else 30), (name, intent, total)
+            assert right / total >= floor.get(intent, 0.98), (name, intent, right, total)
+    assert sum(t for *_, t in report["tuned"].values()) >= 2000    # thousands of generated phrasings
+
+    # guests talking about the flower without the name: the wake gate ignores them (no command, no reply)
+    for words in fc.NEGATIVE_NO_CALL:
+        assert wake_gate.decide(words).kind == "ignore", words
+    # Korean talk that is not about the flower: no flower command, also while the skill runs
+    for words in ("투자는 얼마나 받았어요?", "고마워 잘 들었어", "원래 자리로 돌아가", "계속 얘기해 주세요", "저거 좀 세게 떼주세요.",
+                  "그것만 계속", "다시 말해 줘", "화장실 어디예요?", "손 흔들어 줘", "이리 와"):
+        assert fv.read(words, running=False, llm=False).intent is None, words
+    for words in ("투자는 얼마나 받았어요?", "고마워 잘 들었어", "원래 자리로 돌아가", "화장실 어디예요?", "손 흔들어 줘"):
+        assert fv.read(words, running=True, phase="offering", llm=False).intent is None, words
+
+    # STOP: layer 1, never a model, at once
+    def boom(*a):
+        raise AssertionError("the LLM was asked for a stop word")
+    for words in fc.STOP + ["루미야 멈춰", "어 그만", "잠깐만요!", "STOP", "그만그만"]:
+        t0 = time.perf_counter()
+        r = fv.read(words, running=True, phase="picking", ask=boom)
+        assert r.intent == "stop" and r.how == "stop" and time.perf_counter() - t0 < 0.01, (words, r)
+    assert fv.llm_read("멈춰", ask=lambda *a: ("stop", 0.99)) == (None, 0.99)   # the model never gives STOP
+
+    # the model's reading: only for words about the flower; under CONFIDENT asked, never done
+    assert fv.read("오늘 날씨 어때요", ask=boom).intent is None
+    asked = []
+    r = fv.read("저 예쁜 거 하나 얻어 갈 수 있나 꽃", ask=lambda t, run, ph: asked.append(t) or ("start", 0.6))
+    assert asked and r == fv.Reading("start", "llm", 0.6)
+    lumi_check(report)
+    print("flower voice ok:", json.dumps({k: {i: f"{v[0]}/{v[3]}" for i, v in sorted(r.items())} for k, r in report.items()},
+                                         ensure_ascii=False))
+
+
+def lumi_check(report):
+    """Lumi.flower_voice: STOP while the rose runs stops at once without the brain; a guess is asked, then done on a yes."""
+    calls, said = [], []
+    real = lumi._api, lumi.flower_running, fv._ask_llm
+    state = {"skill": "flower", "status": "running", "flower": {"phase": "picking"}}
+    lumi._api = lambda path, body=None, timeout=3.0: calls.append((path, body)) or (state if path == "/skills/state" else {"ok": True})
+    L = lumi.Lumi.__new__(lumi.Lumi)
+    L.lang, L.markers, L.followup_until = "ko", ["home"], 0.0
+    L.brain = types.SimpleNamespace(history=[])
+    L.fetch_say = lambda en, ko: said.append(ko)
+    L.keep_listening = lambda: None
+    L.stop_all = lambda text="": calls.append(("STOP", text))
+    try:
+        lumi.flower_running = lambda: True
+        fv._ask_llm = lambda *a: (_ for _ in ()).throw(AssertionError("LLM asked for a stop"))
+        t0 = time.perf_counter()
+        assert L.flower_voice("멈춰!") and ("STOP", "멈춰!") in calls
+        assert time.perf_counter() - t0 < 0.05
+        lumi.flower_running = lambda: False                        # not running: "꽃 주세요" starts it
+        calls.clear()
+        assert L.flower_voice("꽃 한 송이 주세요")
+        assert ("/skills/flower", {"method": "planned", "lang": "ko"}) in calls and said[-1] == fv.SAY["start"][1]
+        calls.clear()
+        fv._ask_llm = lambda *a: ("start", 0.55)                   # an unsure reading: asked, nothing started
+        assert L.flower_voice("저 꽃 비슷한 거 하나 얻을 수 있으려나")
+        assert said[-1] == fv.ASK["start"][1] and not [c for c in calls if c[0] == "/skills/flower"]
+        assert L.followup_until > time.time()                      # "네" next needs no name
+        assert L.flower_voice("네") and ("/skills/flower", {"method": "planned", "lang": "ko"}) in calls
+        calls.clear()
+        fv._ask_llm = lambda *a: ("put_back", 0.5)
+        L.flower_voice("꽃 그거 저기 어떻게 좀")
+        assert L.flower_voice("아니요") and said[-1] == fv.SAY["no"][1] and not [c for c in calls if c[0] != "/skills/state"]
+        L.brain.history.clear()
+        assert not L.flower_voice("오늘 날씨 어때요?")             # not about the flower: the talk goes on as before
+        assert not [c for c in calls if c[0] != "/skills/state"]
+    finally:
+        lumi._api, lumi.flower_running, fv._ask_llm = real
+
+
+if __name__ == "__main__":
+    main()
