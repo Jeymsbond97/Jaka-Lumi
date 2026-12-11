@@ -212,6 +212,17 @@ def decline_check(L):
             (words, calls)
     for words in ("이제 됐어요 놔 주세요", "받았어요"):
         assert fv.read(words, running=True, phase="offering", llm=False).intent == "release", words
+    # without the name: a decline is the answer to the offer while the rose is held out (offering / waiting_thanks),
+    # like a thank-you; at any other phase, or with nothing running, it is a guest's words (ignored)
+    L.fetch_status, L.mission_running, L.reached_at, L.markers = (lambda: None), (lambda: False), 0.0, ["home"]
+    for phase, running, want in (("offering", True, True), ("waiting_thanks", True, True), ("looking", True, False),
+                                 ("put_down", True, False), ("no_person", True, False), ("offering", False, False)):
+        lumi.flower_running = lambda r=running: r
+        lumi._api = lambda path, body=None, timeout=3.0, ph=phase: \
+            {"skill": "flower", "status": "running", "flower": {"phase": ph}} if path == "/skills/state" else {"ok": True}
+        for words in ("괜찮아요", "나중에 받을게요", "안 받을게요"):
+            assert L.no_call_needed(words) == want, (phase, running, words)
+    lumi.flower_running = lambda: True
 
 
 def one_voice_check(L):

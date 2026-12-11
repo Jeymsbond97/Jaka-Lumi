@@ -3279,9 +3279,11 @@ class Lumi:
         if flower_running():
             from assistant import flower_voice as fv
             from manipulation import flower
-            if fv.again_yes(text):                         # the answer to the skill's "다시 드릴까요?" needs no name
-                st = _api("/skills/state", timeout=1.0) or {}
-                if st.get("skill") == "flower" and (st.get("flower") or {}).get("phase") == "put_down":
+            again, decline = fv.again_yes(text), bool(fv.DECLINE.fullmatch(fv.norm(text)))
+            if again or decline:                           # an answer to the skill's offer or "다시 드릴까요?" needs no
+                st = _api("/skills/state", timeout=1.0) or {}   # name: a decline only while the rose is held out
+                phase = (st.get("flower") or {}).get("phase") if st.get("skill") == "flower" else None
+                if again and phase == "put_down" or decline and phase in ("offering", "waiting_thanks"):
                     return True
             return bool(flower.is_thanks(text))
         return False
