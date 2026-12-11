@@ -596,6 +596,8 @@ VOICE_SESSION_S = 15.0             # s a conversation started by voice (nobody i
 FOLLOWUP_S = 8.0                   # s after Lumi's answer asked something (or a call alone) in which the person may
                                    # begin to speak without the name; later words need a call again (owner, 2026-12-11:
                                    # guests talking among themselves were answered; estimate, to tune live)
+INVITE_DEG = 35.0                  # deg: in the door greeting's invite window (GET /greet/invite) a voice this near
+                                   # its bearing needs no name (its direction not known: taken)
 SPEAKER_MATCH_DEG = 25.0           # a voice direction belongs to the visible person within this angle
 FOCUS_EVERY_S = 0.5                # s between checks that the head is still on the person Lumi talks with
 FOCUS_DEG = 8.0                    # deg that person may move off the head's direction before the head follows
@@ -3246,9 +3248,36 @@ class Lumi:
         return False
 
     def to_me(self, text, u=None):
-        """wake_gate.decide for words heard: the follow-up window is open when they began before followup_until."""
+        """wake_gate.decide for words heard: the follow-up window is open when they began before followup_until, or
+        inside the door greeting's invite (GET /greet/invite: until, bearing_deg) from that side (INVITE_DEG) when the
+        voice's direction is known."""
         start = getattr(u, "t_start", None) or time.time()
-        return wake_gate.decide(text, followup=start <= getattr(self, "followup_until", 0.0))
+        d = wake_gate.decide(text, followup=start <= getattr(self, "followup_until", 0.0))
+        if d.kind == "ignore" and self.invited(u, start):   # asked only for words without the name
+            d = wake_gate.decide(text, followup=True)
+        return d
+
+    def invited(self, u, start):
+        """Said inside the door greeting's invite window, from the invited side (or the side not known)."""
+        inv = _api("/greet/invite", timeout=0.5)
+        if not isinstance(inv, dict) or not inv.get("until") or start > float(inv["until"]):
+            return False
+        bearing, at = inv.get("bearing_deg"), self.voice_bearing(u)
+        ok = bearing is None or at is None or abs((at - float(bearing) + 180) % 360 - 180) <= INVITE_DEG
+        log(f"  in the greeting's invite window: {'taken' if ok else 'not taken'} (voice "
+            f"{'not placed' if at is None else f'at {at:+.0f} deg'}, invited at {bearing})")
+        return ok
+
+    def voice_bearing(self, u):
+        """The voice's direction in the robot's frame (deg), or None when it is not trusted or not known."""
+        try:
+            cal = doa.load_calib()
+            if u is None or not cal["fitted"] or getattr(u, "mics", None) is None:
+                return None
+            ang, conf, _ = doa.estimate(u.mics, cal, doa.clip_ref(u))
+            return HEAD_SIGN * self.det_yaw() + ang if conf >= voice_min_conf(u) else None
+        except Exception:                                  # noqa: BLE001 - no direction: the side is not checked
+            return None
 
     def heard_lang(self, text):
         """The language to talk in after `text`: Korean is the default; English only after a real English sentence

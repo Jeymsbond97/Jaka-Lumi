@@ -176,6 +176,7 @@ def called(text):
 
 # ---- Lumi's own words: did it ask the person something (the follow-up window opens only then)? ----
 INVITE = re.compile(r"[?？]\s*[\"')\]]*\s*$|말씀하세요|말씀해 주세요|듣고 있어요|듣고 있습니다|말씀해 주시겠어요|"
+                    r"말씀해 ?주십시오|불러 ?주십시오|주십시오\W*$|"
                     r"\b(?:i'?m listening|go ahead|how can i help|what can i do for you)\b", re.I)
 ASK_AGAIN = re.compile(r"다시 (?:한 ?번 ?)?말씀해|다시 말해|잘 못 (?:들었|알아들었)|이해하지 못했|무슨 말씀인지|"
                        r"\b(?:say (?:it|that) again|didn'?t (?:catch|understand)|could you repeat|pardon)\b", re.I)
