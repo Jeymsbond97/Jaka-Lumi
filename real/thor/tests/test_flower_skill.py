@@ -2088,3 +2088,38 @@ def test_a_drop_is_said_kindly(fast):
     w = World(NEAR, people=[0.0], drop_on_lift=1)
     out, robot = run_skill(w, heard=["thank you"], stop_after=("close", 3))
     assert flower.FELL in robot.said and out["given"] == 1
+
+
+class _WaistRobot(FakeRobot):
+    """A waist left `off` deg from the front (fetch._waist_to does not turn under 1 deg); front() brings it to 0
+    unless `stuck`."""
+
+    def __init__(self, world, off, stuck=False, **kw):
+        super().__init__(world, **kw)
+        self.waist, self.stuck, self.fronts = off, stuck, 0
+
+    def waist_deg(self):
+        return self.waist
+
+    def front(self):
+        self.fronts += 1
+        if not self.stuck:
+            self.waist = 0.0
+
+    def wrist_image(self, focus):
+        assert abs(self.waist) <= flower.WAIST_FRONT_DEG, "a wrist look with the waist turned"
+        return super().wrist_image(focus)
+
+
+def test_every_wrist_look_with_the_waist_at_the_front(fast):
+    w = World(NEAR, people=[0.0])
+    robot = _WaistRobot(w, 0.8, heard=["thank you"], stop_after=("close", 2))
+    out = flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()
+    assert out["given"] == 1 and robot.fronts >= 1
+
+
+def test_a_waist_that_stays_turned_is_refused(fast):
+    w = World(NEAR, people=[0.0])
+    robot = _WaistRobot(w, 0.8, stuck=True)
+    with pytest.raises(skills.SkillError, match=flower.NO_FRONT):
+        flower.FlowerSkill("planned", robot=robot, eyes=FakeEyes(w)).run()

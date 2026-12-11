@@ -218,6 +218,8 @@ HOLD_PERCENT = 85.0 if FAST else 50.0        # joint moves with the rose in the 
                              # of 50, 35 deg/s; the last-resort grasps keep the slow mode's 50 % of 20)
 GRIP_SETTLE_S = 0.5          # s after the close before lifting: the gripper reaches its full force
 SPEED_CAP_PERCENT = 100.0    # the app's arm speed slider counts at most this (it may stand at 150 %), in both modes
+WAIST_FRONT_DEG = 0.3        # the waist this near the front for every wrist look: the arm sits on the waist, 1 deg off
+                             # turns the table zone ~6 mm in the arm frame (fetch._waist_to leaves up to 1 deg)
 WAIST_STEP_DEG = 10.0        # the waist turns in steps this big at most, STOP looked at between them
 
 # ---------- first test mode ----------
@@ -2176,7 +2178,26 @@ class Robot:
         if not self._waist_steps(0.0):
             raise skills.SkillError(NO_FRONT)
         skills._go_on()
+        self._waist_fine()
         fetch.head_ahead()
+
+    def waist_deg(self):
+        """deg the waist is turned from the front (fetch._waist_turn)."""
+        from tasks import fetch
+        return float(self._read(fetch._waist_turn, "waist"))
+
+    def _waist_fine(self):
+        """The last bit to the front that fetch._waist_to leaves (it does not turn under 1 deg): a direct body move of
+        at most 1.5 deg (no sweep to check), waited for up to 3 s."""
+        from robot import head
+        off = self.waist_deg()
+        if WAIST_FRONT_DEG < abs(off) <= 1.5:
+            lift, waist, yaw, pitch = head.status()
+            log(f"waist {off:+.2f} deg from the front: the last bit")
+            head.moveto([lift, waist - off, yaw, pitch])
+            end = time.time() + 3.0
+            while time.time() < end and abs(self.waist_deg()) > WAIST_FRONT_DEG:
+                time.sleep(0.1)
 
     # the voice
     def say(self, line):
@@ -2515,7 +2536,7 @@ class FlowerSkill:
     def _still_there(self):
         """A wrist picture from where the arm is (no move): True when it shows the rose no grasp reached lying as it
         did; False when it is moved, gone or not in view (then the full look)."""
-        img = self.robot.wrist_image("table")
+        img = self._table_image()
         self.robot.save_look(img, "wait")
         est = self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)
         if est is None:
@@ -2594,9 +2615,30 @@ class FlowerSkill:
         self._home_if_away()
         return None
 
+    def _waist_at_front(self):
+        """The waist within WAIST_FRONT_DEG of the front before a wrist picture of the table (the arm frame turns with
+        it), else to the front again; SkillError(NO_FRONT) when it does not get there."""
+        read = getattr(self.robot, "waist_deg", None)
+        if read is None:
+            return
+        off = read()
+        if abs(off) <= WAIST_FRONT_DEG:
+            return
+        log(f"waist {off:+.2f} deg from the front before a look: to the front again")
+        self.robot.front()
+        off = read()
+        if abs(off) > WAIST_FRONT_DEG:
+            log(f"the waist stays {off:+.2f} deg from the front")
+            raise skills.SkillError(NO_FRONT)
+
+    def _table_image(self):
+        """A wrist picture of the table, the waist at the front first (_waist_at_front)."""
+        self._waist_at_front()
+        return self.robot.wrist_image("table")
+
     def _wrist_rose(self, tag):
         """The rose in a wrist picture taken here (kept, tagged `tag`), its head side found if the picture lacks it."""
-        img = self.robot.wrist_image("table")
+        img = self._table_image()
         self.robot.save_look(img, tag)
         est = self.eyes.rose_wrist(img, self.robot.tcp(), self.plane)
         r = self._on_table(as_rose(est), "wrist")
@@ -2658,7 +2700,7 @@ class FlowerSkill:
                 log(f"no checked wrist look past the stalk's end at ({end[0]:.0f}, {end[1]:.0f})")
                 continue
             self._go_way(got[2])
-            img = self.robot.wrist_image("table")
+            img = self._table_image()
             self.robot.save_look(img, "end")
             side = head_side(p0, p1, self.eyes.heads_wrist(img, self.robot.tcp(), self.plane))
             if side:
@@ -2781,7 +2823,7 @@ class FlowerSkill:
         depth): the stalk against the finger gap's centre the camera sees, the hand moved across onto it. mm it was
         off, None when the camera sees no gap or no stalk (the grasp as planned); _Relook when it is too far off, or
         (`agree_mm`: this view checks the align view) when the stalk line lies further than that from the grasp point."""
-        img = self.robot.wrist_image("table")
+        img = self._table_image()
         self.robot.save_look(img, "gap")
         pose = self.robot.tcp()
         gap = self.eyes.finger_gap(img, pose, float(tips_of(pose)[2])) if hasattr(self.eyes, "finger_gap") else None
@@ -2895,7 +2937,7 @@ class FlowerSkill:
         """What the wrist camera sees on the table from here: "lying" (a stalk line within LYING_MM of the grasp spot
         or of the point right under the hand), "bare" (both points in the picture, no stalk there) or None (it can't
         see them). The picture is kept, tagged grip_table_<answer>."""
-        img = self.robot.wrist_image("table")
+        img = self._table_image()
         pose = self.robot.tcp()
         t = tips_of(pose)
         spots = [np.array(plan.point[:2], float), t[:2]]
@@ -2950,7 +2992,7 @@ class FlowerSkill:
     def _off_across(self, plan):
         """mm the wrist camera's stalk line passes beside the planned grasp point (across the fingers), seen from the
         corrected "align" pose; None when it does not see the stalk."""
-        img = self.robot.wrist_image("table")
+        img = self._table_image()
         self.robot.save_look(img, "stalk")
         self._stalk_view = (img, self.robot.tcp())
         line = _line_of(self.eyes.stalk_wrist(img, self.robot.tcp(), self.plane, hint=plan.point[:2]))
