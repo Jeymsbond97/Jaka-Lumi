@@ -2234,3 +2234,14 @@ def test_the_guest_is_called_by_one_word():
     assert not [t for t in every if "고객님" in t or "{" in t]
     assert any(flower.GUEST in t for t in every)
     assert flower.Line("x.", "{guest}께 드립니다.")[1] == "손님께 드립니다."
+
+
+def test_no_flirting_no_empty_help_no_word_twice():
+    every = [l for b in _banks() for l in b]
+    gone = ("미소가 이 장미보다", "아름다운 장미를 소중한 분께", "제 마음도 함께 전해졌으면", "미소와 함께 드리는",
+            "도움이 되어 기쁩니다", "예쁘게 아껴")
+    assert not [l for l in every if any(g in l[1] for g in gone)]
+    for l in every:
+        for w in flower.SAY_ONCE:
+            assert len(re.findall(w, l[1])) <= 1, l[1]
+    assert len(flower.OFFER) >= 100 and len(flower.WELCOME) >= 100

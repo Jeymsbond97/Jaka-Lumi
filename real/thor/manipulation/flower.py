@@ -276,8 +276,10 @@ class Bank:
     def __init__(self, kind, lines=(), firsts=(), seconds=()):
         self.kind, self.recent = kind, []
         self.lines = [(Line(e[0], e[1], kind), e[2] if len(e) > 2 else None) for e in lines]
-        for a in firsts:                                # every first sentence with every second
-            for b in seconds:
+        for a in firsts:                                # every first sentence with every second, but a word of
+            for b in seconds:                           # SAY_ONCE in both: not ("감사합니다. ... 감사합니다.")
+                if any(re.search(w, a[1]) and re.search(w, b[1]) for w in SAY_ONCE):
+                    continue
                 self.lines.append((Line(f"{a[0]} {b[0]}", f"{a[1]} {b[1]}", kind, (a[:2], b[:2])),
                                    b[2] if len(b) > 2 else None))
 
@@ -303,6 +305,7 @@ class Bank:
     __hash__ = object.__hash__
 
 
+SAY_ONCE = (r"감사", r"행복", r"기쁘|기쁩|기뻐|기쁨", r"고맙")   # at most once in a line put together from two
 RECENT_LINES = 20            # a bank's line is not said again until this many others were
 RECENT_PARTS = 3             # ... nor a sentence of the last this many lines
 KST_UTC_H = 9                # Korea time: UTC + 9, for the lines of an hour of the day
@@ -322,10 +325,10 @@ OFFER = Bank("offer", lines=[
     ("This rose is for you. Would you take it?", "{guest}을 위해 준비한 장미입니다. 받아 주시겠습니까?"),
     ("Please accept this rose.", "이 장미를 받아 주십시오."),
     ("A rose for a wonderful guest.", "소중한 {guest}께 장미를 드립니다."),
-    ("For you, with a smile.", "미소와 함께 드리는 장미입니다."),
+    ("A rose prepared by Cutshion.", "쿳션에서 준비한 장미입니다."),
 ], firsts=[
     ("This rose was prepared for you.", "{guest}을 위해 준비한 장미입니다."),
-    ("A beautiful rose for someone special.", "아름다운 장미를 소중한 분께 드립니다."),
+    ("A rose for you, our guest today.", "오늘 찾아 주신 {guest}께 장미를 드립니다."),
     ("Here is a rose as a gift.", "장미 한 송이를 선물로 드립니다."),
     ("A rose from Cutshion, given with care.", "쿳션이 마음을 담아 드리는 장미입니다."),
     ("I chose this rose with care.", "정성껏 고른 장미를 드립니다."),
@@ -344,7 +347,7 @@ OFFER = Bank("offer", lines=[
     ("I wish you good health and happiness.", "늘 건강하고 행복하시길 바랍니다."),
     ("I hope it brings you a little joy.", "작은 기쁨이 되었으면 좋겠습니다."),
     ("May you always have reasons to smile.", "언제나 웃을 일이 가득하시길 바랍니다."),
-    ("Your smile shines brighter than this rose.", "{guest}의 미소가 이 장미보다 더 빛납니다."),
+    ("May your day be calm and pleasant.", "편안하고 좋은 하루 되시길 바랍니다."),
     ("May it brighten your heart too.", "마음까지 환해지시길 바랍니다."),
     ("May every moment be a happy one.", "함께하는 모든 순간이 즐거우시길 바랍니다."),
     ("Please take it by the stalk.", "줄기를 잡아 받아 주십시오."),
@@ -352,7 +355,7 @@ OFFER = Bank("offer", lines=[
 ])
 WELCOME = Bank("welcome", firsts=[
     ("Thank you for accepting it.", "받아 주셔서 감사합니다."),
-    ("I'm glad I could help.", "도움이 되어 기쁩니다."),
+    ("I'm glad you took it.", "받아 주셔서 저도 기쁩니다."),
     ("The pleasure is mine.", "제가 더 기쁩니다."),
     ("It was an honour to give it to you.", "장미를 드릴 수 있어서 영광입니다."),
     ("I'm happy you accepted it so kindly.", "기쁘게 받아 주셔서 행복합니다."),
@@ -360,12 +363,12 @@ WELCOME = Bank("welcome", firsts=[
     ("I'm glad the rose found a good home.", "좋은 분께 장미가 가서 기쁩니다."),
     ("Thank you for taking it so kindly.", "소중히 받아 주셔서 감사합니다."),
     ("That warms my heart.", "제 마음도 따뜻해집니다."),
-    ("I hope my good wishes go with it.", "제 마음도 함께 전해졌으면 좋겠습니다."),
+    ("I'm glad the rose reached you safely.", "장미가 잘 전해져서 다행입니다."),
 ], seconds=[
     ("Enjoy your time with the rose.", "장미와 함께 즐거운 시간 보내시길 바랍니다."),
     ("Have a fragrant day.", "오늘 하루도 향기롭게 보내시길 바랍니다."),
     ("May only good things come your way.", "좋은 일만 가득하시길 바랍니다."),
-    ("Please take good care of it.", "예쁘게 아껴 주십시오."),
+    ("Please come again.", "다음에 또 들러 주십시오."),
     ("I wish you happiness always.", "늘 행복하시길 바랍니다."),
     ("I hope to see you again.", "또 뵙기를 기대하겠습니다."),
     ("May all your work go well.", "하시는 일마다 좋은 결과 있으시길 바랍니다."),
