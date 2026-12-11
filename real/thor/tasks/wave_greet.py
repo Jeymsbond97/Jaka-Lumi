@@ -36,6 +36,7 @@ PASSER_MIN_M, PASSER_M = 0.8, 6.0   # m; a drive with Wave on stops for people p
                              # person once, and only when nobody is within IDLE_CLEAR_M (owner, 2026-11-16)
 SHOULDER_M = 0.36            # m between the shoulder keypoints: a waver's distance from their width in the image when
                              # depth has none there (far, or a colour-only camera); estimate (recordings 0.32-0.40)
+CUT_PX = 3                   # px from the frame's side within which a person's box is cut by it
 PERSON_H_M = 1.65            # m a person's box is tall, for their distance without shoulders or depth (estimate)
 HOLD_S = 15.0                # s the waist stays on the last one who waved, then back to its rest, the hand kept up and
                              # the idle swings at once (owner: every 15 s on the charger, also among many people)
@@ -91,10 +92,18 @@ DOOR_REBORN_M = 1.2          # m from where a camera lost someone that a new per
 DOOR_REBORN_S = 3.0          # ... within this (the door's frosted band or frame hid them; a re-found person inside
                              # near the door is not someone coming in; someone lost behind the glass who shows up
                              # inside is)
+DOOR_OUTSIDE_M = 0.4         # m behind the door line ...
+DOOR_OUTSIDE_LOOKS = 2       # ... in this many looks in a row: outside (one depth off by 0.3 m is not; replays)
 DOOR_GLASS_M = 1.5           # m the glass front runs on past the door's second end (the lidar, 2026-12-11): who is
                              # seen behind it is outside too
-DOOR_FUSE_S = 2.5            # s and ...
-DOOR_FUSE_M = 1.0            # ... m between the two cameras' arrivals (leaves) of the same person: counted once
+DOOR_FUSE_S = 3.5            # s and ...
+DOOR_FUSE_M = 1.0            # ... m (or DOOR_FUSE_DEG) between the two cameras' arrivals (leaves) of the same person:
+DOOR_FUSE_DEG = 35.0         # counted once (the two depths of one person differ by metres now and then: replays)
+DOOR_SPLIT_S = 2.5           # s and ...
+DOOR_SPLIT_DEG = 5.0         # ... deg between two events of one kind in the same direction from Lumi, either camera,
+                             # their distances further apart than DOOR_FUSE_M: one person whose depth jumped (two
+                             # tracks of them), counted once (replays, 2026-12-11); people in single file are close
+                             # in distance and count apart
 DOOR_GATHER_S = 0.5          # s after the last of people coming in (leaving) together before Lumi speaks: one group ...
 DOOR_GATHER_MAX_S = 2.0      # ... but never longer than this after the first of them
 DOOR_GROUP_S = 15.0          # s after the door's last welcome (goodbye) that more people coming in (leaving) are the
@@ -319,6 +328,18 @@ def _anchor(p, depth, intr):
     return None
 
 
+def _cut(box, intr):
+    """The person's box touches the frame's left or right edge: only part of them is in view, their spot is unsure
+    (the depth over a cut box often reads the room behind them: someone passing by Lumi's side 'left through the
+    door', 2026-12-11 replays)."""
+    return box[0] <= CUT_PX or box[2] >= intr.get("width", 1280) - CUT_PX
+
+
+def door_spots(spots):
+    """The spots the door watch trusts: [(bearing, distance, floor spot)] of people not cut by the frame's edge."""
+    return [s[:3] for s in spots if not (len(s) > 3 and s[3])]
+
+
 def look_frame(cam, watcher, t, img, depth, intr, yaw, waist, now):
     """One frame `img` (taken at `t`) of camera `cam`, its `depth` (or None), the camera turned `yaw` deg on the waist,
     the waist `waist` deg: who waves, who stands where (_seen[cam]), who comes in or leaves through the door
@@ -339,7 +360,7 @@ def look_frame(cam, watcher, t, img, depth, intr, yaw, waist, now):
         bearing = yaw - math.degrees(math.atan((at[0] - intr["cx"]) / intr["fx"]))
         spot = _floor(bearing, d, yaw, waist)
         people.append([bearing, d, look, None, _behind_door(spot), False])
-        spots.append((bearing, d, spot))
+        spots.append((bearing, d, spot, _cut(p["box"], intr)))
         facing.append(_facing(p["kp"]))
         with _met_lock:                          # someone already waved at, still in view: stays known
             _passed.known = [k for k in _passed.known if now - k.last_seen < GONE_S]
@@ -348,7 +369,7 @@ def look_frame(cam, watcher, t, img, depth, intr, yaw, waist, now):
                 known.seen(look, None, now)
         if is_waving and GREET_MIN_M <= d <= GREET_M:
             wavers.append((bearing, d, look, face))
-    _door_look(cam, spots, now)
+    _door_look(cam, door_spots(spots), now)
     for person, coming in zip(people, _room_look(cam, [(s[2], s[1], f) for s, f in zip(spots, facing)], now)):
         person[5] = coming
     people = [tuple(p) for p in people]
@@ -441,13 +462,15 @@ def _door_look(cam, spots, now):
         return
     (ax, ay), (bx, by) = DOOR
     length = math.hypot(bx - ax, by - ay)
-    tracks, lost = [], [k for k in _door_lost[cam] if now - k["t"] < DOOR_REBORN_S]
+    lost = [k for k in _door_lost[cam] if now - k["t"] < DOOR_REBORN_S]
+    tracks = [k for k in _door_tracks[cam] if now - k["t"] < DOOR_TRACK_S]
     for k in _door_tracks[cam]:
         if now - k["t"] < DOOR_TRACK_S:
-            tracks.append(k)
             continue
-        if k["at_door"] and k["room_t"] and k.get("s", 1.0) <= DOOR_LEAVE_M and k["t"] - k["room_t"] <= DOOR_LEAVE_S:
+        if k["at_door"] and k["room_t"] and k.get("s", 1.0) <= DOOR_LEAVE_M and k["t"] - k["room_t"] <= DOOR_LEAVE_S \
+                and not any(math.dist(o["spot"], k["spot"]) <= DOOR_REBORN_M for o in tracks):
             _door_left(k, now, cam)              # last seen on the door line on the way out: the door hides them
+                                                 # (not when a track goes on there: them, their depth jumped)
         lost.append(k)
     match = _door_match(tracks, [s[2] for s in spots], now)
     for j, (bearing, d, spot) in enumerate(spots):
@@ -455,7 +478,7 @@ def _door_look(cam, spots, now):
         at_door = s <= DOOR_OUT_M and -DOOR_SIDE_M <= along <= length + DOOR_SIDE_M
         k = match.get(j)
         if k is None:                            # someone new here, or someone the camera lost a moment ago
-            k = {"spot": spot, "t": now, "v": (0.0, 0.0), "from_door": at_door, "door_t": now if at_door else 0.0,
+            k = {"spot": spot, "t": now, "born": now, "v": (0.0, 0.0), "from_door": at_door, "door_t": now if at_door else 0.0,
                  "out_t": 0.0, "in": False, "room_t": now if s >= DOOR_IN_M else 0.0}   # room_t: last DOOR_IN_M
             old = min(lost, key=lambda o: math.dist(o["spot"], spot), default=None)  # inside (0: never)
             if old is not None and math.dist(old["spot"], spot) <= DOOR_REBORN_M:
@@ -469,7 +492,9 @@ def _door_look(cam, spots, now):
         k.update(spot=spot, t=now, at_door=at_door, bearing=bearing, d=d, s=s)
         if s >= DOOR_IN_M:
             k["room_t"] = now
-        if s <= -DOOR_CROSS_M and -DOOR_SIDE_M <= along <= length + DOOR_GLASS_M and not k["room_t"]:
+        outside = s <= -DOOR_OUTSIDE_M and -DOOR_SIDE_M <= along <= length + DOOR_GLASS_M
+        k["out_n"] = k.get("out_n", 0) + 1 if outside else 0
+        if k["out_n"] >= DOOR_OUTSIDE_LOOKS and not k["room_t"]:
             k.update(from_door=True, out_t=now, door_t=now)   # behind the glass front: outside, they come in later
         if at_door:
             k["door_t"] = now
@@ -477,7 +502,7 @@ def _door_look(cam, spots, now):
                 _door_left(k, now, cam)
         elif k["from_door"] and not k["in"] and s >= DOOR_IN_M and (k["out_t"] or now - k["door_t"] <= DOOR_ENTER_S):
             k["in"] = True                       # seen outside, or in the doorway just now: they came in
-            _door_note("in", now, bearing, d, spot, cam)
+            _door_note("in", now, bearing, d, spot, cam, k)
     _door_tracks[cam], _door_lost[cam] = tracks, lost
 
 
@@ -507,22 +532,31 @@ def _door_left(k, now, cam=""):
     """The person followed as `k` went out through the door: a goodbye is due (_door_note). From here on they are
     someone outside: turning round, they come in anew."""
     k.update({"from_door": True, "door_t": now, "out_t": now, "in": False, "room_t": 0.0})
-    _door_note("out", now, k["bearing"], k["d"], k["spot"], cam)
+    _door_note("out", now, k["bearing"], k["d"], k["spot"], cam, k)
 
 
-def _door_note(kind, now, bearing, d, spot=None, cam=""):
+def _door_note(kind, now, bearing, d, spot=None, cam="", track=None):
     """Someone came in (`kind` "in") or left ("out") through the door, seen by camera `cam` at floor `spot`: one more
-    to welcome (see off), unless the other camera saw the same person do it (DOOR_FUSE_S, DOOR_FUSE_M; each event of
-    one camera is the twin of one of the other's at most): each person is counted once (owner, 2026-12-11)."""
-    twins = [e for e in _door_events if e["kind"] == kind and e["cam"] != cam and not e["twin"] and
+    to welcome (see off), unless the other camera saw the same person do it (DOOR_FUSE_S, DOOR_FUSE_M), or one was
+    just counted in the same direction at a depth that cannot be them both (DOOR_SPLIT_S, DOOR_SPLIT_DEG), or by the
+    same camera for a `track` of it that never was in view at the same time as this one (one person, the camera lost
+    and found again). An event is the other camera's twin of one at most: each person is counted once (owner,
+    2026-12-11)."""
+    if any(e["kind"] == kind and abs(e["t"] - now) <= DOOR_SPLIT_S and (
+            abs(e["bearing"] - bearing) <= DOOR_SPLIT_DEG and abs(e["d"] - d) > DOOR_FUSE_M or
+            track is not None and e.get("track") is not None and e["track"] is not track and e["cam"] == cam and
+            e["track"]["t"] < track.get("born", 0.0)) for e in _door_events):
+        return
+    twins = [e for e in _door_events if e["kind"] == kind and not e["twin"] and e["cam"] != cam and
              abs(e["t"] - now) <= DOOR_FUSE_S and (spot is None or e["spot"] is None or
-                                                   math.dist(e["spot"], spot) <= DOOR_FUSE_M)]
+                                                   math.dist(e["spot"], spot) <= DOOR_FUSE_M or
+                                                   abs(e["bearing"] - bearing) <= DOOR_FUSE_DEG)]
     if twins:
         min(twins, key=lambda e: 0.0 if spot is None or e["spot"] is None else math.dist(e["spot"], spot))["twin"] = True
         return
     _door_events[:] = [e for e in _door_events if now - e["t"] < DOOR_KEEP_S]
     _door_events.append({"kind": kind, "t": now, "bearing": bearing, "d": d, "spot": spot, "cam": cam, "said": False,
-                         "twin": False})
+                         "twin": False, "track": track})
     log(f"door: someone {'came in' if kind == 'in' else 'left'} at {bearing:+.0f} deg, {d:.1f} m ({cam or '-'})")
 
 

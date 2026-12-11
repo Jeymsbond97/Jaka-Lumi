@@ -316,6 +316,20 @@ assert abs(d - 600 * g.PERSON_H_M / 600) < 0.01, d
 assert g._anchor({"kp": half, "box": (600, 0, 760, 700)}, None, INTR) is None   # cut at the frame's top: no telling
 at, d = g._anchor({"kp": front, "box": (560, 150, 720, 700)}, depth, INTR)      # both shoulders: as before
 assert at == (640.0, 320.0) and abs(d - 3.0) < 0.01, (at, d)
+# a box cut by the frame's side: its spot is unsure (the depth reads the room behind), the door watch leaves it out
+assert g._cut((0, 100, 200, 700), INTR) and g._cut((1100, 100, 1280, 700), INTR) and not g._cut((600, 100, 760, 700), INTR)
+assert g.door_spots([(1.0, 2.0, (0.0, 2.0), True), (2.0, 3.0, (0.1, 3.0), False), (3.0, 3.0, (0.2, 3.0))]) == \
+    [(2.0, 3.0, (0.1, 3.0)), (3.0, 3.0, (0.2, 3.0))]
+# one person counted once when their depth jumps (two tracks, the same direction, 4 m apart on the floor); two in
+# single file (the same direction, close on the floor) are two
+g._door_events.clear()
+g._door_note("in", 100.0, 20.0, 4.4, (-1.5, 4.1), "torso")
+g._door_note("in", 100.2, 21.0, 9.4, (-3.4, 8.8), "torso")
+g._door_note("in", 100.3, 22.0, 7.5, (-2.8, 6.9), "head")
+assert len(g._door_events) == 1, g._door_events
+g._door_note("in", 101.0, 20.0, 4.0, (-1.4, 3.8), "torso")
+assert len(g._door_events) == 2, g._door_events
+g._door_events.clear()
 
 
 def room_walk(path, faces, t0, cam="head"):
@@ -405,7 +419,7 @@ t = walk([0.0] * 30 + [0.4, 0.4, 0.4, 0.4] * 6 + [1.0, 1.2], 5500.0)    # stood 
 assert came_in(t)
 t = walk([0.2, 0.0] + [0.7] * 30 + [1.0, 1.3], 5600.0)                  # left the doorway DOOR_ENTER_S ago, never
 assert not came_in(t)                                                   # seen outside: late
-t = walk([-0.5, 0.0] + [0.7] * 30 + [1.0, 1.3], 5650.0)                 # seen outside, then waited inside: came in
+t = walk([-0.5, -0.5, 0.0] + [0.7] * 30 + [1.0, 1.3], 5650.0)          # seen outside, then waited inside: came in
 assert came_in(t)
 t = walk([-0.5, 0.0, 0.5, 1.0, 1.3], 5700.0)                            # two cameras, one person: one hello
 t = walk([-0.5, 0.0, 0.5, 1.0, 1.3], 5700.2, cam="torso")
@@ -424,7 +438,7 @@ ALONG = (0.478, -0.878)                                                 # along 
 side = [(MID[0] + a * ALONG[0] - 0.6 * NORMAL[0], MID[1] + a * ALONG[1] - 0.6 * NORMAL[1]) for a in (2.0, 1.5, 1.0, 0.5)]
 t = walk(side + [-0.2, 0.4, 1.0, 1.4], 5960.0)
 assert came_in(t)
-t = walk([-0.8, -0.4], 5970.0)
+t = walk([-0.8, -0.5], 5970.0)
 g._door_look("head", [], t + g.DOOR_TRACK_S)                            # lost at the band ...
 t = walk([0.6, 1.0, 1.4], t + g.DOOR_TRACK_S + 0.1, reset=False)        # ... found again inside: they came in
 assert came_in(t)
@@ -439,6 +453,15 @@ for i, p in enumerate([-1.0, -0.6, -0.2, 0.2, 0.6, 1.0, 1.4]):
     g._door_look("head", [(0.0, 3.0, a), (0.0, 3.0, (b[0] + ALONG_SPOT[0], b[1] + ALONG_SPOT[1]))], 5990.0 + i * 0.3)
 assert len(g._door_tracks["head"]) == 2 and all(k["in"] for k in g._door_tracks["head"]), g._door_tracks["head"]
 assert came_in(5992.5)
+t = walk([1.5, 1.0, 0.6, -0.5, 0.6] + [0.7] * 30 + [1.0, 1.3], 5995.0)  # someone inside whose depth once read 0.5 m
+assert not came_in(t)                                                   # behind the door: not outside, no hello
+g._door_events.clear()
+g._door_note("in", 5999.0, 10.0, 3.0, door_spot(1.0), "head", {"t": 5998.0})   # the camera lost someone and found
+g._door_note("in", 5999.5, 40.0, 3.0, door_spot(1.2), "head", {"t": 5999.5, "born": 5998.5})   # them again: one
+assert len(g._door_events) == 1, g._door_events                         # newcomer, not two
+g._door_note("in", 5999.6, 40.0, 3.0, door_spot(1.4), "head", {"t": 5999.6, "born": 5997.0})   # two at once: two
+assert len(g._door_events) == 2, g._door_events
+g._door_events.clear()
 
 
 # who leaves through the door (owner, 2026-12-09; 2026-12-11: only who crosses the door line, never who walks about
@@ -455,6 +478,12 @@ t = walk([1.5, 1.0, 0.5] + [0.4] * 30 + [0.2, 0.0, -0.4], 7100.0)       # stood 
 assert left(t)
 t = walk([2.0, 1.5, 1.0, 0.5, 0.2, 0.6, 1.0, 1.4], 7200.0)              # to the door and back into the room
 assert not left(t)
+g._door_tracks["head"], g._door_lost["head"] = [], []                   # on the door line, their depth jumps (two
+for i, p in enumerate([2.0, 1.5, 1.0, 0.5, 0.2]):                       # tracks): the old one lost there while the
+    g._door_look("head", [(0.0, 3.0, door_spot(p))], 7250.0 + i * 0.2)  # new one goes on is not a leave
+for i in range(12):
+    g._door_look("head", [(0.0, 3.0, (door_spot(0.2)[0] - 1.1, door_spot(0.2)[1]))], 7251.0 + i * 0.2)
+assert not left(7254.0)
 t = walk([1.5, 1.0, 0.5] + [0.4, 0.3, 0.5, 0.4] * 10, 7300.0)           # to the door, standing there inside
 assert not left(t)
 t = walk([(-0.2, 2.0), (0.2, 2.0), (0.6, 2.0), (1.0, 2.0)], 7400.0)     # walking past inside
