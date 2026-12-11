@@ -88,6 +88,13 @@ _CALL = re.compile(r"^\W*(?:(?:헤이|하이|안녕|저기요?|저|야|어이)\s
 _FILL = re.compile(r"(?<![가-힣])(?:좀|그냥|제발|빨리|어서|얼른|저기요|저기|있잖아|음+|어+|아+|자|please|plz|now)(?![가-힣])", re.I)
 
 
+OFFERING = ("offering", "waiting_thanks", "no_person")    # the skill's phases with the rose held out
+DECLINE = re.compile(r"(?:(?:아니요?|아뇨|아니에요|네|음|저는|전)\s*,?\s*)*(?:괜찮아요|괜찮습니다|괜찮아|됐어요|됐습니다|됐어|"
+                     r"나중에\s?(?:받을게요|받을게|받겠습니다|받을래요|주세요)|다음에\s?(?:받을게요|받을게)|안\s?받을게요?|"
+                     r"안\s?받겠습니다|안\s?받을래요?|사양할게요|사양하겠습니다|no thanks|no,? thank you|i'?m (?:ok|okay|good|fine))"
+                     r"(?:\s*,?\s*(?:감사합니다|고맙습니다))?", re.I)
+
+
 def norm(text):
     """The words as read: without the call in front, fillers and doubled spaces; whisper's 꽂 / 꼿 as 꽃."""
     t = _CALL.sub("", (text or "").strip())
@@ -114,6 +121,8 @@ def bank(text, running=False, phase=""):
         return None
     if running and re.search(r"안\s?받을|안\s?받아도|필요\s?없|안\s?(?:가질|가져)", t):
         return "put_back"                                  # "안 받을게요": the rose held out is not wanted
+    if running and phase in OFFERING and DECLINE.fullmatch(t):
+        return "put_back"                                  # held out: "괜찮아요", "됐어요", "나중에 받을게요"
     near = _about_flower(t) or running and _short(t)                  # the skill runs, or the flower is named: else "계속해",
     if PUT_BACK.search(t) and near:                         # "받았어요", "다시 줘" are about something else
         return "put_back"

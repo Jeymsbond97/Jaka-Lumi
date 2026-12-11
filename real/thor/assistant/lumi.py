@@ -2574,7 +2574,7 @@ class Lumi:
                 self.fetch_say(*fv.SAY["no"])
                 self.keep_listening()
                 return True
-        if flower.is_thanks(text) and running and phase in ("offering", "waiting_thanks", "no_person"):
+        if flower.is_thanks(text) and running and phase in fv.OFFERING and not fv.DECLINE.fullmatch(fv.norm(text)):
             r = _api("/skills/flower/heard", {"text": text}) or {}
             log(f"  flower: thank you while offering: {r}")
             return bool(r.get("release"))

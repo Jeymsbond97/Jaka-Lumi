@@ -133,6 +133,25 @@ def refused_check(L, said):
         {"skill": "flower", "status": "running", "flower": {"phase": "looking"}} if path == "/skills/state" else NOT_HOLDING
     assert L.flower_voice("put the rose back") and en == [NOT_HOLDING["reason_en"]], en
     one_voice_check(L)
+    decline_check(L)
+
+
+def decline_check(L):
+    """The rose held out, a guest declines ("괜찮아요", "괜찮아요 감사합니다", "나중에 받을게요"): put back, not a thank-you
+    release; with nothing held out the same words are no command."""
+    calls = []
+    for words in ("괜찮아요", "됐어요", "나중에 받을게요", "안 받을게요", "아니요, 괜찮습니다", "괜찮아요 감사합니다"):
+        assert fv.read(words, running=True, phase="offering", llm=False).intent == "put_back", words
+        assert fv.read(words, running=True, phase="looking", llm=False).intent in (None, "put_back"), words
+        assert fv.read(words, llm=False).intent is None, words
+        calls.clear()
+        lumi._api = lambda path, body=None, timeout=3.0: calls.append(path) or (
+            {"skill": "flower", "status": "running", "flower": {"phase": "waiting_thanks"}} if path == "/skills/state"
+            else {"ok": True})
+        assert L.flower_voice(words) and "/skills/flower/put_back" in calls and "/skills/flower/heard" not in calls, \
+            (words, calls)
+    for words in ("이제 됐어요 놔 주세요", "받았어요"):
+        assert fv.read(words, running=True, phase="offering", llm=False).intent == "release", words
 
 
 def one_voice_check(L):
