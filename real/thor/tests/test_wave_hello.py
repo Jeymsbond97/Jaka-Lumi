@@ -22,6 +22,8 @@ def test_lines():
     assert len({ko for _, ko in h.HELLO}) == len(h.HELLO)
     for en, ko in h.HELLO:
         assert en == "" and ("손님" in ko or "고객님" in ko), ko
+        assert ko.startswith(("어서 오세요, 손님", "어서 오세요, 고객님", "어서 오십시오, 손님", "어서 오십시오, 고객님")) \
+            and "어서 오" in ko, ko                                      # a first guest's welcome (owner, 2026-12-11)
         s = sentences(ko)
         assert 2 <= len(s) <= 3, ko
         for t in s:
