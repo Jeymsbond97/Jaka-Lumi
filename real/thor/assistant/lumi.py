@@ -320,6 +320,13 @@ def on_charger():
     return bool(st.get("charge_state")) and st.get("move_status") != "running"
 
 
+def home_waist():
+    """The waist's rest on the charger (deg from the front, + left): toward the door with Welcome on and the door known
+    (wave_greet.door_waist: the torso camera faces it too, owner 2026-12-11), else HOME_WAIST_DEG."""
+    door = wave_greet.door_waist() if welcome_on() else None
+    return HOME_WAIST_DEG if door is None else door
+
+
 def waist_home_rest(why):
     """On the charger with nothing to do (after a drive home, at a conversation's end): the empty arm slowly from its
     rest (arm_route.REST) to look and the waist to HOME_WAIST_DEG (owner, 2026-11-04); every order that moves the arm
@@ -351,9 +358,16 @@ def waist_home_rest(why):
                     log(f"  arm up to {wave_mod.START} at home ({why})")
                 else:
                     log(f"  arm stays ({why}): Wave is off")
-            if fetch._waist_to(HOME_WAIST_DEG, in_place=True):
-                log(f"  waist to its rest at home, {HOME_WAIST_DEG:+.0f} deg ({why})")
+            rest = home_waist()
+            turned = fetch._waist_to(rest, in_place=True)
+            door = wave_greet.door_head(wave_greet.waist_now()) if rest != HOME_WAIST_DEG else None
+            if door is not None:                      # the head toward the door from where the waist is now (a
+                safe(head.turn, *door)                # refused turn: the head aims alone)
+            if turned:
+                log(f"  waist to its rest at home, {rest:+.0f} deg ({why})")
                 return True
+            if door is not None:
+                log(f"  the waist's rest turn toward the door was refused ({why}): the head aims at the door alone")
         except Exception as e:
             log(f"  arm and waist stay ({why}): {e!r}")
     return False
@@ -1287,10 +1301,15 @@ class Lumi:
         self.lang = DEFAULT_LANG
         brain_mod.FORCED_LANG.pop("lang", None)
 
+    def rest_pose(self):
+        """(yaw, pitch) of the head at rest: toward the door's middle on the charger with Welcome on (wave_greet.DOOR,
+        from where the waist is, owner 2026-12-11), else ahead looking down."""
+        return wave_greet.rest_head(welcome_on() and on_charger())
+
     def head_rest(self):
-        """End a held look and send the head to rest: ahead, looking down."""
+        """End a held look and send the head to rest (rest_pose)."""
         self.looked_at = 0.0
-        self.turn_head(0, head.HEAD_REST_PITCH)
+        self.turn_head(*self.rest_pose())
         self.waist_rest()
 
     def waist_rest(self, why="the conversation is over"):
@@ -3246,17 +3265,26 @@ class Lumi:
     def watch_passers(self):
         """On the charger with nobody talking to Lumi: the head turns to the nearest person within PASSER_MAX_M, at most
         every PASSER_EVERY_S, when they are more than PASSER_DEG off where it looks (owner, 2026-11-04: the head
-        follows the people passing by, left and right). Not while the wave greeting moves or a look is held."""
+        follows the people passing by, left and right); once they have passed, back toward the door (DOOR). Not while
+        the wave greeting moves or a look is held."""
         now = time.time()
         if now - getattr(self, "passer_at", 0.0) < PASSER_EVERY_S or wave_greet.busy() or self.look_held():
             return
         self.passer_at = now
         seen = self.vision.seen(PASSER_MAX_M)
-        if not seen or not on_charger():
+        if not seen:                                    # they passed: the head back toward the door (on the charger)
+            if getattr(self, "passer_turned", 0.0) and now - self.passer_turned >= wave_greet.HEAD_BACK_GONE_S:
+                self.passer_turned = 0.0
+                door = wave_greet.door_head(wave_greet.waist_now()) if welcome_on() and on_charger() else None
+                if door is not None and abs(door[0] - self.det_yaw()) > PASSER_DEG:
+                    self.turn_head(*door)
+            return
+        if not on_charger():
             return
         want = HEAD_SIGN * max(-head.YAW_LIMIT, min(head.YAW_LIMIT, min(seen, key=lambda s: s[1])[0]))
         if abs(want - self.det_yaw()) > PASSER_DEG:
             self.turn_head(want)
+            self.passer_turned = now
 
     def det_yaw(self):
         """Current head yaw (deg), read from the body every 0.3 s (the torso camera does not know it)."""
@@ -3354,7 +3382,7 @@ class Lumi:
         self.reset_lang()
         if not quiet:                                # a goodbye ends a held look; silence keeps it (LOOK_HOLD_S)
             self.looked_at = 0.0
-        self.turn_head(0, head.HEAD_REST_PITCH)      # waits while a look is held
+        self.turn_head(*self.rest_pose())            # waits while a look is held; on the charger toward the door
         self.waist_rest()
         if self.traveling():
             log("  conversation over - driving on")
@@ -4274,11 +4302,12 @@ class Lumi:
         if self.vision and self.modes.wave:            # the API's wave greeting waits while this process runs
             wave_greet.start(waving_on, self.wave_free, wave_greet_off, free_every=0.05,
                              lang=lambda: 0 if self.lang == "en" else 1,   # Korean unless the talk is in English
+                             at_dock=lambda: welcome_on() and on_charger(),   # waist and head rest toward the door
                              talk=lambda: talk_allowed(self.modes), drive_on=wave_only,
                              welcome=lambda: on_charger() or wave_only(),   # the hand held up: at home, or Wave alone
                              home=lambda: welcome_on() and on_charger() and self.current is None and
                              time.time() >= self.voice_until,
-                             rest=lambda: HOME_WAIST_DEG if on_charger() else 0.0,
+                             rest=lambda: home_waist() if on_charger() else 0.0,   # toward the door with Welcome
                              rest_arm=lambda: wave_mod.START if on_charger() else arm_route.rest_pose(),
                              idle=lambda: welcome_on() and on_charger() and time.time() >= self.voice_until and
                              time.time() - getattr(self, "last_activity", 0.0) > wave_greet.KEEP_QUIET_S)   # keep alive

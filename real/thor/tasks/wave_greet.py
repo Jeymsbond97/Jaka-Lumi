@@ -96,6 +96,10 @@ DOOR_BYE_SAME_S = 6.0        # s after a goodbye without a second one: a group l
                              # the same person, and someone who says goodbye and then walks out (estimate, to tune live)
 DOOR_BYE_FRESH_S = 3.0       # s a leave waits for its goodbye (swings for someone else run), then they are gone and
                              # nothing is said (estimate, to tune live)
+HEAD_CAM_H_M = 1.38          # m above the floor of the head camera, the lift down (Lumi is 1.46 m tall; estimate)
+FACE_H_M = 1.6               # m above the floor of a standing adult's face (estimate)
+HEAD_BACK_GONE_S = 3.0       # s after the head turned to someone at home before it may go back to the door because
+                             # nobody is in view any more (else after HOLD_S)
 GREET_SWINGS = 3             # swings at least for someone who starts waving, more while they go on (owner: one too few)
 IDLE_CLEAR_M = 0.8           # m; nobody this near in either camera when such a wave starts (one coming closer while the
                              # arm goes up still stops it: _too_close); owner 2026-11-16 (was 1.0): the hand is already
@@ -128,6 +132,7 @@ _welcome = lambda: False             # Welcome is on: the hand goes up to wave_s
 _home = lambda: False                # Welcome, on the charger, nobody talked to: waves at someone new; set by start()
 _drive_on = None                     # the hand rides up on drives only with this on (Wave; Welcome alone: down);
                                      # _on when not set by start()
+_at_dock = lambda: False             # Lumi stands on its charger facing the door: the head rests toward DOOR; set by start()
 _lang = lambda: 1                    # the language to greet in, 0 English / 1 Korean: Korean unless the person has spoken
                                      # English to Lumi (owner, 2026-12-11: no random pick); set by start()
 
@@ -138,6 +143,83 @@ def log(*a):
 
 def busy():
     return _busy.is_set()
+
+
+# ---------- the head's rest ----------
+def door_head(waist=0.0):
+    """(yaw, pitch) deg of the head toward the middle of DOOR, at the face of someone standing there, the waist `waist`
+    deg from the base's front (+ left: the head sits on the waist). Yaw + is the robot's left, as head.moveto takes it
+    (assistant/lumi.py HEAD_SIGN only maps an image angle to it). None without a door."""
+    if DOOR is None:
+        return None
+    (ax, ay), (bx, by) = DOOR
+    right, ahead = (ax + bx) / 2, (ay + by) / 2
+    yaw = math.degrees(math.atan2(-right, ahead)) - waist
+    pitch = math.degrees(math.atan2(FACE_H_M - HEAD_CAM_H_M, math.hypot(right, ahead)))
+    lo, hi = head.PITCH_RANGE
+    return (round(max(-head.YAW_LIMIT, min(head.YAW_LIMIT, yaw)), 1) + 0.0, round(max(lo, min(hi, pitch)), 1))   # no -0.0
+
+
+def door_waist():
+    """The waist's rest toward the door's middle (deg from the base's front, + left), within WAIST_MAX_DEG, so that the
+    torso camera faces the door too (owner, 2026-12-11); None without a door. assistant/lumi.py rests the waist here on
+    the charger with Welcome on (start's rest), turned like every waist turn (fetch._waist_to checks the arm's sweep)."""
+    if DOOR is None:
+        return None
+    (ax, ay), (bx, by) = DOOR
+    bearing = math.degrees(math.atan2(-(ax + bx) / 2, (ay + by) / 2))
+    return round(max(-WAIST_MAX_DEG, min(WAIST_MAX_DEG, bearing)), 1)
+
+
+def waist_now():
+    """The waist's turn now (deg from the front, + left); _rest() when the body does not answer."""
+    from tasks import fetch
+    try:
+        return float(fetch._waist_turn())
+    except Exception:
+        return _rest()
+
+
+def _door_rest():
+    """The head's rest toward the door (door_head, from where the waist is now: a refused waist turn leaves the head
+    to aim alone) on the charger (_at_dock) with DOOR known, else None."""
+    return door_head(waist_now()) if DOOR is not None and _at_dock() else None
+
+
+def rest_head(at_dock=None):
+    """(yaw, pitch) of the head at rest, nobody being greeted: toward the door's middle on the charger (owner,
+    2026-12-11: visitors come in there), else ahead looking down (head.HEAD_REST_PITCH). `at_dock`: on the charger
+    (asked through start()'s at_dock unless given)."""
+    if at_dock is None:
+        door = _door_rest()
+    else:
+        door = door_head(waist_now()) if at_dock and DOOR is not None else None
+    return door or (0.0, head.HEAD_REST_PITCH)
+
+
+def _back_to_door():
+    """On the charger with DOOR known: the waist to its rest (_rest(), toward the door with Welcome on; its sweep
+    checked by fetch._waist_to, a refused turn logged and the head aiming alone), then the head (_head_home). False,
+    and nothing moved, elsewhere."""
+    if _door_rest() is None:
+        return False
+    if abs(waist_now() - _rest()) >= 1.0:
+        from tasks import fetch
+        fetch._stop.clear()
+        if not fetch._waist_to(_rest(), in_place=True):
+            _st["waist_out"] = True
+            log("the waist's rest turn toward the door was refused: the head aims at the door alone")
+    _head_home()
+    return True
+
+
+def _head_home():
+    """The head back to the door at home (_door_rest), after the waist's own rest turn; nothing elsewhere (the head
+    stays, as before)."""
+    door = _door_rest()
+    if door is not None:
+        _turn_head(*door)
+    return door is not None
 
 
 # ---------- seeing ----------
@@ -559,21 +641,28 @@ def _idle_wave():
     try:
         if route:
             _up(route)
+        _back_to_door()                      # Welcome on the charger: the waist and the head toward the door
         _st.update(up=True, held=True, held_at=0.0)
     finally:
         _busy.clear()
     return True
 
 
-def _held_swings(bearing, allowed):
+def _held_swings(bearing, allowed, now=None):
     """The held hand: the head to `bearing` and IDLE_SWINGS swings while `allowed()` (_idle_swings ends them for a
-    waver or a talk)."""
+    waver or a talk). The head goes back to the door later (step, _st["head_out"])."""
+    _st["head_out"] = time.time() if now is None else now
     _busy.set()
     _head_to(bearing)
     try:
         _idle_swings(allowed)
     finally:
         _busy.clear()
+
+
+def _nobody_seen(now):
+    """Both cameras' newest looks are fresh and show nobody: whoever was greeted has left the view."""
+    return all(now - _seen[cam]["t"] < CLOSE_FRESH_S and not _seen[cam].get("people") for cam in CAMERAS)
 
 
 def _nearest_any(now=None):
@@ -810,6 +899,10 @@ def _rest_waist():
             _settle()
         fetch._stop.clear()
         _st["waist_out"] = not fetch._waist_to(_rest(), in_place=True)
+        if _st["waist_out"] and _door_rest() is not None:
+            log("the waist's rest turn toward the door was refused: the head aims at the door alone")
+        _head_home()                     # on the charger the head back toward the door too
+        _st["head_out"] = 0.0
     finally:
         _busy.clear()
 
@@ -829,7 +922,7 @@ def _down(waist=None, arm_to=None, speed=None, lower=True):
         lowered = lower and at in arm_route.WAVE_POSES
         if lowered:
             arm_route.move(arm_route.plan(arm_to or _rest_arm()), speed or DOWN_SPEED)
-        _turn_head(0.0, head.HEAD_REST_PITCH)
+        _turn_head(*(rest_head() if waist is None else (0.0, head.HEAD_REST_PITCH)))   # a drive: ahead
         log("arm down" if lowered or (lower and at in (_rest_arm(), arm_to)) else f"arm left where it is ({at or 'between poses'})")
     finally:
         _busy.clear()
@@ -838,7 +931,7 @@ def _down(waist=None, arm_to=None, speed=None, lower=True):
 _st = {"up": False, "last_wave": 0.0, "lang": 1, "next_joke": 0.0, "free": False, "free_at": 0.0, "refused_until": 0.0,
        "waist_out": False, "follow_at": 0.0, "swing_at": 0.0,
        "swing_end": 0.0, "idle_at": 0.0, "held": False, "held_at": 0.0, "owed": 0, "people_wave": 0.0, "any_wave": 0.0,
-       "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0, "bye": None}   # held: the hand kept up on the charger
+       "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0, "bye": None, "head_out": 0.0}   # held: the hand kept up on the charger
                                                                           # (_idle_wave)                     # swing_end: when the swings sent so far should be done                    # waist_out: the way back to the front was blocked, tried again later
 
 
@@ -910,24 +1003,33 @@ def step(now):
                 log(f"Welcome: someone came in through the door at {e[0]:+.0f} deg, {e[1]:.1f} m: hello")
                 _say([wave_lines.door_line(now)], _lang(), True)    # every time someone comes in, known or not
                 if not _someone_within(IDLE_CLEAR_M):               # (owner, 2026-12-09); the swings only with
-                    _held_swings(e[0], _home)                       # nobody by the arm
+                    _held_swings(e[0], _home, now)                  # nobody by the arm
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
             elif st["bye"] is not None and _home():                 # the goodbye was said (above): the swings to
                 (b, t), st["bye"] = st["bye"], None                 # the one who left, like the hello's
                 if now - t <= DOOR_FRESH_S and not _someone_within(IDLE_CLEAR_M):
-                    _held_swings(b, _home)
+                    _held_swings(b, _home, now)
                     st["people_wave"] = st["idle_at"] = now
             elif _home() and not _someone_within(IDLE_CLEAR_M) and (p := _new_passer()) is not None:
                 log(f"Welcome: someone new at {p[0]:+.0f} deg, {p[1]:.1f} m: a wave")
-                _held_swings(p[0], _home)
+                _held_swings(p[0], _home, now)
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
+            elif st["head_out"] and _home() and (now - st["head_out"] >= HOLD_S or
+                                                 now - st["head_out"] >= HEAD_BACK_GONE_S and _nobody_seen(now)):
+                st["head_out"] = 0.0             # they left, or HOLD_S is over: the waist (when it was turned) and the
+                _busy.set()                      # head back toward the door
+                try:
+                    if _back_to_door():
+                        log("Welcome: back toward the door")
+                finally:
+                    _busy.clear()
             elif KEEP_ALIVE and _idle() and now - max(st["last_wave"], st["people_wave"]) >= KEEP_QUIET_S and \
                     now - st["idle_at"] >= IDLE_WAVE_EVERY_S and not _someone_within(IDLE_CLEAR_M):
                 b = _nearest_any()
                 log(f"keep alive at home: a wave toward {0.0 if b is None else b:+.0f} deg")
-                _held_swings(0.0 if b is None else b, _idle)
+                _held_swings(0.0 if b is None else b, _idle, now)
                 st["idle_at"] = now
     elif now - st["last_wave"] > HOLD_S:           # nobody waves: the hand stays up (owner), the waist to its rest
         _rest_waist()
@@ -1044,16 +1146,17 @@ def lower(wait_s=10.0, speed=None):
 
 
 def start(on, free, off, free_every=FREE_EVERY_S, rest=None, rest_arm=None, idle=None, talk=None, welcome=None,
-          home=None, drive_on=None, lang=None):
+          home=None, drive_on=None, lang=None, at_dock=None):
     """`on()`: the switch is on; `free()`: nothing else has the robot (asked every `free_every` s); `off()`: turn the
     switch off; `rest()`: the waist's angle when the hand is down (the front unless given); `rest_arm()`: the arm's
     pose then (arm_route.rest_pose unless given); `idle()`: nothing asked for a while, a wave every IDLE_WAVE_EVERY_S
     (never unless given); `talk()`: the greeting may speak (always unless given); `welcome()`: the hand up and held;
     `home()`: wave at someone new (both never unless given); `drive_on()`: the hand up on drives (`on` unless given);
-    `lang()`: 0 English / 1 Korean to greet in (Korean unless given)."""
+    `lang()`: 0 English / 1 Korean to greet in (Korean unless given); `at_dock()`: on the charger facing the door, the
+    head rests toward DOOR (never unless given)."""
     global _on, _free, _off, FREE_EVERY_S, _rest, _rest_arm, _idle, _talk, _welcome, _home
-    global _drive_on, _lang
-    _lang = lang or _lang
+    global _drive_on, _lang, _at_dock
+    _lang, _at_dock = lang or _lang, at_dock or _at_dock
     _welcome, _home, _drive_on = welcome or _welcome, home or _home, drive_on or _drive_on
     _on, _free, _off, FREE_EVERY_S = on, free, off, free_every
     _rest, _rest_arm, _idle, _talk = rest or _rest, rest_arm or _rest_arm, idle or _idle, talk or _talk

@@ -688,6 +688,129 @@ switch["on"] = True
 said.clear()
 done.clear()
 
+# the head rests toward the door on the charger (owner, 2026-12-11): its yaw at the door's middle (+ left), its pitch at
+# the faces there; after a hello at the door it goes back there after HOLD_S, or sooner once nobody is in view; after
+# a waver, with the waist; switched off, with the waist. DOOR None or off the charger: as before
+assert g.door_head() == (-27.9, 4.2), g.door_head()
+assert g.door_head(10.0) == (-37.9, 4.2)            # the waist 10 deg left: the head that much more to the right
+assert g.rest_head(False) == (0.0, head.HEAD_REST_PITCH) and g.rest_head(True) == (-27.9, 4.2)
+assert g.rest_head() == (0.0, head.HEAD_REST_PITCH)  # start() not told the charger: as before
+real_door, real_dock = g.DOOR, g._at_dock
+g.DOOR = None
+assert g.door_head() is None and g.rest_head(True) == (0.0, head.HEAD_REST_PITCH)
+g.DOOR = real_door
+g._at_dock = lambda: True
+real_home3, real_new3, real_mark3, real_idle3 = g._home, g._new_passer, g._mark_passed, g._idle
+g._home, g._new_passer, g._mark_passed, g._idle = (lambda: True), (lambda now=None: None), (lambda now=None: None), \
+    (lambda: False)
+g._someone_within = lambda m: False
+
+
+def held_at_home():
+    fresh()
+    arm["at"] = "wave_start"
+    g._st.update(up=True, held=True, held_at=0.0, last_wave=0.0, people_wave=0.0, idle_at=0.0, owed=0, bye=None,
+                 head_out=0.0)
+
+
+held_at_home()
+g._door_in.update(t=9000.0, bearing=-20.0, d=2.5, said=False)
+run(9000.5, 9002.0)
+assert done[0] == "head -20" and len(said) == 1, (done, said)
+done.clear()
+run(9002.5, 9000.5 + g.HOLD_S - 0.5)
+assert done == [], done                             # still on them
+run(9000.5 + g.HOLD_S, 9000.5 + g.HOLD_S + 2.0)
+assert done == ["head -28"], done                   # HOLD_S over: back to the door (pitch 4.2, not the rest's -5)
+run(9020.0, 9030.0)
+assert done == ["head -28"], done                   # once
+
+held_at_home()                                      # they walked out of view: back sooner
+g._door_in.update(t=9100.0, bearing=-20.0, d=2.5, said=False)
+run(9100.5, 9100.5)
+done.clear()
+for c in g.CAMERAS:
+    g._seen[c].update(t=9101.5, people=[(-20.0, 2.0, A, None, False)])
+g._tick(9101.5)
+assert done == [], done                             # still in view
+for c in g.CAMERAS:
+    g._seen[c].update(t=9100.5 + g.HEAD_BACK_GONE_S + 0.5, people=[])
+g._st["held_at"] = 0.0
+g._tick(9100.5 + g.HEAD_BACK_GONE_S + 0.5)
+assert done == ["head -28"], done
+for c in g.CAMERAS:
+    g._seen[c].update(t=0.0, people=[])
+
+fresh()                                             # a waver at home: after HOLD_S the waist to its rest, the head to
+waver["w"] = W(30.0)                                # the door
+run(9200.0, 9200.0)
+waver["w"] = None
+done.clear()
+run(9200.5 + g.HOLD_S, 9200.5 + g.HOLD_S)
+assert done == ["waist +0 look None", "head -28"], done
+switch["on"] = False                                # switched off: the waist and the head to rest, the door's
+done.clear()
+g._st["up"] = True
+run(9300.0, 9300.0)
+assert done[:2] == ["waist +0 look None", "head -28"], done
+switch["on"] = True
+g.lower(0.0)                                        # a drive follows: the head ahead, not to the door
+assert "head -28" not in done[2:], done
+
+# with Welcome on the charger the waist rests toward the door too (start's rest: door_waist, within WAIST_MAX_DEG), so
+# the torso camera faces it; the head then aims from there. After a waver, back there after HOLD_S; a refused rest
+# turn (the arm's sweep, fetch._waist_to) leaves the head to aim at the door alone
+assert g.door_waist() == -27.9
+waist = {"at": 0.0, "refuse": False}
+real_wto, real_wturn, real_rest = fetch._waist_to, fetch._waist_turn, g._rest
+
+
+def waist_to(rel, in_place=False, look=None):
+    done.append(f"waist {rel:+.0f} look {look}")
+    if waist["refuse"]:
+        return False
+    waist["at"] = rel
+    return True
+
+
+fetch._waist_to, fetch._waist_turn, g._rest = waist_to, (lambda: waist["at"]), g.door_waist
+fresh()
+waver["w"] = W(30.0)
+run(9500.0, 9500.0)
+assert "waist +30 look 30.0" in done and waist["at"] == 30.0, done   # faced them, within WAIST_MAX_DEG
+waver["w"] = None
+done.clear()
+run(9500.5 + g.HOLD_S, 9500.5 + g.HOLD_S)
+assert done == ["waist -28 look None", "head +0"] and waist["at"] == -27.9, done   # waist and head on the door
+held_at_home()                                      # someone comes in: the head to them, then back after HOLD_S
+g._door_in.update(t=9600.0, bearing=-20.0, d=2.5, said=False)
+run(9600.5, 9600.5)
+assert done[0] == "head -20", done
+done.clear()
+run(9601.0, 9600.5 + g.HOLD_S + 1.0)
+assert done == ["head +0"], done                    # the waist rests there already: the head only
+fresh()                                             # the rest turn refused: the head aims at the door from where the
+waver["w"] = W(30.0)                                # waist stands
+run(9700.0, 9700.0)
+waver["w"], waist["refuse"] = None, True
+done.clear()
+run(9700.5 + g.HOLD_S, 9700.5 + g.HOLD_S)
+assert done == ["waist -28 look None", "head -30"] and g._st["waist_out"], done   # waist at +2.1: -27.9 - 2.1
+waist.update(at=0.0, refuse=False)
+fetch._waist_to, fetch._waist_turn, g._rest = real_wto, real_wturn, real_rest
+
+g.DOOR = None                                       # no door: the head stays on them, as before
+held_at_home()
+g._door_in.update(t=9400.0, bearing=-20.0, d=2.5, said=False)
+run(9400.5, 9400.5 + g.HOLD_S + 2.0)
+assert done[0] == "head -20" and not any(d.startswith("head") for d in done[1:]), done
+g.DOOR, g._at_dock = real_door, real_dock
+g._home, g._new_passer, g._mark_passed, g._idle = real_home3, real_new3, real_mark3, real_idle3
+g._door_in.update(t=0.0, said=True)
+arm["at"] = "look"
+fresh()
+g._st.update(up=False, held=False, head_out=0.0)
+
 # a hand at the head (scratching, a phone at the ear) is not a raised hand; the same hand held out to the side is
 import numpy as np                                  # noqa: E402
 import cv2                                          # noqa: E402
