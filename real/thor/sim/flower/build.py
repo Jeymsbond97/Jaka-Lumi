@@ -150,7 +150,8 @@ def rose_look_parts():
             sx = -1.0 if ring == 0 else 1.0                 # the sepals lie back along the stalk
             x = sx * math.cos(tilt) * X + math.sin(tilt) * rad_v
             z = -sx * math.sin(tilt) * X + math.cos(tilt) * rad_v
-            out.append(("ellipsoid", tuple(xc * X + rad * rad_v), size, np.column_stack([x, tan_v, z]), col))
+            y = np.cross(z, x)                              # a proper rotation (the sepals' flip kept det +1)
+            out.append(("ellipsoid", tuple(xc * X + rad * rad_v), size, np.column_stack([x, y, z]), col))
     out.append(("ellipsoid", (hx + 0.010, 0, 0), (0.013, 0.008, 0.008), np.eye(3), deep))     # the tight centre
     for x0, y0, a in R.LEAVES:                                   # leaves: a pointed oval each
         c, s_ = math.cos(a), math.sin(a)
