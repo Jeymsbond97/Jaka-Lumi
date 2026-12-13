@@ -19,6 +19,13 @@ import rose as R  # noqa: E402
 
 SORT = HERE.parent / "sorting" / "sorting.xml"
 OUT = HERE / "flower.xml"
+OUT_REAL = HERE / "flower_real.xml"   # `--real-jaws`: the jaws turned as on the robot (generated, not committed)
+# the robot's jaws, from the flower skill (manipulation/flower.py STALK_AXIS_DEG, TIP_FLANGE_MM): a held stalk runs
+# 45 deg from the flange's x (the jaws close square to it), the open gap's centre at (-0.8, 2.8, 122) mm. The RL
+# work's model (flower.xml) keeps the jaws along the flange's y: its runner turns J6 for the difference.
+REAL_JAW_YAW_DEG = 45.0
+REAL_TIP = (-0.0008, 0.0028)
+ROUND_C, ROUND_R = (0.0, 0.56), 0.48   # `--real-jaws`: a round table (owner's video) over the taught table area
 
 TABLE_HEIGHT = 0.695            # floor to table top (owner's tape, 2026-12-09)
 TABLE_Z = -0.323                # table top in the arm base frame (touches 2026-12-09: -323 ... -326; torso depth -320)
@@ -59,13 +66,18 @@ def mat_quat(Rm):
     return w, x, y, z
 
 
-def gripper(a6):
+def gripper(a6, yaw_deg=None, tip=None):
     """The Zimmer GEP2006IO and the printed fingers in the flange frame (rose.py numbers), shaped after the owner's
     photos (docs/private/flower/photos_owner): white printed adapter, black Zimmer body, the two silver jaws at the
     body's ends, black printed fingers with a wide root, a narrower lower part and a small hook at the tip, and the
-    Logitech C920 on its white bracket at its calibrated pose."""
-    yaw = math.radians(R.JAW_YAW_DEG)
-    g = ET.SubElement(a6, "body", {"name": "gripper", "quat": f((math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)))})
+    Logitech C920 on its white bracket at its calibrated pose. `yaw_deg` turns the jaws about the flange axis (default
+    rose.JAW_YAW_DEG), `tip` (x, y m) puts the gap's centre there; the camera stays on the flange where it is."""
+    yaw = math.radians(R.JAW_YAW_DEG if yaw_deg is None else yaw_deg)
+    attrs = {"name": "gripper", "quat": f((math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)))}
+    if tip is not None:
+        c = (math.cos(yaw) * R.TIP[0] - math.sin(yaw) * R.TIP[1], math.sin(yaw) * R.TIP[0] + math.cos(yaw) * R.TIP[1])
+        attrs["pos"] = f((tip[0] - c[0], tip[1] - c[1], 0.0))
+    g = ET.SubElement(a6, "body", attrs)
     ET.SubElement(g, "inertial", {"pos": "0 0 0.04", "mass": "0.30", "diaginertia": "4e-4 4e-4 2e-4"})
     bx, by = R.BODY_HALF
     # the white printed adapter plate (it also carries the camera bracket)
@@ -74,19 +86,20 @@ def gripper(a6):
     # looks: the label side, the jaw guide slot, the camera bracket and the C920
     geom(g, **{"class": "gvis", "type": "box", "material": "label"}, **box(bx, bx + 0.0006, -0.012, 0.012, 0.03, 0.055))
     geom(g, **{"class": "gvis", "type": "box", "material": "slot"}, **box(-0.008, 0.008, -by, by, R.BODY_Z[1], R.BODY_Z[1] + 0.002))
-    geom(g, **{"class": "gvis", "type": "box", "material": "white"}, **box(-0.030, -0.017, -0.034, 0.010, 0.0, 0.050))
-    geom(g, **{"class": "gvis", "type": "box", "material": "white"}, **box(-0.040, -0.017, -0.052, -0.020, 0.030, 0.056))
+    # the camera bracket and the C920 are fixed to the flange (their calibrated pose), not to the turned jaws
+    geom(a6, **{"class": "gvis", "type": "box", "material": "white"}, **box(-0.030, -0.017, -0.034, 0.010, 0.0, 0.050))
+    geom(a6, **{"class": "gvis", "type": "box", "material": "white"}, **box(-0.040, -0.017, -0.052, -0.020, 0.030, 0.056))
     q = mat_quat(CAM_R)
     zc = [CAM_R[k][2] for k in range(3)]
     body_c = [CAM_P[k] - 0.012 * zc[k] for k in range(3)]           # the C920's body sits behind its lens
     # the C920: 94 x 29 x 24 mm, rounded (a capsule along its long side over a flat box), the lens on the front
     xq = mat_quat([[CAM_R[k][1], CAM_R[k][2], CAM_R[k][0]] for k in range(3)])   # capsule z along the camera's x
-    geom(g, **{"class": "gvis", "type": "capsule", "material": "cam", "size": "0.0125 0.034",
+    geom(a6, **{"class": "gvis", "type": "capsule", "material": "cam", "size": "0.0125 0.034",
                "pos": f(body_c), "quat": f(xq)})
-    geom(g, **{"class": "gvis", "type": "box", "material": "cam", "size": "0.040 0.0145 0.011",
+    geom(a6, **{"class": "gvis", "type": "box", "material": "cam", "size": "0.040 0.0145 0.011",
                "pos": f(body_c), "quat": f(q)})
     lens = [CAM_P[k] + 0.0005 * zc[k] for k in range(3)]
-    geom(g, **{"class": "gvis", "type": "cylinder", "material": "lens", "size": "0.0075 0.0015",
+    geom(a6, **{"class": "gvis", "type": "cylinder", "material": "lens", "size": "0.0075 0.0015",
                "pos": f(lens), "quat": f(q)})
     ET.SubElement(g, "site", {"name": "tcp", "pos": f(R.TCP), "size": "0.003", "rgba": "0 1 0 1", "group": "4"})
     tx, ty = R.TIP[0], R.TIP[1]
@@ -116,6 +129,46 @@ def gripper(a6):
     return g
 
 
+def rose_look_parts():
+    """The rose's looks in its own frame (x along the stalk from the free end): [(kind, centre, size, R, rgba)] with
+    R's columns the shape's axes. A cup of dark red petals in two rings round a tight centre, green sepals under it,
+    leaf-shaped leaves. Used by `--real-jaws` (MuJoCo geoms) and drawn by the Isaac film the same way."""
+    import numpy as np
+    X = np.array([1.0, 0.0, 0.0])
+    hx = R.HEAD_X
+    red, deep, green = (0.50, 0.03, 0.07, 1.0), (0.34, 0.01, 0.04, 1.0), (0.18, 0.38, 0.14, 1.0)
+    out = [("ellipsoid", (hx - 0.030, 0, 0), (0.010, 0.008, 0.008), np.eye(3), green)]       # the receptacle
+    for ring, (n, rad, xc, size, tilt, col, phase) in enumerate((
+            (5, 0.012, hx - 0.033, (0.016, 0.006, 0.0012), 1.05, green, 0.3),           # sepals, bent back
+            (6, 0.020, hx - 0.004, (0.026, 0.021, 0.0035), 0.40, red, 0.0),             # outer petals, opening
+            (5, 0.013, hx + 0.003, (0.022, 0.016, 0.0035), 0.18, red, 0.6),             # middle petals
+            (4, 0.007, hx + 0.008, (0.017, 0.010, 0.0030), 0.05, deep, 1.1))):          # inner petals
+        for k in range(n):
+            a = phase + 2 * math.pi * k / n
+            rad_v = np.array([0.0, math.cos(a), math.sin(a)])
+            tan_v = np.array([0.0, -math.sin(a), math.cos(a)])
+            sx = -1.0 if ring == 0 else 1.0                 # the sepals lie back along the stalk
+            x = sx * math.cos(tilt) * X + math.sin(tilt) * rad_v
+            z = -sx * math.sin(tilt) * X + math.cos(tilt) * rad_v
+            out.append(("ellipsoid", tuple(xc * X + rad * rad_v), size, np.column_stack([x, tan_v, z]), col))
+    out.append(("ellipsoid", (hx + 0.010, 0, 0), (0.013, 0.008, 0.008), np.eye(3), deep))     # the tight centre
+    for x0, y0, a in R.LEAVES:                                   # leaves: a pointed oval each
+        c, s_ = math.cos(a), math.sin(a)
+        out.append(("ellipsoid", (x0, y0, 0.0), (0.032, 0.015, 0.0012),
+                    np.column_stack([(c, s_, 0.0), (-s_, c, 0.0), (0.0, 0.0, 1.0)]), green))
+    return out
+
+
+def rose_looks(b):
+    """`--real-jaws`: the rose looks like the real one (rose_look_parts, looks only); the collision ball, the knots
+    and the leaf boxes are hidden (they still collide as before)."""
+    for g in b.findall("geom"):
+        if g.get("type") in ("sphere", "box"):
+            g.set("rgba", "0 0 0 0")
+    for kind, c, size, Rm, rgba in rose_look_parts():
+        geom(b, **{"class": "gvis"}, type=kind, pos=f(c), size=f(size), quat=f(mat_quat(Rm.tolist())), rgba=f(rgba))
+
+
 def rose_body(wb, pos=(0.05, 0.33, TABLE_Z + 0.04)):
     b = ET.SubElement(wb, "body", {"name": "rose", "pos": f(pos)})
     ET.SubElement(b, "freejoint", {"name": "rose"})
@@ -132,7 +185,7 @@ def rose_body(wb, pos=(0.05, 0.33, TABLE_Z + 0.04)):
     return b
 
 
-def build():
+def build(out=OUT, real_jaws=False):
     tree = ET.parse(SORT)
     root = tree.getroot()
     root.set("model", "lumi_flower")
@@ -164,13 +217,27 @@ def build():
         elif el.tag == "geom" and (el.get("type") == "box" or name == "floor"):
             wb.remove(el)
     geom(wb, name="floor", type="plane", pos=f((0, 0, FLOOR_Z)), size="3 3 0.05", material="floor")
-    geom(wb, name="table", type="box", material="tabletop", pos=f((*TABLE_C, TABLE_Z - TABLE_HALF[2])),
-         size=f(TABLE_HALF), **HARD)
-    for sx in (-0.55, 0.55):
-        for sy in (-0.30, 0.30):
-            h = (TABLE_Z - 0.03 - FLOOR_Z) / 2
-            geom(wb, type="box", material="tabletop", contype="0", conaffinity="0",
-                 pos=f((TABLE_C[0] + sx, TABLE_C[1] + sy, FLOOR_Z + h)), size=f((0.02, 0.02, h)))
+    if real_jaws:
+        # a soft back wall and side wall (looks only), the room's light tone
+        ET.SubElement(root.find("asset"), "material", {"name": "wall", "rgba": "0.90 0.88 0.85 1", "specular": "0.1"})
+        for pos, size in (((0.6, -0.95, FLOOR_Z + 1.5), (3.0, 0.02, 1.5)), ((2.2, 0.8, FLOOR_Z + 1.5), (0.02, 3.0, 1.5))):
+            geom(wb, type="box", material="wall", contype="0", conaffinity="0", group="2", pos=f(pos), size=f(size))
+        # the round white table on one pedestal of the owner's flower video (the top at the taught height)
+        geom(wb, name="table", type="cylinder", material="tabletop", pos=f((*ROUND_C, TABLE_Z - TABLE_HALF[2])),
+             size=f((ROUND_R, TABLE_HALF[2])), **HARD)
+        h = (TABLE_Z - 0.03 - FLOOR_Z) / 2
+        geom(wb, type="cylinder", material="tabletop", contype="0", conaffinity="0",
+             pos=f((*ROUND_C, FLOOR_Z + h)), size=f((0.045, h)))
+        geom(wb, type="cylinder", material="tabletop", contype="0", conaffinity="0",
+             pos=f((*ROUND_C, FLOOR_Z + 0.012)), size=f((0.24, 0.012)))
+    else:
+        geom(wb, name="table", type="box", material="tabletop", pos=f((*TABLE_C, TABLE_Z - TABLE_HALF[2])),
+             size=f(TABLE_HALF), **HARD)
+        for sx in (-0.55, 0.55):
+            for sy in (-0.30, 0.30):
+                h = (TABLE_Z - 0.03 - FLOOR_Z) / 2
+                geom(wb, type="box", material="tabletop", contype="0", conaffinity="0",
+                     pos=f((TABLE_C[0] + sx, TABLE_C[1] + sy, FLOOR_Z + h)), size=f((0.02, 0.02, h)))
     for cam in wb.findall("camera"):
         if cam.get("name") == "overview":
             cam.attrib.update({"pos": "0.62 1.05 0.10", "xyaxes": "-0.86 0.51 0 -0.22 -0.37 0.90"})
@@ -181,17 +248,25 @@ def build():
     # the new gripper in place of the sorting one
     a6 = next(b for b in root.iter("body") if b.get("name") == "a6")
     a6.remove(next(b for b in a6.findall("body") if b.get("name") == "gripper"))
-    gripper(a6)
-    rose_body(wb)
+    if real_jaws:
+        gripper(a6, REAL_JAW_YAW_DEG, REAL_TIP)
+    else:
+        gripper(a6)
+    rb = rose_body(wb)
+    if real_jaws:
+        rose_looks(rb)
     act = root.find("actuator")
     for a in act.findall("position"):
         if a.get("name") == "gripper":
             a.attrib.update({"kp": "800", "forcerange": f((-R.GRIP_FORCE, R.GRIP_FORCE)), "ctrlrange": f((0, R.JAW_STROKE))})
     ET.indent(tree, "  ")
-    OUT.write_text("<!-- generated by sim/flower/build.py from sim/sorting/sorting.xml: edit those, not this -->\n"
+    out.write_text("<!-- generated by sim/flower/build.py from sim/sorting/sorting.xml: edit those, not this -->\n"
                    + ET.tostring(root, encoding="unicode") + "\n")
-    print(f"wrote {OUT}")
+    print(f"wrote {out}")
 
 
 if __name__ == "__main__":
-    build()
+    if "--real-jaws" in sys.argv[1:]:
+        build(OUT_REAL, real_jaws=True)
+    else:
+        build()
