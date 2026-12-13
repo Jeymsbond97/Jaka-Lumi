@@ -58,7 +58,10 @@ BODY_Z = (0.010, 0.070)    # Zimmer GEP2006 body along the axis (from the photos
 BODY_HALF = (0.0165, 0.023)  # across: x, y (along the jaws)
 FINGER_Z = (0.072, TIP[2])   # the printed fingers from the jaw to the tip (~50 mm)
 FINGER_HALF_X = 0.005      # 10 mm wide
-FINGER_T = 0.006           # thickness along the jaws
+FINGER_T = 0.006           # thickness along the jaws (the lower part, which grips)
+FINGER_ROOT_HALF_X = 0.008  # the fingers' upper part is wider (16 mm) and thicker (11 mm, away from the stalk) down to
+FINGER_ROOT_T = 0.011      # a step about half way (owner's photos, +-2 mm); the inner face runs straight to the tip
+FINGER_STEP_Z = 0.096
 GRIP_FORCE = 10.0          # N per jaw in the simulation (GEP2006IO: ~30 N at switch level 1; capped: a 4 mm
                            # stalk squeezed harder by soft contacts at a 5 ms step squirts out of the fingers)
 STROKE_S = 0.15            # a full stroke (s): the GEP2006 is quick; NOT measured

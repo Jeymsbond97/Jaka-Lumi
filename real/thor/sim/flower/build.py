@@ -41,20 +41,53 @@ def geom(parent, **kw):
     return ET.SubElement(parent, "geom", {k: str(v) for k, v in kw.items()})
 
 
+# the wrist camera's pose in the flange frame (data/wrist_cam_calib.json T_flange_cam, 2026-12-11, 1.4 mm median):
+# columns are the camera's x (image right, the C920's long side), y (image down) and z (the lens axis)
+CAM_R = ((0.7017, 0.5971, 0.3887), (-0.7124, 0.5948, 0.3724), (-0.0088, -0.5382, 0.8427))
+CAM_P = (-0.0428, -0.0433, 0.0605)
+
+
+def mat_quat(Rm):
+    """(w, x, y, z) of a 3x3 rotation (rows), re-orthonormalised first."""
+    import numpy as np
+    u, _, vt = np.linalg.svd(np.array(Rm, float))
+    m = u @ vt
+    w = math.sqrt(max(0.0, 1 + m[0, 0] + m[1, 1] + m[2, 2])) / 2
+    x = math.copysign(math.sqrt(max(0.0, 1 + m[0, 0] - m[1, 1] - m[2, 2])) / 2, m[2, 1] - m[1, 2])
+    y = math.copysign(math.sqrt(max(0.0, 1 - m[0, 0] + m[1, 1] - m[2, 2])) / 2, m[0, 2] - m[2, 0])
+    z = math.copysign(math.sqrt(max(0.0, 1 - m[0, 0] - m[1, 1] + m[2, 2])) / 2, m[1, 0] - m[0, 1])
+    return w, x, y, z
+
+
 def gripper(a6):
-    """The Zimmer GEP2006IO and the printed fingers in the flange frame (rose.py numbers)."""
+    """The Zimmer GEP2006IO and the printed fingers in the flange frame (rose.py numbers), shaped after the owner's
+    photos (docs/private/flower/photos_owner): white printed adapter, black Zimmer body, the two silver jaws at the
+    body's ends, black printed fingers with a wide root, a narrower lower part and a small hook at the tip, and the
+    Logitech C920 on its white bracket at its calibrated pose."""
     yaw = math.radians(R.JAW_YAW_DEG)
     g = ET.SubElement(a6, "body", {"name": "gripper", "quat": f((math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)))})
     ET.SubElement(g, "inertial", {"pos": "0 0 0.04", "mass": "0.30", "diaginertia": "4e-4 4e-4 2e-4"})
     bx, by = R.BODY_HALF
-    geom(g, **{"class": "grip", "type": "box", "material": "alu"}, **box(-0.025, 0.025, -0.025, 0.025, *R.ADAPTER))
+    # the white printed adapter plate (it also carries the camera bracket)
+    geom(g, **{"class": "grip", "type": "box", "material": "white"}, **box(-0.025, 0.025, -0.025, 0.025, *R.ADAPTER))
     geom(g, **{"class": "grip", "type": "box", "material": "zimmer"}, **box(-bx, bx, -by, by, *R.BODY_Z))
-    # looks: the label side, the jaw guide slot, the wrist camera (Logitech C920 on its bracket, beside the flange:
-    # data/wrist_cam_calib.json puts it at (-43, -46, 59) mm)
+    # looks: the label side, the jaw guide slot, the camera bracket and the C920
     geom(g, **{"class": "gvis", "type": "box", "material": "label"}, **box(bx, bx + 0.0006, -0.012, 0.012, 0.03, 0.055))
     geom(g, **{"class": "gvis", "type": "box", "material": "slot"}, **box(-0.008, 0.008, -by, by, R.BODY_Z[1], R.BODY_Z[1] + 0.002))
-    geom(g, **{"class": "gvis", "type": "box", "material": "white"}, **box(-0.030, -0.020, -0.030, 0.030, 0.0, 0.050))
-    geom(g, **{"class": "gvis", "type": "box", "material": "zimmer"}, **box(-0.062, -0.030, -0.095 + 0.046, 0.0, 0.045, 0.075))
+    geom(g, **{"class": "gvis", "type": "box", "material": "white"}, **box(-0.030, -0.017, -0.034, 0.010, 0.0, 0.050))
+    geom(g, **{"class": "gvis", "type": "box", "material": "white"}, **box(-0.040, -0.017, -0.052, -0.020, 0.030, 0.056))
+    q = mat_quat(CAM_R)
+    zc = [CAM_R[k][2] for k in range(3)]
+    body_c = [CAM_P[k] - 0.012 * zc[k] for k in range(3)]           # the C920's body sits behind its lens
+    # the C920: 94 x 29 x 24 mm, rounded (a capsule along its long side over a flat box), the lens on the front
+    xq = mat_quat([[CAM_R[k][1], CAM_R[k][2], CAM_R[k][0]] for k in range(3)])   # capsule z along the camera's x
+    geom(g, **{"class": "gvis", "type": "capsule", "material": "cam", "size": "0.0125 0.034",
+               "pos": f(body_c), "quat": f(xq)})
+    geom(g, **{"class": "gvis", "type": "box", "material": "cam", "size": "0.040 0.0145 0.011",
+               "pos": f(body_c), "quat": f(q)})
+    lens = [CAM_P[k] + 0.0005 * zc[k] for k in range(3)]
+    geom(g, **{"class": "gvis", "type": "cylinder", "material": "lens", "size": "0.0075 0.0015",
+               "pos": f(lens), "quat": f(q)})
     ET.SubElement(g, "site", {"name": "tcp", "pos": f(R.TCP), "size": "0.003", "rgba": "0 1 0 1", "group": "4"})
     tx, ty = R.TIP[0], R.TIP[1]
     for side, s in (("l", 1), ("r", -1)):
@@ -64,9 +97,17 @@ def gripper(a6):
                                    "range": f((0, R.JAW_STROKE)), "damping": "5", "armature": "0.01"})
         y_in = ty + s * 0.0002                         # closed: the inner faces (almost) touch
         ys = sorted((y_in, y_in + s * R.FINGER_T))
-        # the jaw slide and the finger's root block
+        # the silver jaw at the body's end (GEP2006: the jaws run out past the body), and the finger's printed root
+        # plate under the body from the jaw in to the finger
         geom(j, **{"class": "grip", "type": "box", "material": "steel"},
-             **box(-0.010, 0.010, *sorted((ty + s * 0.003, ty + s * 0.012)), R.BODY_Z[1], R.FINGER_Z[0] + 0.004))
+             **box(-0.0095, 0.0095, *sorted((ty + s * 0.016, ty + s * 0.030)), R.BODY_Z[1] - 0.008, R.BODY_Z[1] + 0.002))
+        geom(j, **{"class": "grip", "type": "box", "material": "finger"},
+             **box(-R.FINGER_ROOT_HALF_X, R.FINGER_ROOT_HALF_X, *sorted((y_in, ty + s * 0.022)), R.BODY_Z[1], R.FINGER_Z[0] + 0.006))
+        # the finger's wide upper part: thicker away from the stalk; the inner face runs straight down to the tip
+        geom(j, **{"class": "grip", "type": "box", "material": "finger"},
+             **box(tx - R.FINGER_ROOT_HALF_X, tx + R.FINGER_ROOT_HALF_X, *sorted((y_in, y_in + s * R.FINGER_ROOT_T)),
+                   R.FINGER_Z[0], R.FINGER_STEP_Z))
+        # the lower part: the pad that grips the stalk (as before)
         geom(j, name=f"pad_{side}", **{"class": "pad", "type": "box", "material": "finger"},
              **box(tx - R.FINGER_HALF_X, tx + R.FINGER_HALF_X, *ys, R.FINGER_Z[0], R.FINGER_Z[1]))
         # the small hook at the tip (looks only: the closed fingers touch, so it adds nothing to a 4 mm grasp)
@@ -100,8 +141,11 @@ def build():
             el.set("file", str(Path("..") / "sorting" / el.get("file")))
     asset = root.find("asset")
     for name, rgba in (("stalk", "0.42 0.62 0.30 1"), ("leaf", "0.20 0.42 0.16 1"), ("bloom", "0.78 0.06 0.10 1"),
-                       ("tabletop", "0.95 0.95 0.94 1")):
+                       ("tabletop", "0.95 0.95 0.94 1"), ("cam", "0.06 0.06 0.07 1"), ("lens", "0.02 0.02 0.03 1")):
         ET.SubElement(asset, "material", {"name": name, "rgba": rgba})
+    for mat in asset.findall("material"):
+        if mat.get("name") == "finger":
+            mat.attrib.update({"specular": "0.5", "shininess": "0.6"})     # the printed fingers are glossy black
     default = root.find("default")
     d = ET.SubElement(default, "default", {"class": "rose"})
     ET.SubElement(d, "geom", {"friction": "0.9 0.01 0.001", "condim": "4", "solref": "0.004 1", "solimp": "0.95 0.99 0.001"})
