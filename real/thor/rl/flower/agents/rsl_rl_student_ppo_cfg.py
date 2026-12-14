@@ -11,7 +11,9 @@ class FlowerStudentPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     max_iterations = 1500
     save_interval = 50
     experiment_name = "lumi_flower_student_rl"
-    obs_groups = {"actor": ["student"], "critic": ["policy", "student"]}
+    # the critic sees the truth only, as the teacher's critic, so a distilled student starts with the teacher's value
+    # function (rl/flower/ckpt_tools.py student_ppo)
+    obs_groups = {"actor": ["student"], "critic": ["policy"]}
     actor = RslRlRNNModelCfg(
         hidden_dims=[256, 256, 128],
         activation="elu",
@@ -29,7 +31,7 @@ class FlowerStudentPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         entropy_coef=0.003,
         num_learning_epochs=4,
         num_mini_batches=4,
-        learning_rate=3.0e-4,
+        learning_rate=5.0e-5,
         schedule="adaptive",
         gamma=0.99,
         lam=0.95,
