@@ -59,7 +59,7 @@ class MjKin:
 
 
 class Play:
-    def __init__(self, onnx, seed, cam_scale=1.0, slips=0.0, dt=0.002, pad_solref=None, eq_solref=None):
+    def __init__(self, onnx, seed, cam_scale=1.0, slips=0.0, dt=0.002, pad_solref=None, eq_solref=None, isaac_drives=True):
         self.m = mujoco.MjModel.from_xml_path(str(build.OUT))
         self.m.opt.timestep = dt
         if eq_solref:
@@ -79,6 +79,13 @@ class Play:
         m.actuator_biasprm[a, 1] = -3000.0
         m.actuator_ctrlrange[a] = (-0.003, R.JAW_STROKE)
         m.actuator_forcerange[a] = (-R.GRIP_FORCE, R.GRIP_FORCE)
+        self.isaac_drives = isaac_drives
+        if isaac_drives:
+            # the Isaac task's drives (rl/flower/flower_env_cfg.py ROBOT_CFG): damping 80 / 20 / 30 N s/m. The MJCF's
+            # dampratio 1 gives only 28-45 (j1-j3) and 13 (j4-j6), an arm that rings where Isaac's settles
+            for i in range(6):
+                m.actuator_biasprm[m.actuator(f"j{i + 1}").id, 2] = -(80.0 if i < 3 else 20.0)
+            m.actuator_biasprm[a, 2] = -30.0
         self.arm_adr = [m.jnt_qposadr[m.joint(f"j{i + 1}").id] for i in range(6)]
         self.arm_dof = [m.jnt_dofadr[m.joint(f"j{i + 1}").id] for i in range(6)]
         self.arm_act = [m.actuator(f"j{i + 1}").id for i in range(6)]
@@ -210,10 +217,16 @@ class Play:
         J = np.vstack([jp[:, self.arm_dof], w * jr[:, self.arm_dof]])
         e = np.concatenate([e_p, w * e_r])
         dq = J.T @ np.linalg.solve(J @ J.T + 0.05 ** 2 * np.eye(6), e)
-        lim = 0.02 * m.opt.timestep / 0.002
-        dq = np.clip(dq, -lim, lim)                       # x 0.1 per step: 1 rad/s, as in Isaac
+        if self.isaac_drives:
+            # as the Isaac task (400 Hz, ik_gain 0.1, clamp 0.025): the same goal speed per second at any step
+            dq = np.clip(dq, -0.025, 0.025)
+            gain = 0.1 * m.opt.timestep / 0.0025
+        else:
+            lim = 0.02 * m.opt.timestep / 0.002
+            dq = np.clip(dq, -lim, lim)                   # x 0.1 per step: 1 rad/s, but a 2.5x faster servo at 1 ms
+            gain = 0.1
         q = d.qpos[self.arm_adr]
-        self.arm_goal = np.clip(np.clip(self.arm_goal + 0.1 * dq, q - 0.1, q + 0.1), self.lim[:, 0], self.lim[:, 1])
+        self.arm_goal = np.clip(np.clip(self.arm_goal + gain * dq, q - 0.1, q + 0.1), self.lim[:, 0], self.lim[:, 1])
         d.ctrl[self.arm_act] = self.arm_goal
 
     def policy_step(self):
@@ -333,8 +346,10 @@ def main():
     ap.add_argument("--dt", type=float, default=0.001, help="physics step (s)")
     ap.add_argument("--pad-solref", type=float, default=0.002, help="contact time constant of the pads and the rose (0: the model's)")
     ap.add_argument("--eq-solref", type=float, default=0.002, help="time constant of the jaw coupling (0: the model's)")
+    ap.add_argument("--mjcf-drives", action="store_true", help="the MJCF's own drives (dampratio 1) and the old IK servo "
+                    "(gain 0.1 per physics step) in place of the Isaac task's")
     a = ap.parse_args()
-    play = Play(a.onnx, a.seed, a.cam_scale, a.slips, a.dt, a.pad_solref, a.eq_solref)
+    play = Play(a.onnx, a.seed, a.cam_scale, a.slips, a.dt, a.pad_solref, a.eq_solref, isaac_drives=not a.mjcf_drives)
     renderer, frames = None, None
     if a.video:
         renderer = mujoco.Renderer(play.m, 720, 1280)
