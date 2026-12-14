@@ -23,3 +23,10 @@ def test_guard_free_passes_the_ik_goal():
     goal, _, on = fe.guard_goal(torch.tensor([False, True]), torch.tensor([True, False]), torch.zeros(2, 6), q, ik_goal)
     assert torch.equal(goal[0], ik_goal[0]) and torch.equal(goal[1], q[1])
     assert on.tolist() == [False, True]
+
+
+def test_streak_reward_grows_with_the_still_run_and_caps():
+    at = torch.tensor([True, True, True, False])
+    streak = torch.tensor([1, 5, 30, 0])
+    r = fe.streak_reward(at, streak, 10)
+    assert torch.allclose(r, torch.tensor([0.1, 0.5, 1.0, 0.0]))

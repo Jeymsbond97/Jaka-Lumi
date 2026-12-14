@@ -48,6 +48,13 @@ def guard_goal(stop, on, hold, q, goal):
     return torch.where(stop[:, None], hold, goal), hold, stop
 
 
+def streak_reward(at, streak, hold_steps):
+    """The still-streak term per step: at the hand-over point, head up and still (`at`), the reward grows with the
+    streak of such steps (`streak`, this step included) up to 1 at `hold_steps`, so breaking a nearly full streak
+    costs most (the student's main failure: still runs of 9 steps where 10 hand the rose over)."""
+    return at.float() * (streak.float() / hold_steps).clamp(max=1.0)
+
+
 def seg_seg(p1, q1, p2, q2, iters=3):
     """Approximate closest points between two segments (alternating projection, batched)."""
     c2, _ = seg_closest(0.5 * (p1 + q1), p2, q2)
@@ -172,7 +179,7 @@ class FlowerEnv(DirectRLEnv):
         self.success_rate = 0.0
         self.sums = {k: torch.zeros(n, device=d) for k in
                      ("progress", "stage", "given", "drop", "off_table", "close_empty", "action_rate", "joint_speed",
-                      "joint_limit", "table", "body", "still", "hand_speed", "hand_turn")}
+                      "joint_limit", "table", "body", "still", "hand_speed", "hand_turn", "streak")}
         self.steps_in = {k: torch.zeros(n, device=d) for k in ("held", "lifted", "upright", "at_offer")}
 
         # the camera model (student)
@@ -573,6 +580,7 @@ class FlowerEnv(DirectRLEnv):
             "hand_speed": c.rew_hand_speed * (upright & (d_offer < 0.10)).float() * hand_v,
             # and its turn (T17: hand 0.06 m/s but turning 0.68 rad/s at the point, the head swinging 0.24 m/s)
             "hand_turn": c.rew_hand_turn * (upright & (d_offer < 0.10)).float() * hand_w.norm(dim=-1),
+            "streak": c.rew_streak * streak_reward(at, self.at_offer, c.offer_hold_steps),
         }
         for k, val in (("held", held), ("lifted", lifted), ("upright", upright), ("at_offer", at)):
             self.steps_in[k] += val.float()

@@ -258,6 +258,7 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     rew_hand_turn = -0.5              # per rad/s of hand turn per step near the point, head up
     rew_hand_speed = -2.0             # per m/s of hand speed per step near the point, head up
     rew_still = 1.0                   # per step upright at the point, more the calmer the rose
+    rew_streak = 0.0                  # per step of a still streak at the point, x streak / offer_hold_steps (0: off)
     rew_drop = -10.0
     rew_off_table = -20.0
     rew_close_empty = -0.1
