@@ -480,6 +480,26 @@ assert len(g._door_events) == 1, g._door_events                         # newcom
 g._door_note("in", 5999.6, 40.0, 3.0, door_spot(1.4), "head", {"t": 5999.6, "born": 5997.0})   # two at once: two
 assert len(g._door_events) == 2, g._door_events
 g._door_events.clear()
+one = {"t": 6000.0, "born": 5998.0, "id": -1}                           # one person a camera followed as two
+two = {"t": 6000.4, "born": 5998.2, "id": -2}                           # tracks at once, never in one look (the depth
+g._door_note("in", 6000.0, 10.0, 3.0, door_spot(1.0), "head", one)      # over someone walking across the view read
+g._door_note("in", 6000.4, 30.0, 5.0, (-1.0, 5.0), "head", two)         # the room behind them, replays 2026-12-14):
+assert len(g._door_events) == 1, g._door_events                         # one newcomer
+g._door_note("in", 6000.5, 30.0, 3.0, door_spot(1.2), "head", {"t": 6000.5, "born": 5998.3, "id": -3, "with": {-1}})
+assert len(g._door_events) == 2, g._door_events                         # seen in one look with the first: two people
+g._door_note("in", 6000.6, 12.0, 3.0, door_spot(1.0), "torso", {"t": 6000.6, "born": 5998.0, "id": -4})
+assert len(g._door_events) == 2, g._door_events                         # the other camera saw the first: its twin
+g._door_note("in", 6001.0, -30.0, 6.0, (3.0, 5.0), "torso", {"t": 6001.0, "born": 5998.5, "id": -5})
+assert len(g._door_events) == 2, g._door_events                         # ... and its second track of the same person
+g._door_note("in", 6001.0 + g.DOOR_ALONE_S + 0.1, 10.0, 3.0, door_spot(1.0), "head", {"t": 6004.2, "born": 5998.6,
+                                                                                         "id": -6})
+assert len(g._door_events) == 3, g._door_events                         # later: someone else
+g._door_events.clear()
+g._door_tracks["head"] = []                                             # people in one look are told apart
+g._door_look("head", [(0.0, 3.0, door_spot(-1.0)), (0.0, 3.0, door_spot(1.5))], 6100.0)
+k1, k2 = g._door_tracks["head"]
+assert k1["id"] in k2["with"] and k2["id"] in k1["with"], (k1, k2)
+g._door_tracks["head"] = []
 
 
 # who leaves through the door (owner, 2026-12-09; 2026-12-11: only who crosses the door line, never who walks about

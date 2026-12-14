@@ -16,6 +16,7 @@ Any stop or failure of the arm (STOP, a person too close while the arm goes up, 
 arm, waist and swings: they never move again by itself after a stop, until Wave and Welcome are both switched off
 (and on again). The door's words go on meanwhile (owner review, 2026-12-11: the voice greeting re-arms by itself).
 """
+import itertools
 import json
 import math
 import os
@@ -109,6 +110,8 @@ DOOR_SPLIT_DEG = 5.0         # ... deg between two events of one kind in the sam
                              # their distances further apart than DOOR_FUSE_M: one person whose depth jumped (two
                              # tracks of them), counted once (replays, 2026-12-11); people in single file are close
                              # in distance and count apart
+DOOR_ALONE_S = 3.0           # s after one camera's arrival (leave) that another of its tracks, never in one look
+                             # with the first, doing the same is the same person (_door_alone; replays 2026-12-14)
 DOOR_GATHER_S = 0.5          # s after the last of people coming in (leaving) together before Lumi speaks: one group ...
 DOOR_GATHER_MAX_S = 2.0      # ... but never longer than this after the first of them
 STAFF_BACK_S = 4 * 3600.0    # s after going out within which someone coming in again is staff ("다녀오셨습니까?")
@@ -166,6 +169,7 @@ LINK_RETRY_S = 3.0           # s before trying again when the arm controller or 
 _seen = {c: {"t": 0.0, "wavers": []} for c in CAMERAS}   # wavers: [(bearing deg from the waist's front, + left;
                                                           # distance m)] in that camera, nearest first
 _door_tracks = {c: [] for c in CAMERAS}   # people each camera follows near the door (_door_look)
+_door_ids = itertools.count(1)            # a number for each door track (_door_alone)
 _door_lost = {c: [] for c in CAMERAS}     # ... and those it lost lately (DOOR_REBORN_S)
 _room_tracks = {c: [] for c in CAMERAS}   # people each camera follows for the room greeting (_room_look)
 _door_events = []                    # who came in or left through the door: {kind ("in" / "out"), t, bearing, d, spot,
@@ -513,12 +517,13 @@ def _door_look(cam, spots, now):
                                                  # (not when a track goes on there: them, their depth jumped)
         lost.append(k)
     match = _door_match(tracks, [s[2] for s in spots], now)
+    notes = []                                   # arrivals and leaves of this look, noted once all its people are known
     for j, (bearing, d, spot, *who) in enumerate(spots):
         s, along = _door_side(spot)
         at_door = s <= DOOR_OUT_M and -DOOR_SIDE_M <= along <= length + DOOR_SIDE_M
         k = match.get(j)
         if k is None:                            # someone new here, or someone the camera lost a moment ago
-            k = {"spot": spot, "t": now, "born": now, "v": (0.0, 0.0), "from_door": at_door, "door_t": now if at_door else 0.0,
+            k = {"id": next(_door_ids), "spot": spot, "t": now, "born": now, "v": (0.0, 0.0), "from_door": at_door, "door_t": now if at_door else 0.0,
                  "out_t": 0.0, "in": False, "room_t": now if s >= DOOR_IN_M else 0.0}   # room_t: last DOOR_IN_M
             old = min(lost, key=lambda o: math.dist(o["spot"], spot), default=None)  # inside (0: never)
             if old is not None and math.dist(old["spot"], spot) <= DOOR_REBORN_M:
@@ -544,10 +549,15 @@ def _door_look(cam, spots, now):
         if at_door:
             k["door_t"] = now
             if k["room_t"] and s <= -DOOR_CROSS_M:  # out through the door: a goodbye; never for anyone inside
-                _door_left(k, now, cam)
+                _door_left(k, now, cam, notes)
         elif k["from_door"] and not k["in"] and s >= DOOR_IN_M and (k["out_t"] or now - k["door_t"] <= DOOR_ENTER_S):
             k["in"] = True                       # seen outside, or in the doorway just now: they came in
-            _door_note("in", now, bearing, d, spot, cam, k)
+            notes.append(("in", now, bearing, d, spot, cam, k))
+    seen = [k for k in tracks if k["t"] == now]  # in this look together: two people, never one (_door_alone)
+    for k in seen:
+        k.setdefault("with", set()).update(o["id"] for o in seen if o is not k)
+    for n in notes:
+        _door_note(*n)
     _door_tracks[cam], _door_lost[cam] = tracks, lost
 
 
@@ -573,11 +583,15 @@ def _door_match(tracks, spots, now):
     return match
 
 
-def _door_left(k, now, cam=""):
+def _door_left(k, now, cam="", notes=None):
     """The person followed as `k` went out through the door: a goodbye is due (_door_note). From here on they are
     someone outside: turning round, they come in anew."""
     k.update({"from_door": True, "door_t": now, "out_t": now, "in": False, "room_t": 0.0})
-    _door_note("out", now, k["bearing"], k["d"], k["spot"], cam, k)
+    note = ("out", now, k["bearing"], k["d"], k["spot"], cam, k)
+    if notes is None:
+        _door_note(*note)
+    else:
+        notes.append(note)
 
 
 def _door_note(kind, now, bearing, d, spot=None, cam="", track=None):
@@ -585,24 +599,38 @@ def _door_note(kind, now, bearing, d, spot=None, cam="", track=None):
     to welcome (see off), unless the other camera saw the same person do it (DOOR_FUSE_S, DOOR_FUSE_M), or one was
     just counted in the same direction at a depth that cannot be them both (DOOR_SPLIT_S, DOOR_SPLIT_DEG), or by the
     same camera for a `track` of it that never was in view at the same time as this one (one person, the camera lost
-    and found again). An event is the other camera's twin of one at most: each person is counted once (owner,
-    2026-12-11)."""
+    and found again) or that was never in one look with this one (_door_alone). An event is the other camera's twin
+    of one at most: each person is counted once (owner, 2026-12-11)."""
     if any(e["kind"] == kind and abs(e["t"] - now) <= DOOR_SPLIT_S and (
             abs(e["bearing"] - bearing) <= DOOR_SPLIT_DEG and abs(e["d"] - d) > DOOR_FUSE_M or
             track is not None and e.get("track") is not None and e["track"] is not track and e["cam"] == cam and
-            e["track"]["t"] < track.get("born", 0.0)) for e in _door_events):
+            e["track"]["t"] < track.get("born", 0.0)) or
+            track is not None and _door_alone(e, kind, now, cam, track) for e in _door_events):
         return
     twins = [e for e in _door_events if e["kind"] == kind and not e["twin"] and e["cam"] != cam and
              abs(e["t"] - now) <= DOOR_FUSE_S and (spot is None or e["spot"] is None or
                                                    math.dist(e["spot"], spot) <= DOOR_FUSE_M or
                                                    abs(e["bearing"] - bearing) <= DOOR_FUSE_DEG)]
     if twins:
-        min(twins, key=lambda e: 0.0 if spot is None or e["spot"] is None else math.dist(e["spot"], spot))["twin"] = True
+        e = min(twins, key=lambda e: 0.0 if spot is None or e["spot"] is None else math.dist(e["spot"], spot))
+        e["twin"] = True
+        e.setdefault("twins", []).append((cam, track))   # the other camera's track of them (_door_alone)
         return
     _door_events[:] = [e for e in _door_events if now - e["t"] < DOOR_KEEP_S]
     _door_events.append({"kind": kind, "t": now, "bearing": bearing, "d": d, "spot": spot, "cam": cam, "said": False,
                          "twin": False, "track": track})
     log(f"door: someone {'came in' if kind == 'in' else 'left'} at {bearing:+.0f} deg, {d:.1f} m ({cam or '-'})")
+
+
+def _door_alone(e, kind, now, cam, track):
+    """Event `e` was counted by camera `cam` (as itself or as the other camera's twin) for another of its tracks that
+    was never in one look with `track`, DOOR_ALONE_S before: one person the camera followed as two (the depth over
+    someone walking across the view reads the room behind them now and then, their spot jumps metres; replays
+    2026-12-14)."""
+    if e["kind"] != kind or not 0.0 <= now - e["t"] <= DOOR_ALONE_S or "id" not in track:
+        return False                             # (tracks without a number: not the door watch's own)
+    return any(c == cam and k is not None and k is not track and "id" in k and k["id"] not in track.get("with", ())
+               for c, k in [(e["cam"], e.get("track"))] + e.get("twins", []))
 
 
 def _in_view(e, now):
