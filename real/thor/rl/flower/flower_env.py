@@ -23,7 +23,7 @@ from isaaclab.envs import DirectRLEnv
 from isaaclab.utils.math import matrix_from_quat, quat_from_euler_xyz
 
 from .flower_env_cfg import (ARM_JOINTS, JAW_JOINTS, JAW_OPEN, JOINT_LIM_DEG, START_Q, START_YAW_DEG, TABLE_C,
-                             TABLE_HALF, TABLE_Z, TCP_IN_GRIPPER, FlowerEnvCfg, R)
+                             TABLE_HALF, TABLE_Z, TCP_IN_GRIPPER, FlowerEnvCfg, R, drive_dr_term)
 
 GRIP_S = (0.02, R.GRIP_MAX - 0.01)     # where along the stalk a grasp counts (m from the free end)
 HEAD_C = R.HEAD_X                      # the head's centre along the stalk
@@ -68,6 +68,9 @@ class FlowerEnv(DirectRLEnv):
     cfg: FlowerEnvCfg
 
     def __init__(self, cfg: FlowerEnvCfg, render_mode: str | None = None, **kwargs):
+        term = drive_dr_term(cfg.drive_dr)
+        if term is not None:
+            cfg.events.drives = term
         super().__init__(cfg, render_mode, **kwargs)
         self.robot = self.scene["robot"]
         self.rose = self.scene["rose"]

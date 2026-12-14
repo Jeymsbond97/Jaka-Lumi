@@ -115,6 +115,17 @@ class FlowerEventCfg:
                 "dynamic_friction_range": (0.45, 1.0), "restitution_range": (0.0, 0.2), "num_buckets": 64})
 
 
+def drive_dr_term(dr):
+    """The event term for FlowerEnvCfg.drive_dr (None when off): the arm joints' damping and stiffness scaled per env."""
+    if tuple(dr) == (1.0, 1.0, 1.0, 1.0):
+        return None
+    return EventTermCfg(func=mdp.randomize_actuator_gains, mode="startup",
+                        params={"asset_cfg": SceneEntityCfg("robot", joint_names=list(ARM_JOINTS)),
+                                "damping_distribution_params": (dr[0], dr[1]),
+                                "stiffness_distribution_params": (dr[2], dr[3]),
+                                "operation": "scale", "distribution": "uniform"})
+
+
 def run_setting(ckpt, key):
     """A number or tuple setting the training run used, from params/env.yaml next to the checkpoint (None if absent): the
     evaluation and the export then act as the policy was trained (e.g. reach_lean)."""
@@ -161,6 +172,9 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     )
     scene: FlowerSceneCfg = FlowerSceneCfg(num_envs=1024, env_spacing=2.5, replicate_physics=True)
     events: FlowerEventCfg = FlowerEventCfg()
+    # arm drive randomisation per env, drawn once at start (scale ranges): damping lo, hi, stiffness lo, hi. The MuJoCo
+    # check showed the policy depends on the servo dynamics (RL_LOG 2026-12-14); (1, 1, 1, 1) = off
+    drive_dr = (1.0, 1.0, 1.0, 1.0)
 
     # action
     step_m = 0.015                    # grasp point per policy step at most (0.15 m/s)

@@ -30,3 +30,12 @@ def test_streak_reward_grows_with_the_still_run_and_caps():
     streak = torch.tensor([1, 5, 30, 0])
     r = fe.streak_reward(at, streak, 10)
     assert torch.allclose(r, torch.tensor([0.1, 0.5, 1.0, 0.0]))
+
+
+def test_drive_randomisation_off_by_default_and_scaled_when_set():
+    cfg = pytest.importorskip("rl.flower.flower_env_cfg")
+    assert cfg.drive_dr_term(cfg.FlowerEnvCfg().drive_dr) is None
+    term = cfg.drive_dr_term((0.5, 1.5, 0.8, 1.2))
+    assert term.mode == "startup" and term.params["operation"] == "scale"
+    assert term.params["damping_distribution_params"] == (0.5, 1.5)
+    assert term.params["stiffness_distribution_params"] == (0.8, 1.2)
