@@ -224,6 +224,9 @@ class FlowerPolicy:
         lo, hi = m["workspace_lo_xy_ztable"], m["workspace_hi_xy_ztable"]
         t = tcp + a[:3] * m["step_m"]
         t = np.minimum(np.maximum(t, [lo[0], lo[1], table_z + lo[2]]), [hi[0], hi[1], table_z + hi[2]])
+        keep = m.get("column_keep")
+        if keep and t[0] < keep[0]:              # out of the robot's column, as in training
+            t[1] = max(t[1], keep[1])
         if self.closed:
             self.yaw = float(np.clip(self.yaw + a[3] * m["step_yaw"], *m["yaw_clamp"]))
         else:

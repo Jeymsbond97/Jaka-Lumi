@@ -174,6 +174,10 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     tilt_max = 1.9                    # rad either way (90 deg puts a gripped stalk upright)
     workspace_lo = (-0.15, 0.13, 0.0035)    # x, y; z over the (believed) table top: tips 0.5 mm over it
     workspace_hi = (0.60, 0.62, 0.45)
+    # the grasp point stays out of the robot's column: with x under column_keep[0] its y is at least column_keep[1]
+    # (0 = off). The workspace corner (x -0.15, y 0.13) lies 15 mm from contact at the tcp (column face y 0.065, link
+    # radius 0.05): students parked there with an unreachable rose and touched the column (SP1 far zone)
+    column_keep = (0.0, 0.0)
     tilt_weight = 0.25                # IK: orientation against the grasp point's place
     # with the jaws open the fingers lean outward, away from the arm base, for a far grasp point: the straight-down
     # grasp ends near 0.45 m ahead (less towards +y); 15-30 deg reach 0.60 m (sim/flower reach check). The lean is

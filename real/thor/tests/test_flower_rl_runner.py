@@ -176,3 +176,25 @@ def test_rotation_helpers_round_trip():
         Rm = runner.rpy_matrix(rpy)
         assert np.allclose(runner.rpy_matrix(runner.rpy_deg(Rm)), Rm, atol=1e-9)
         assert np.allclose(runner.rotvec_matrix(runner.rotvec(Rm)), Rm, atol=1e-9)
+
+
+class FakeKinAt(FakeKin):
+    """The flange as FakeKin's, with the grasp point at (x, y) mm."""
+    def __init__(self, x, y, up=150.0):
+        super().__init__(up)
+        self.x, self.y = x, y
+
+    def fk(self, joints_deg):
+        T = super().fk(joints_deg)
+        T[:2, 3] += [self.x - 270.0, self.y - 310.0]
+        return T
+
+
+def test_grasp_point_kept_out_of_the_column():
+    p = make([0, -1, 0, 0, 0, 0])
+    p.meta = dict(META, column_keep=[0.09, 0.165])
+    p.kin = FakeKinAt(0.0, 170.0)
+    assert abs(p.step(dict(OBS))["tcp_target"][1] - 0.165) < 1e-9
+    p = make([0, -1, 0, 0, 0, 0])
+    p.kin = FakeKinAt(0.0, 170.0)
+    assert abs(p.step(dict(OBS))["tcp_target"][1] - 0.155) < 1e-6      # without the key: as before

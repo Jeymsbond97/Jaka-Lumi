@@ -93,6 +93,9 @@ def main():
     lean = run_setting(ckpt, "reach_lean")
     if lean:
         cfg.reach_lean = lean                 # the outward lean the policy trained with
+    keep = run_setting(ckpt, "column_keep")
+    if keep:
+        cfg.column_keep = keep                # the column keep-out it trained with (mirrored in runner.py)
     guard = run_setting(ckpt, "body_guard")
     if guard:
         cfg.body_guard = guard                # the body guard it trained with (the robot has its own)

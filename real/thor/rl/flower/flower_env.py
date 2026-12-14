@@ -254,6 +254,9 @@ class FlowerEnv(DirectRLEnv):
         hi = torch.stack([torch.full_like(self.table_belief, self.hi[0]), torch.full_like(self.table_belief, self.hi[1]),
                           self.table_belief + self.hi[2]], -1)
         self.target = torch.max(torch.min(tcp + mv[:, :3] * c.step_m, hi), lo)
+        if c.column_keep[1] > 0.0:
+            near = self.target[:, 0] < c.column_keep[0]
+            self.target[:, 1] = torch.where(near, self.target[:, 1].clamp_min(c.column_keep[1]), self.target[:, 1])
         # the hand's turn: while open, across the stalk as seen (code); while shut, the policy's
         seen_ax = self._seen_axis()
         stalk_yaw = torch.atan2(seen_ax[:, 1], seen_ax[:, 0])

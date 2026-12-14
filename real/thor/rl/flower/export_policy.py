@@ -55,6 +55,8 @@ def main():
     cfg.scene.num_envs = 1
     if fc.run_setting(ckpt, "reach_lean"):
         cfg.reach_lean = fc.run_setting(ckpt, "reach_lean")
+    if fc.run_setting(ckpt, "column_keep"):
+        cfg.column_keep = fc.run_setting(ckpt, "column_keep")
     with launch_simulation(cfg, args):
         env = fe.FlowerEnv(cfg)
         agent = handle_deprecated_rsl_rl_cfg((FlowerStudentPPORunnerCfg() if student_rl else FlowerDistillationRunnerCfg())
@@ -78,7 +80,7 @@ def main():
             "policy_dt": cfg.sim.dt * cfg.decimation, "step_m": cfg.step_m, "step_yaw": cfg.step_yaw,
             "step_tilt": cfg.step_tilt, "action_alpha": cfg.action_alpha, "head_minus_x": cfg.head_minus_x, "reach_lean": list(cfg.reach_lean) if cfg.reach_lean[0] > 0 else None, "tilt_max": cfg.tilt_max, "yaw_clamp": [-2.5, 5.6],
             "open_yaw_clamp": [-1.2, cfg.open_yaw_max], "start_yaw_deg": fc.START_YAW_DEG,
-            "workspace_lo_xy_ztable": cfg.workspace_lo, "workspace_hi_xy_ztable": cfg.workspace_hi,
+            "column_keep": list(cfg.column_keep) if cfg.column_keep[1] > 0 else None, "workspace_lo_xy_ztable": cfg.workspace_lo, "workspace_hi_xy_ztable": cfg.workspace_hi,
             "ref_xy": [0.25, 0.32], "start_q": fc.START_Q, "tcp_in_flange": list(fc.TCP_IN_GRIPPER),
             "jaw_open": fc.JAW_OPEN, "table_z": fc.TABLE_Z, "tilt_weight": cfg.tilt_weight,
             "offer_centre": cfg.offer_centre, "offer_reach": cfg.offer_reach, "offer_dz": cfg.offer_dz, "offer_bearing_deg": list(cfg.offer_bearing_deg),
