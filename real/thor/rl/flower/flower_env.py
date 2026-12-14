@@ -41,6 +41,13 @@ def seg_closest(p, a, b):
     return a + t[..., None] * ab, t
 
 
+def guard_goal(stop, on, hold, q, goal):
+    """The body guard's joint goal: while it stops the arm, the joints where the stop began (latched on the first
+    stopped step), else the IK goal. Returns (goal, hold, on)."""
+    hold = torch.where((stop & ~on)[:, None], q, hold)
+    return torch.where(stop[:, None], hold, goal), hold, stop
+
+
 def seg_seg(p1, q1, p2, q2, iters=3):
     """Approximate closest points between two segments (alternating projection, batched)."""
     c2, _ = seg_closest(0.5 * (p1 + q1), p2, q2)
@@ -130,6 +137,8 @@ class FlowerEnv(DirectRLEnv):
         self.body_hit_held = torch.zeros(n, dtype=torch.bool, device=d)
         self.guard_prev = torch.full((n,), 9.0, device=d)
         self.guard_stops = torch.zeros(n, device=d)             # physics steps the body guard held the arm
+        self.guard_on = torch.zeros(n, dtype=torch.bool, device=d)
+        self.guard_hold = torch.zeros(n, 6, device=d)          # the joints the guard holds (latched when it starts)
         self.body_hit_info = torch.zeros(n, 7, device=d)       # at the last contact: tcp, rose free end xy, point, step
         self.body_min = torch.full((n,), 9.0, device=d)       # closest any arm point came to the body, per episode
         self.body_min_done = torch.full((n,), 9.0, device=d)  # the same for the episode that ended last
@@ -345,7 +354,10 @@ class FlowerEnv(DirectRLEnv):
             # arm stops where it stands while it comes nearer the body inside body_guard; moving away stays free
             clear = self.body_clearance(tcp)
             stop = (clear < self.cfg.body_guard) & (clear < self.guard_prev)
-            self.arm_goal = torch.where(stop[:, None], q, self.arm_goal)
+            # held at the joints where the stop began: a goal that follows q each step has no spring, so gravity let
+            # the stopped arm sag into the column (S9/SP1 far-zone contacts, tcp low in front of it)
+            self.arm_goal, self.guard_hold, self.guard_on = guard_goal(stop, self.guard_on, self.guard_hold, q,
+                                                                       self.arm_goal)
             self.guard_prev = clear
             self.guard_stops += stop.float()
 
@@ -741,6 +753,7 @@ class FlowerEnv(DirectRLEnv):
         self.body_pt_done[env_ids] = self.body_pt_min[env_ids]
         self.body_min[env_ids] = 9.0
         self.guard_prev[env_ids] = 9.0
+        self.guard_on[env_ids] = False
         self.pick_tilt[env_ids] = -1.0
         self.pick_r[env_ids] = -1.0
         self.drop_eps[env_ids] = False
