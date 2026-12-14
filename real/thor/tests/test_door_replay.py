@@ -15,10 +15,13 @@ import pytest
 
 from tools import door_replay as dr
 
-# measured 2026-12-11 on the whole of 20261211_145731 (0-1048 s) and 20261211_151504 (0-600 s), labelled by eye: in
-# 11 of 15 people found, 10 false events; out 15 of 16, 9 false. A floor that catches it getting worse, not a goal
-MIN_RECALL = {"in": 0.73, "out": 0.93}       # of the labelled people, counted
-MAX_FALSE = {"in": 10, "out": 9}             # events where nobody came in / left, over all labelled clips
+# measured 2026-12-14 on the whole of 20261211_145731 (0-1048 s) and 20261211_151504 (0-600 s), and on
+# 20261211_152504 (0-190, 200-270 s, labelled later as a hold-out), all labelled by eye, an arrival found up to
+# MATCH_LATE_S after its label: in 19 of 20 people found, 2 false events; out 19 of 20, 6 false (2026-12-11, the
+# first two clips, an arrival within 4 s: in 11 of 15, 10 false; out 15 of 16, 9 false). A floor that catches it
+# getting worse, not a goal
+MIN_RECALL = {"in": 0.95, "out": 0.95}       # of the labelled people, counted
+MAX_FALSE = {"in": 2, "out": 6}              # events where nobody came in / left, over all labelled clips
 
 
 def _clips():
@@ -27,6 +30,14 @@ def _clips():
     labels = json.loads(dr.LABELS.read_text())
     return {name: lab for name, lab in labels.items() if (dr.CLIPS / name / "frames.jsonl").exists() and
             ((dr.CLIPS / name / "spots.json").exists() or os.environ.get("DOOR_REPLAY_POSE"))}
+
+
+def test_score():
+    """An arrival is found up to MATCH_LATE_S after its label (Lumi knows only once they are inside), a leave and an
+    early arrival within MATCH_S; each labelled person is found once."""
+    truth = [{"t": 10.0, "kind": "in", "n": 2}, {"t": 50.0, "kind": "out"}]
+    found = [{"t": 15.0, "kind": "in"}, {"t": 7.0, "kind": "in"}, {"t": 16.5, "kind": "in"}, {"t": 55.0, "kind": "out"}]
+    assert dr.score(found, truth) == {"in": (2, 2, 1), "out": (1, 0, 1)}
 
 
 @pytest.mark.skipif(not _clips(), reason="no labelled door clips here (tests/data/door_clips, local only)")

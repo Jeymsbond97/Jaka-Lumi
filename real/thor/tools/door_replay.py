@@ -35,6 +35,8 @@ def _clips_dir():
 CLIPS = _clips_dir()
 LABELS = CLIPS / "labels.json"
 MATCH_S = 4.0                # s between an event and the labelled one it is
+MATCH_LATE_S = 6.0           # s an arrival may come after its label: a label marks them at the door (behind the glass
+                             # or in the doorway), Lumi knows only DOOR_IN_M inside, 2-5 s later (replays 2026-12-14)
 
 
 def frames(clip):
@@ -107,7 +109,7 @@ def events(clip, spots=None):
 
 def score(found, truth, checked=None):
     """(people labelled, found of them, false events) per kind: each labelled crossing of n people wants n events
-    within MATCH_S; events outside the `checked` spans are left out."""
+    within MATCH_S (an arrival up to MATCH_LATE_S after it); events outside the `checked` spans are left out."""
     inside = (lambda t: any(a <= t <= b for a, b in checked)) if checked else (lambda t: True)
     out = {}
     for kind in ("in", "out"):
@@ -116,7 +118,8 @@ def score(found, truth, checked=None):
         hit, false = 0, 0
         left = {i: w.get("n", 1) for i, w in enumerate(want)}
         for e in got:
-            i = min((i for i in left if left[i] > 0 and abs(want[i]["t"] - e["t"]) <= MATCH_S),
+            late = MATCH_LATE_S if kind == "in" else MATCH_S
+            i = min((i for i in left if left[i] > 0 and -MATCH_S <= e["t"] - want[i]["t"] <= late),
                     key=lambda i: abs(want[i]["t"] - e["t"]), default=None)
             if i is None:
                 false += 1
