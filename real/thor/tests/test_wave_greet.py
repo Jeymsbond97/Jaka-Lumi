@@ -334,6 +334,14 @@ assert abs(d - 600 * g.PERSON_H_M / 600) < 0.01, d
 assert g._anchor({"kp": half, "box": (600, 0, 760, 700)}, None, INTR) is None   # cut at the frame's top: no telling
 at, d = g._anchor({"kp": front, "box": (560, 150, 720, 700)}, depth, INTR)      # both shoulders: as before
 assert at == (640.0, 320.0) and abs(d - 3.0) < 0.01, (at, d)
+lag = np.full((720, 1280), 6000, np.uint16)                          # walking across the view: the depth comes a
+lag[150:700, 660:760] = 3000                                         # moment late, they are still on the right of
+at, d = g._anchor({"kp": front, "box": (560, 150, 720, 700)}, lag, INTR)        # their box, the room behind is
+assert at == (640.0, 320.0) and abs(d - 3.0) < 0.01, (at, d)                    # between their shoulders: 3 m, not 6
+far = np.full((720, 1280), 3000, np.uint16)                          # someone in front of a near wall: their own
+far[150:700, 560:720] = 3300                                         # depth, not the wall's
+at, d = g._anchor({"kp": front, "box": (560, 150, 720, 700)}, far, INTR)
+assert abs(d - 3.3) < 0.01, d
 # a box cut by the frame's side: its spot is unsure (the depth reads the room behind), the door watch leaves it out
 assert g._cut((0, 100, 200, 700), INTR) and g._cut((1100, 100, 1280, 700), INTR) and not g._cut((600, 100, 760, 700), INTR)
 assert g.door_spots([(1.0, 2.0, (0.0, 2.0), True), (2.0, 3.0, (0.1, 3.0), False), (3.0, 3.0, (0.2, 3.0))]) == \

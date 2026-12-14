@@ -41,6 +41,8 @@ PASSER_MIN_M, PASSER_M = 0.8, 6.0   # m; a drive with Wave on stops for people p
 SHOULDER_M = 0.36            # m between the shoulder keypoints: a waver's distance from their width in the image when
                              # depth has none there (far, or a colour-only camera); estimate (recordings 0.32-0.40)
 CUT_PX = 3                   # px from the frame's side within which a person's box is cut by it
+DEPTH_JUMP_M = 0.5           # m further than the nearest of their box that a person's depth is the room behind them
+NEAR_PCT = 10                # % of the box's depth that is nearest: the person (_near_depth; replays 2026-12-14)
 PERSON_H_M = 1.65            # m a person's box is tall, for their distance without shoulders or depth (estimate)
 HOLD_S = 15.0                # s the waist stays on the last one who waved, then back to its rest, the hand kept up and
                              # the idle swings at once (owner: every 15 s on the charger, also among many people)
@@ -349,6 +351,30 @@ def _watch(cam):
 
 
 def _anchor(p, depth, intr):
+    """_spot_anchor with the depth checked against the nearest of the person's box (_near_depth): the depth image
+    comes a moment after the colour frame, so over someone walking across the view the depth between their shoulders
+    often reads the room behind them, metres further (replays 2026-12-14: one person followed as two, far
+    'arrivals', arrivals missed). Further than the box's near depth by DEPTH_JUMP_M: the near depth."""
+    a = _spot_anchor(p, depth, intr)
+    if a is None or depth is None:
+        return a
+    near = _near_depth(p["box"], depth)
+    return (a[0], near) if near is not None and a[1] > near + DEPTH_JUMP_M else a
+
+
+def _near_depth(box, depth):
+    """The depth (m) of the nearest NEAR_PCT % of the person's box (its middle, shoulders to hips), None without
+    enough depth there: them, also when their depth lags behind their colour (part of them is still in the box)."""
+    x1, y1, x2, y2 = box
+    w, h = x2 - x1, y2 - y1
+    rows, cols = depth.shape[:2]
+    patch = depth[max(0, int(y1 + 0.1 * h)):min(rows, int(y1 + 0.6 * h)),
+                  max(0, int(x1 + 0.15 * w)):min(cols, int(x2 - 0.15 * w))]
+    v = patch[patch > 0]
+    return float(np.percentile(v, NEAR_PCT)) / 1000 if v.size >= 20 else None
+
+
+def _spot_anchor(p, depth, intr):
     """((x, y) px, distance m) of a person in a frame, None when there is no telling: between the shoulders, with the
     depth there or their width; else (only one shoulder or none in view: at the frame's edge, behind someone, in the
     doorway's frame) the middle of the upper half of their box, with the depth over it (the nearest third of it: the
