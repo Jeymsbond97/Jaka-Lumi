@@ -51,3 +51,20 @@ def test_student_ppo_loads_into_torch_adam():
     opt = torch.optim.Adam(params, lr=1.0)
     opt.load_state_dict(out["optimizer_state_dict"])
     assert opt.param_groups[0]["lr"] == 5e-5
+
+
+def test_distill_from_ppo_puts_the_actor_under_a_new_teacher():
+    template = {"student_state_dict": model(4, rnn=True), "teacher_state_dict": model(5), "iter": 2400,
+                "optimizer_state_dict": {"state": {0: {}}, "param_groups": [{"lr": 1e-3, "betas": (0.9, 0.999),
+                                                                               "params": list(range(4))}]}}
+    sp = ppo_ckpt()
+    sp["actor_state_dict"] = model(4, rnn=True)
+    sp["iter"] = 2750
+    teacher = ppo_ckpt()
+    teacher["actor_state_dict"]["mlp.0.bias"] = torch.ones(4)
+    out = ct.distill_from_ppo(sp, template, teacher, lr=1e-4)
+    assert out["iter"] == 2750 and out["optimizer_state_dict"]["state"] == {}
+    g = out["optimizer_state_dict"]["param_groups"][0]
+    assert g["lr"] == 1e-4 and g["params"] == list(range(4)) and g["betas"] == (0.9, 0.999)
+    assert torch.equal(out["teacher_state_dict"]["mlp.0.bias"], torch.ones(4))
+    assert out["student_state_dict"]["rnn.rnn.weight_ih_l0"].shape == (12, 4)
