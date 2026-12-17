@@ -165,11 +165,11 @@ QUIET_DOOR = [("Please come in and look around at your ease.", "들어오셔서 
 # a group: {who} is 두 분 / 세 분 / 여러분 (English: both of you / all three of you / everyone)
 WHO_GROUP = {2: ("both of you", "두 분"), 3: ("all three of you", "세 분"), 4: ("everyone", "여러분")}
 OPEN_GROUP = [
-    ("Welcome, {who}.", "{who}, 어서 오십시오."),
+    ("{who}, welcome.", "{who}, 어서 오십시오."),
     ("Welcome, {who}.", "어서 오십시오, {who}."),
-    ("Hello, {who}.", "{who}, 안녕하십니까."),
+    ("{who}, hello.", "{who}, 안녕하십니까."),
     ("Hello, {who}.", "안녕하십니까, {who}."),
-    ("It is nice to see {who}.", "{who}, 반갑습니다."),
+    ("{who}, it is nice to see you.", "{who}, 반갑습니다."),
     ("It is nice to see {who}.", "반갑습니다, {who}."),
     ("It is a pleasure to meet {who}.", "{who}, 만나 뵙게 되어 반갑습니다."),
 ]
@@ -238,7 +238,7 @@ AGAIN_BYE = [
     ("Please visit us again.", "다음에 또 방문해 주십시오."),
 ]
 FAREWELL_GROUP = [
-    ("Goodbye, {who}.", "{who}, 안녕히 가십시오."),
+    ("{who}, goodbye.", "{who}, 안녕히 가십시오."),
     ("Goodbye, {who}.", "안녕히 가십시오, {who}."),
     ("Please take care on your way, {who}.", "{who}, 조심히 들어가십시오."),
     ("Please go safely, {who}.", "{who} 모두 살펴 가십시오."),
@@ -260,7 +260,7 @@ STEMS = [re.compile(p) for p in (
     r"필요", r"찾으", r"인사", r"좋은", r"즐거", r"다음에", r"어서", r"주십시오", r"이렇게")]
 GREETING_WORDS = re.compile(r"안녕하십니까|어서 (?:들어)?오십시오|반갑습니다|좋은 아침입니다|안녕히 (?:가|돌아가)|"
                             r"살펴 가|조심히 들어가")
-HAPSYO = re.compile(r"(?:니다|니까|시오)[.?!]$")
+HAPSYO = re.compile(r"(?:니다|니까|시오)(?:, (?:손님|두 분|세 분|여러분))?[.?!]$")   # the address may follow
 NEVER = ("고객님", "찾아 주", "먼 길", "처음 뵙겠습니다", "길 안내", "장소", "당신")
 ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어")
 OFFERS = re.compile(r"도와드|도움|안내해|안내를|안내 드|답해 드|풀어 드|알려 드|대화할 수|무엇이든")
@@ -322,7 +322,8 @@ def _join(parts):
 
 def _fill(parts, n):
     we, wk = WHO_GROUP[min(n, 4)]
-    return [(e.replace("{who}", we), k.replace("{who}", wk)) for e, k in parts]
+    filled = [(e.replace("{who}", we), k.replace("{who}", wk)) for e, k in parts]
+    return [(e[:1].upper() + e[1:], k) for e, k in filled]
 
 
 def _forms(kind, talk, period):

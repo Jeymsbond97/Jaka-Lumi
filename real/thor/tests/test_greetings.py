@@ -42,7 +42,7 @@ def test_hapsyo_endings_and_words():
     for kind in WELCOMES + tuple(GROUPS) + tuple(BYES):
         for en, ko in every(kind):
             for s in g.sentences(ko):
-                assert re.search(r"(니다|니까|시오)[.?!]$", s), (kind, s)
+                assert re.search(r"(니다|니까|시오)(, (손님|두 분|세 분|여러분))?[.?!]$", s), (kind, s)
             assert "고객님" not in ko and "찾아 주" not in ko and "컷션" not in ko, ko
             assert not re.search(r"요[.?!]", ko), ko
 
@@ -89,6 +89,13 @@ def test_time_of_day_only_by_the_clock():
     assert any("아침 일찍" in ko for _, ko in every("welcome", True, "early"))
     assert not any("저녁" in ko for _, ko in every("welcome", True, "morning"))
     assert any("저녁" in ko for _, ko in every("bye", True, "evening"))
+
+
+def test_address_before_and_after():
+    """"안녕하십니까, 손님." as well as "손님, 안녕하십니까." (the address after the greeting was filtered out once)."""
+    kos = [ko for _, ko in every("welcome")]
+    assert any(ko.startswith("어서 오십시오, 손님.") for ko in kos) and any(ko.startswith("손님, 어서") for ko in kos)
+    assert any(ko.startswith("안녕히 가십시오, 손님.") for _, ko in every("bye"))
 
 
 def test_no_repeat_and_no_opener_back_to_back():
