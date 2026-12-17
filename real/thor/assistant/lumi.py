@@ -53,6 +53,7 @@ for people on the way. A calibration session for the sound direction can also be
 """
 import argparse
 import collections
+import difflib
 import json
 import io
 import traceback
@@ -600,6 +601,8 @@ FOLLOWUP_S = 8.0                   # s after Lumi's answer asked something (or a
                                    # guests talking among themselves were answered; estimate, to tune live)
 INVITE_DEG = 35.0                  # deg: in the door greeting's invite window (GET /greet/invite) a voice this near
                                    # its bearing needs no name (its direction not known: taken)
+OWN_LINE_MIN = 8                   # letters (no spaces, no marks) heard at least before they are checked against Lumi's line
+OWN_LINE_SAME = 0.8                # share of the heard letters found in order in Lumi's own line: its voice, not an answer
 SPEAKER_MATCH_DEG = 25.0           # a voice direction belongs to the visible person within this angle
 FOCUS_EVERY_S = 0.5                # s between checks that the head is still on the person Lumi talks with
 FOCUS_DEG = 8.0                    # deg that person may move off the head's direction before the head follows
@@ -3301,17 +3304,20 @@ class Lumi:
         voice's direction is known."""
         start = getattr(u, "t_start", None) or time.time()
         d = wake_gate.decide(text, followup=start <= getattr(self, "followup_until", 0.0))
-        if d.kind == "ignore" and self.invited(u, start):   # asked only for words without the name
+        if d.kind == "ignore" and self.invited(u, start, text):   # asked only for words without the name
             d = wake_gate.decide(text, followup=True)
         return d
 
-    def invited(self, u, start):
+    def invited(self, u, start, text=""):
         """Said inside the door greeting's invite window, from the invited side (or the side not known). Taken: the
         greeting's line goes into the talk as Lumi's own words, so the answer to "도와드릴 일이 있으십니까?" is read
         as an answer to it (owner, 2026-12-15: the guest's reply is answered at once)."""
         inv = _api("/greet/invite", timeout=0.5)
         if not isinstance(inv, dict) or not inv.get("until") or start > float(inv["until"]):
             return False
+        if start < float(inv.get("from") or 0.0) or heard_own_line(text, inv.get("line", "")):
+            log(f"  in the greeting's invite window: not taken (Lumi's own line, still playing or heard back: {text!r})")
+            return False                                   # live, 2026-12-17: its own line's tail was taken as a reply
         bearing, at = inv.get("bearing_deg"), self.voice_bearing(u)
         ok = bearing is None or at is None or abs((at - float(bearing) + 180) % 360 - 180) <= INVITE_DEG
         log(f"  in the greeting's invite window: {'taken' if ok else 'not taken'} (voice "
@@ -3323,7 +3329,7 @@ class Lumi:
     def invite_open(self):
         """A greeting's invite window is open now (GET /greet/invite)."""
         inv = _api("/greet/invite", timeout=0.5)
-        return isinstance(inv, dict) and float(inv.get("until") or 0.0) > time.time()
+        return isinstance(inv, dict) and float(inv.get("from") or 0.0) <= time.time() < float(inv.get("until") or 0.0)
 
     def voice_bearing(self, u):
         """The voice's direction in the robot's frame (deg), or None when it is not trusted or not known."""
@@ -4972,6 +4978,16 @@ SAID_BYE = re.compile(r"\b(?:bye|goodbye|see you|take care|have a (?:good|nice|g
 
 
 GREETED = "(손님이 오셨습니다)"   # the guest's turn before a greeting Lumi said by itself (greeting_in_talk)
+
+
+def heard_own_line(text, line):
+    """Words heard that are Lumi's own line `line` (or a part of it, its end most often): its voice caught by the mic,
+    never a guest's answer. Fuzzy: OWN_LINE_SAME of the heard letters in the line, in order; short words never."""
+    heard, own = (re.sub(r"[\W_]+", "", t.lower()) for t in (text or "", line or ""))
+    if len(heard) < OWN_LINE_MIN or not own:
+        return False
+    same = sum(b.size for b in difflib.SequenceMatcher(None, heard, own, autojunk=False).get_matching_blocks())
+    return same / len(heard) >= OWN_LINE_SAME
 
 
 def greeting_in_talk(brain, line):

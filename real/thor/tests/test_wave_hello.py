@@ -76,12 +76,15 @@ def test_endpoint():
         wave.wave = fake_wave
         server.wave_greet.people_near = lambda m=4.0: 1                # one guest in view (no camera in the test)
         opened, real_open = [], server.wave_greet._invite_open
-        server.wave_greet._invite_open = lambda until, bearing, line="": opened.append((until, bearing, line))
+        server.wave_greet._invite_open = lambda until, bearing, line="", opens=None: opened.append((until, bearing, line, opens))
         assert server.arm_wave() == {"ok": True}
         assert len(said) == 1 and said[0] in {ko for _, ko in h.HELLO}, said
         # its offer opens the reply window to anyone in front, again when the line ends (owner, 2026-12-15)
-        assert len(opened) == 2 and all(b is None and l == said[0] for _, b, l in opened), opened
+        assert len(opened) == 2 and all(b is None and l == said[0] for _, b, l, _ in opened), opened
         assert abs(opened[1][0] - time.time() - server.wave_greet.INVITE_S) < 1.0, opened
+        # nothing counts while the line plays: only from its end + INVITE_TAIL_S (live, 2026-12-17)
+        assert opened[0][3] == opened[0][0] and \
+            abs(opened[1][3] - time.time() - server.wave_greet.INVITE_TAIL_S) < 1.0, opened
     finally:
         wave.wave = real_wave
         if "real_open" in locals():

@@ -49,8 +49,10 @@ def test_asking_line_opens_the_window():
     g.INVITE_PATH.unlink(missing_ok=True)
     during = _say([ASK])
     assert during["bearing_deg"] == -20.0 and during["until"] > time.time()   # open while it is said already
+    assert during["from"] >= during["until"] - 0.01, during   # but no answer counts while it plays (live, 2026-12-17)
     after = g.invite()
     assert abs(after["until"] - (g._spoke["end"] + g.INVITE_S)) < 0.05, after  # INVITE_S after the line ended
+    assert abs(after["from"] - (g._spoke["end"] + g.INVITE_TAIL_S)) < 0.05, after   # from its end and a short tail
     assert g.invite(after["until"] + 0.1) == {"until": 0.0, "bearing_deg": None, "line": ""}
     g.INVITE_PATH.unlink()
     _say([CALL], bearing=12.0)

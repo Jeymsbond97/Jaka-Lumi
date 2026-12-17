@@ -203,6 +203,8 @@ ROAM_EVERY_S = 45.0          # s at least between two such words, to anyone: a g
 ROAM_FORGET_S = 60.0         # s out of view after which their stay starts again
 INVITE_S = 8.0               # s after a line that asks for an answer (a question, "불러 주십시오") that the guest's
                              # answer is taken without a wake word: the invite window (owner review, 2026-12-11)
+INVITE_TAIL_S = 0.7          # s after the line has played before an answer counts: never Lumi's own voice (live,
+                             # 2026-12-17: the tail of its line, heard by the mic, was taken as the guest's reply)
 INVITE_PATH = pathlib.Path("/dev/shm/lumi_greet_invite.json")   # the window for the talk, in another process
                              # (assistant/lumi.py) or the API's (GET /greet/invite)
 ARM_STOP_PATH = pathlib.Path("/dev/shm/lumi_wave_arm_stop")   # the arm stopped: no arm move until the switches are off
@@ -862,8 +864,8 @@ def _say(lines, lang, always=False, bearing=None):
         return False                                            # it is said
     log(f"said: {line!r}")
     _spoke["until"] = time.time() + SYNTH_S + door_lines.speech_s(line)   # when the voice should be done (the swings)
-    if asks:
-        _invite_open(_spoke["until"] + INVITE_S, bearing, pair[1])
+    if asks:                             # answers count only once the line has played (written again then)
+        _invite_open(_spoke["until"] + INVITE_S, bearing, pair[1], opens=_spoke["until"] + INVITE_S)
 
     def run():
         try:
@@ -874,18 +876,20 @@ def _say(lines, lang, always=False, bearing=None):
         finally:
             _spoke["end"] = time.time()
             if asks:
-                _invite_open(_spoke["end"] + INVITE_S, bearing, pair[1])
+                _invite_open(_spoke["end"] + INVITE_S, bearing, pair[1], opens=_spoke["end"] + INVITE_TAIL_S)
             _speaking.release()
     _bg(run)
     return True
 
 
-def _invite_open(until, bearing, line=""):
-    """The invite window: until `until` (epoch s) the guest at `bearing` (deg from the waist's front, + left; None:
-    anyone in front, the WAVE button) may answer the line Lumi said (`line`, Korean: the talk keeps it as Lumi's own
-    words) without a wake word. Written for the talk in another process (INVITE_PATH)."""
+def _invite_open(until, bearing, line="", opens=None):
+    """The invite window: from `opens` (epoch s; now unless given: before the line has played, `until`, so nothing
+    counts until it is written again with the line's end + INVITE_TAIL_S) until `until` the guest at `bearing` (deg
+    from the waist's front, + left; None: anyone in front, the WAVE button) may answer the line Lumi said (`line`,
+    Korean: the talk keeps it as Lumi's own words) without a wake word. Written for the talk in another process
+    (INVITE_PATH)."""
     data = json.dumps({"until": round(until, 2), "bearing_deg": None if bearing is None else round(bearing, 1),
-                       "line": line}, ensure_ascii=False)
+                       "line": line, "from": round(time.time() if opens is None else opens, 2)}, ensure_ascii=False)
     try:
         tmp = INVITE_PATH.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(data)
@@ -904,7 +908,8 @@ def invite(now=None):
     try:
         d = json.loads(INVITE_PATH.read_text())
         if float(d["until"]) > now:
-            return {"until": float(d["until"]), "bearing_deg": d.get("bearing_deg"), "line": d.get("line", "")}
+            return {"until": float(d["until"]), "bearing_deg": d.get("bearing_deg"), "line": d.get("line", ""),
+                    "from": float(d.get("from") or 0.0)}
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return {"until": 0.0, "bearing_deg": None, "line": ""}

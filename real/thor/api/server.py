@@ -564,11 +564,12 @@ def _wave_hello(done):
                 from audio import mouth
                 print(f"wave hello ({people} in view): {line}", flush=True)
                 if asks:
-                    wave_greet._invite_open(time.time() + wave_greet.SYNTH_S + door_lines.speech_s(line) +
-                                            wave_greet.INVITE_S, None, line)
+                    until = time.time() + wave_greet.SYNTH_S + door_lines.speech_s(line) + wave_greet.INVITE_S
+                    wave_greet._invite_open(until, None, line, opens=until)   # nothing counts while it plays
                 mouth.say(line)
                 if asks:
-                    wave_greet._invite_open(time.time() + wave_greet.INVITE_S, None, line)
+                    wave_greet._invite_open(time.time() + wave_greet.INVITE_S, None, line,
+                                            opens=time.time() + wave_greet.INVITE_TAIL_S)
             except Exception as e:
                 print(f"wave hello: say failed: {e!r}", flush=True)
             finally:
