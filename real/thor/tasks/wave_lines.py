@@ -39,7 +39,7 @@ GREET = [
     ("It is always nice to see you, dear guest.", "손님, 언제 뵈어도 반갑습니다."),
     ("Hello, dear guest. Please take it easy today.", "안녕하십니까, 손님. 오늘은 무리하지 마시고 쉬엄쉬엄 하십시오."),
     ("Hello, dear guest. My hand is saying hello too.", "안녕하십니까, 손님. 제 손도 함께 인사드리고 있습니다."),
-    ("Hello, dear guest. I hope you are having a good day.", "안녕하십니까, 손님. 좋은 하루 보내고 계십니까?"),
+    ("Hello, dear guest. I hope you are having a good day.", "안녕하십니까, 손님. 좋은 하루 보내고 계시길 바랍니다."),
     ("Hello, dear guest. Wishing you a good day.", "안녕하십니까, 손님. 오늘도 좋은 날 되십시오."),
     ("Hello, dear guest. Sending you good energy.", "안녕하십니까, 손님. 좋은 기운 보내 드립니다."),
     ("Dear guest, what a lovely wave. Thank you.", "손님, 손 인사가 정말 멋지십니다. 감사합니다."),
@@ -80,6 +80,14 @@ LONG = [
 # composed in tasks/greetings.py "room" (owner, 2026-12-15): thousands of lines
 ROOM = greetings.lines("room")
 ROOM_QUIET = greetings.lines("room", False)
+
+
+ROAM = greetings.lines("roam")
+
+
+def roam_line(rng=random, talk=True):
+    """A gentle word to someone looking around the room (wave_greet._roamer): composed, never said twice running."""
+    return greetings.pick("roam", talk, rng=rng)
 
 
 def room_line(rng=random, talk=True):

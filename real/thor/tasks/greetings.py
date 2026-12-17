@@ -48,7 +48,6 @@ OPEN_DOOR = [
     ("Dear guest, welcome.", "손님, 어서 오십시오."),
     ("Hello, dear guest.", "안녕하십니까, 손님."),
     ("Dear guest, hello.", "손님, 안녕하십니까."),
-    ("Please come in, dear guest.", "어서 들어오십시오, 손님."),
     ("It is nice to see you, dear guest.", "반갑습니다, 손님."),
     ("Dear guest, it is nice to see you.", "손님, 반갑습니다."),
 ]
@@ -136,23 +135,29 @@ OFFER_IF = [   # a request with a condition: may end the FUSED sentence; every o
     ("If you need anything, please tell me any time.", "필요하신 것이 있으시면 언제든 말씀해 주십시오."),
     ("If you need help, please just call me.", "도움이 필요하시면 편하게 불러 주십시오."),
     ("If you have a question, just say 'Lumi' any time.", "궁금하신 점이 있으시면 언제든 '루미야' 하고 불러 주십시오."),
-    ("Please ask me anything you are curious about.", "궁금하신 것은 무엇이든 물어보십시오."),
-    ("If there is anything I can do for you, please call me any time.", "도와드릴 일이 있으면 언제든 불러 주십시오."),
-    ("If you need me, please call me any time.", "필요하시면 언제든 불러 주십시오."),
+    ("Please ask me anything you are curious about.", "궁금하신 것은 무엇이든 물어봐 주십시오."),
+    ("If you need help, please call me any time.", "도움이 필요하시면 언제든 불러 주십시오."),
 ]
 OFFER_SHORT = [   # short requests, alone in their sentence
-    ("Please feel free to talk to me.", "편하게 말씀 걸어 주십시오."),
+    ("Please feel free to talk to me.", "편하게 말씀해 주십시오."),
     ("Please ask me anything.", "무엇이든 편하게 질문해 주십시오."),
     ("Please call me any time.", "언제든 불러 주십시오."),
-    ("Please ask me whatever you are curious about.", "궁금하신 점은 편하게 물어보십시오."),
+    ("Please ask me whatever you are curious about.", "궁금하신 점은 편하게 물어봐 주십시오."),
 ]
-OFFER_ASK = [
-    ("What can I do for you?", "무엇을 도와드리면 되겠습니까?"),
-    ("Is there anything I can help you with?", "도와드릴 일이 있으십니까?"),
-    ("Is there anything you would like to know?", "궁금하신 점이 있으십니까?"),
-    ("Is there anything you need?", "필요하신 것이 있으십니까?"),
+OFFER_ASK = [   # a plain offer, never a question (owner, 2026-12-17): still an invite (ASKS), the window opens
+    ("If you have any questions, please feel free to ask me.", "궁금하신 점이 있으시면 편하게 물어봐 주십시오."),
+    ("If you are curious about anything, please ask me any time.", "궁금하신 것이 있으시면 언제든 물어봐 주십시오."),
+    ("If you need anything, please feel free to tell me.", "필요하신 것이 있으시면 편하게 말씀해 주십시오."),
+    ("If you are looking for something, I will help you.", "찾으시는 것이 있으시면 제가 도와드리겠습니다."),
+    ("If you are looking for something, please tell me.", "찾으시는 것이 있으시면 말씀해 주십시오."),
+    ("If you need help, please tell me.", "도움이 필요하시면 말씀해 주십시오."),
+    ("Please tell me anything you would like to know.", "궁금하신 점은 무엇이든 말씀해 주십시오."),
+    ("If you have a question, I will answer it.", "궁금하신 점이 있으시면 제가 답해 드리겠습니다."),
+    ("If you need anything, just say the word.", "필요하신 것이 있으시면 말씀만 해 주십시오."),
+    ("Please feel free to ask me anything.", "무엇이든 편하게 물어봐 주십시오."),
+    ("If you need anything, I will gladly help.", "필요하신 것이 있으시면 기꺼이 도와드리겠습니다."),
 ]
-OFFER_DOOR = [("May I ask what brings you here today?", "오늘 어떤 일로 오셨습니까?")]
+OFFER_DOOR = [("If you need anything, I will help you.", "필요하신 것이 있으시면 제가 도와드리겠습니다.")]
 OFFER = OFFER_IF + OFFER_ASK + OFFER_SHORT
 QUIET = [   # talk off: no promise, no question, and no send-off ("좋은 하루 보내십시오" ended a welcome like a goodbye)
     ("Have a pleasant time here.", "편안한 시간 보내십시오."),
@@ -162,6 +167,69 @@ QUIET = [   # talk off: no promise, no question, and no send-off ("좋은 하루
     ("Have a good time here.", "좋은 시간 보내십시오."),
     ("Please feel at home.", "내 집처럼 편안히 계십시오."),
 ]
+# someone looking around the room (wave_greet._roamer): Lumi speaks first, gently, once a person (owner, 2026-12-17)
+ROAM_S = (4.0, 11.5)
+EVENT_ROAM_S = (4.0, 12.5)
+LOOK = [
+    ("Please take your time and look around.", "천천히 둘러보십시오."),
+    ("Please look around at your ease.", "편하게 둘러보십시오."),
+    ("Please take a relaxed look around.", "여유롭게 둘러보십시오."),
+    ("Please feel free to look around.", "마음껏 둘러보십시오."),
+    ("Please take your time and look around Cutshion's office.", "쿳션 사무실을 천천히 둘러보십시오."),
+    ("Please make yourself comfortable and look around.", "편안히 둘러보십시오."),
+]
+OFFER_PAIR = [   # two sentences: a request, then what Lumi will do
+    ("If you are looking for something, please tell me. I will help you.",
+     "찾으시는 것이 있으시면 말씀해 주십시오. 제가 도와드리겠습니다."),
+    ("Please feel free to ask me anything. I will answer what I know.",
+     "궁금하신 점은 편하게 물어봐 주십시오. 제가 아는 만큼 답해 드리겠습니다."),
+    ("If you need anything, please tell me. I will gladly help.",
+     "필요하신 것이 있으시면 말씀해 주십시오. 기꺼이 도와드리겠습니다."),
+]
+QUIET_ROAM = [
+    ("Have a pleasant time here.", "편안한 시간 보내십시오."),
+    ("I hope you have a good time.", "즐거운 시간 보내시길 바랍니다."),
+    ("Have a good time here.", "좋은 시간 보내십시오."),
+]
+OFFER_ROAM = OFFER + OFFER_PAIR
+LOOK_STEM = [   # "...둘러보시고," + an offer (LOOK_TAIL) or a wish (LOOK_QUIET) in the same sentence
+    ("Please take your time looking around", "천천히 둘러보시고"),
+    ("Please look around at your ease", "편하게 둘러보시고"),
+    ("Please take a relaxed look around", "여유롭게 둘러보시고"),
+    ("Please feel free to look around", "마음껏 둘러보시고"),
+    ("Please look around Cutshion's office at your ease", "쿳션 사무실을 천천히 둘러보시고"),
+    ("Please make yourself comfortable looking around", "편안히 둘러보시고"),
+]
+LOOK_STEM_EVENT = [
+    ("Please take your time looking around our new office", "새 사무실을 천천히 둘러보시고"),
+    ("Please look around Cutshion's new office at your ease", "쿳션의 새 사무실을 편하게 둘러보시고"),
+    ("Please take a relaxed look around our new office", "새 사무실을 여유롭게 둘러보시고"),
+    ("Please feel free to look around our new home", "새 보금자리를 둘러보시고"),
+    ("Please take your time looking around", "천천히 둘러보시고"),
+    ("Please look around at your ease", "편하게 둘러보시고"),
+]
+LOOK_TAIL = [
+    ("and feel free to ask me anything.", "궁금하신 점은 편하게 물어봐 주십시오."),
+    ("and if you have a question, please ask me any time.", "궁금하신 점이 있으시면 언제든 물어봐 주십시오."),
+    ("and if you need anything, please tell me any time.", "필요하신 것이 있으시면 언제든 말씀해 주십시오."),
+    ("and if you need help, please call me any time.", "도움이 필요하시면 언제든 불러 주십시오."),
+    ("and if you are looking for something, please tell me.", "찾으시는 것이 있으시면 말씀해 주십시오."),
+    ("and please call me any time.", "언제든 불러 주십시오."),
+    ("and tell me anything you would like to know.", "궁금하신 점은 무엇이든 말씀해 주십시오."),
+    ("and if you are looking for something, I will help you.", "찾으시는 것이 있으시면 제가 도와드리겠습니다."),
+]
+LOOK_QUIET = [
+    ("and have a pleasant time.", "즐거운 시간 보내십시오."),
+    ("and have a good time here.", "좋은 시간 보내십시오."),
+    ("and I hope you enjoy your visit.", "즐거운 시간 보내시길 바랍니다."),
+]
+
+
+def _look_tail(stems, talk):
+    """One sentence: look around, and an offer (talk on) or a wish (talk off)."""
+    return [(f"{e}, {t}", f"{k}, {u}") for e, k in stems for t, u in (LOOK_TAIL if talk else LOOK_QUIET)]
+
+
 QUIET_DOOR = [("Please come in and look around at your ease.", "들어오셔서 천천히 둘러보십시오.")]
 
 # a group: {who} is 두 분 / 세 분 / 여러분 (English: both of you / all three of you / everyone)
@@ -257,14 +325,16 @@ THANKS_BYE_GROUP = [
 
 # ---------- the rules ----------
 STEMS = [re.compile(p) for p in (
-    r"반[갑가]|기쁩", r"감사", r"뵙|뵈", r"돌아가|살펴 가|조심히", r"저는|제가|제 ", r"환영", r"쿳션", r"루미(?!야)", r"손님", r"안내", r"궁금", r"도와|도움", r"말씀", r"편[하안히]",
+    r"반[갑가]|기쁩", r"감사", r"뵙|뵈", r"돌아가|살펴 가|조심히", r"저는", r"제가|제 ", r"답해|답을", r"둘러|구경",
+    r"마음껏|기꺼이", r"환영", r"쿳션", r"루미(?!야)", r"손님", r"안내", r"궁금", r"도와|도움", r"말씀", r"편[하안히]",
     r"언제든", r"오늘", r"하루", r"시간", r"진심", r"정말", r"와 주|오신|방문|걸음|들러|오시", r"모두", r"함께", r"보내",
     r"필요", r"찾으", r"인사", r"좋은", r"즐거", r"다음에", r"어서", r"주십시오", r"이렇게")]
 GREETING_WORDS = re.compile(r"안녕하십니까|어서 (?:들어)?오십시오|반갑습니다|좋은 아침입니다|안녕히 (?:가|돌아가)|"
                             r"살펴 가|조심히 들어가")
 HAPSYO = re.compile(r"(?:니다|니까|시오)(?:, (?:손님|두 분|세 분|여러분))?[.?!]$")   # the address may follow
 NEVER = ("고객님", "찾아 주", "먼 길", "처음 뵙겠습니다", "길 안내", "장소", "당신")
-ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어")
+ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어|"
+                  r"도와드리겠습니다|답해 드리겠습니다|말씀만 해 주|돕겠습니다")   # a plain offer invites an answer too
 OFFERS = re.compile(r"도와드|도움|안내해|안내를|안내 드|답해 드|풀어 드|알려 드|대화할 수|무엇이든")
 
 
@@ -302,8 +372,8 @@ def problems(ko, span=None):
     if re.search(r"요(?=[\s,.!?'\"]|$)", ko.replace("필요", "")):
         out.append("해요체")
     out += [f"twice: {p.pattern}" for p in STEMS if len(p.findall(ko)) > 1]
-    if ko.count("?") > 1 or "?" in ko.rstrip("?"):
-        out.append("two questions, or a question before the end")
+    if "?" in ko or re.search(r"(?:니까|까요)\W*$", ko):   # a plain offer ends every greeting (owner, 2026-12-17)
+        out.append("a question")
     if len(GREETING_WORDS.findall(ko)) > 1:
         out.append("two greeting words")
     if span and not span[0] <= speech_s(ko) <= span[1]:
@@ -365,6 +435,9 @@ def _forms(kind, talk, period):
             thanks = [t for t in thanks if "모두" not in t[1]]
         return [[opens, thanks, intro, offer], [opens, intro, offer]] + \
             [[opens, thanks] + f for f in fused] + [[opens] + f for f in fused]
+    if kind == "roam":                     # someone looking around: a greeting, (who Lumi is,) look around and an offer
+        tail = _look_tail(LOOK_STEM, talk)  # in one sentence ("천천히 둘러보시고, ... 물어봐 주십시오."; review)
+        return [[OPEN_ROOM, tail], [OPEN_ROOM, intro, tail]]
     if kind == "bye":
         wish = WISH_BYE + (WISH_BYE_EVENING if period in ("evening", "late") else [])
         addressed = [(f"Dear guest, {e[:1].lower() + e[1:]}", f"손님, {k}") for e, k in THANKS_BYE]
@@ -407,11 +480,11 @@ def event_fact(now=None):
 OPEN_EVENT = [o for o in OPEN_DOOR if "들어오" not in o[1]]   # review: "어서 들어오십시오" orders a guest already in
 OPEN_EVENT_ROOM = OPEN_ROOM                                  # in the room, a hello or a wave: no 어서
 THANKS_EVENT = [
-    ("Thank you for coming in this busy year-end.", "바쁘신 연말에 와 주셔서 감사합니다."),
+    ("Thank you for coming in this busy year-end.", "바쁘신 연말에도 와 주셔서 감사합니다."),
     ("Thank you for making the trip at the year-end.", "연말에 귀한 걸음 해 주셔서 감사합니다."),
     ("Thank you for honouring us with your visit on such a busy day.", "바쁘신 중에도 왕림해 주셔서 감사합니다."),
     ("Thank you for coming to celebrate with us.", "이렇게 축하하러 와 주셔서 감사합니다."),
-    ("Thank you sincerely for coming in this busy year-end.", "바쁘신 연말에 와 주셔서 진심으로 감사드립니다."),
+    ("Thank you sincerely for coming in this busy year-end.", "바쁘신 연말에도 와 주셔서 진심으로 감사드립니다."),
     ("Thank you for coming despite the busy end of the year.", "한 해 마무리로 바쁘실 텐데 이렇게 와 주셔서 감사합니다."),
     ("Thank you for making the trip to celebrate with us.", "오늘 축하하러 귀한 걸음 해 주셔서 감사합니다."),
 ]
@@ -422,34 +495,42 @@ WELCOME_EVENT = [
     ("Welcome to the new home of Cutshion.", "쿳션의 새 보금자리에 오신 것을 환영합니다."),
 ]
 THANKS_WELCOME_EVENT = [   # the thanks and the event in one sentence
-    ("Thank you for coming to Cutshion's move-in ceremony in this busy year-end.", "바쁘신 연말에 쿳션 입주식에 와 주셔서 감사합니다."),
+    ("Thank you for coming to Cutshion's move-in ceremony in this busy year-end.", "바쁘신 연말에도 쿳션 입주식에 와 주셔서 감사합니다."),
     ("Thank you for honouring our move-in ceremony on such a busy day.", "바쁘신 중에도 저희 입주식에 왕림해 주셔서 감사합니다."),
     ("Thank you for coming all the way to Cutshion's new office at the year-end.", "연말에 쿳션의 새 사무실까지 와 주셔서 감사합니다."),
-    ("Thank you for coming to celebrate Cutshion's new start.", "쿳션의 새 출발을 축하하러 와 주셔서 감사합니다."),
+    ("Thank you for coming to celebrate Cutshion's new start.", "쿳션의 새 사무실 입주를 축하하러 와 주셔서 감사합니다."),
     ("Thank you for gracing our move-in ceremony.", "귀한 걸음으로 저희 입주식을 빛내 주셔서 감사합니다."),
 ]
 INTRO_EVENT = [(e, k) for e, k in INTRO if syllables(k) <= 14] + [
     ("I'm Lumi, Cutshion's robot, welcoming everyone today.", "저는 오늘 오시는 분들을 맞이하는 로봇 루미입니다."),
 ]
-OFFER_EVENT = [o for o in OFFER if syllables(o[1]) <= 14] + [
-    ("Please look around at your ease, and ask me anything.", "편히 둘러보시고, 궁금하신 점은 언제든 물어보십시오."),
+OFFER_EVENT = [o for o in OFFER if syllables(o[1]) <= 16] + [
+    ("Please look around at your ease, and ask me anything.", "편히 둘러보시고, 궁금하신 점은 언제든 물어봐 주십시오."),
 ]
 QUIET_EVENT = [
     ("I hope you have a lovely time today.", "오늘 즐거운 시간 보내시길 바랍니다."),
     ("Please look around at your ease.", "편히 둘러보십시오."),
     ("I hope you enjoy the day with us.", "저희와 함께 즐거운 시간 보내시길 바랍니다."),
 ]
+LOOK_EVENT = [
+    ("Please take your time and look around our new office.", "새 사무실을 천천히 둘러보십시오."),
+    ("Please look around Cutshion's new office at your ease.", "쿳션의 새 사무실을 편하게 둘러보십시오."),
+    ("Please feel free to look around our new home.", "새 보금자리를 마음껏 둘러보십시오."),
+    ("Please take your time and look around.", "천천히 둘러보십시오."),
+    ("Please look around at your ease.", "편하게 둘러보십시오."),
+    ("Please take a relaxed look around our new office.", "새 사무실을 여유롭게 둘러보십시오."),
+]
 OPEN_EVENT_GROUP = OPEN_GROUP
 OPEN_EVENT_GROUP_ROOM = [o for o in OPEN_GROUP if "어서" not in o[1]]
 THANKS_EVENT_GROUP = [
-    ("Thank you for coming together in this busy year-end.", "바쁘신 연말에 함께 와 주셔서 감사합니다."),
+    ("Thank you for coming together in this busy year-end.", "바쁘신 연말에도 함께 와 주셔서 감사합니다."),
     ("Thank you for coming to celebrate with us.", "이렇게 축하하러 와 주셔서 감사합니다."),
     ("Thank you for making the trip to celebrate with us.", "오늘 축하하러 귀한 걸음 해 주셔서 감사합니다."),
     ("Thank you all for coming at the year-end.", "연말에 모두 와 주셔서 감사합니다."),
 ]
 THANKS_EVENT_BYE = [
     ("Thank you for coming to our move-in ceremony today.", "오늘 입주식에 와 주셔서 감사합니다."),
-    ("Thank you for coming to celebrate in this busy year-end.", "바쁘신 연말에 축하하러 와 주셔서 감사합니다."),
+    ("Thank you for coming to celebrate in this busy year-end.", "바쁘신 연말에도 축하하러 와 주셔서 감사합니다."),
     ("Thank you for honouring the day with your presence.", "귀한 걸음으로 자리를 빛내 주셔서 감사합니다."),
     ("Thank you sincerely for celebrating with us today.", "오늘 함께 축하해 주셔서 진심으로 감사드립니다."),
     ("We will not forget your congratulations and support.", "오늘 주신 축하와 응원을 잊지 않겠습니다."),
@@ -464,7 +545,7 @@ WISH_EVENT_BYE = [
 ]
 AGAIN_EVENT_BYE = AGAIN_BYE + [("We look forward to seeing you again at our new office.",
                                 "새 사무실에서 또 뵙기를 기다리겠습니다.")]
-EVENT_KIND = {"welcome": "event_welcome", "room": "event_room", "wave": "event_room",
+EVENT_KIND = {"welcome": "event_welcome", "room": "event_room", "wave": "event_room", "roam": "event_roam",
               "waved": "event_waved", "bye": "event_bye",
               **{f"group_{n}": f"event_group_{n}" for n in (2, 3, 4)},
               **{f"group_room_{n}": f"event_group_room_{n}" for n in (2, 3, 4)},
@@ -480,6 +561,9 @@ def _event_forms(kind, talk):
                 [opens, THANKS_WELCOME_EVENT, intro, offer]]
     if kind == "event_waved":                      # someone waved first: thank the wave, then the event
         return [[THANKS_WAVED, WELCOME_EVENT, intro, offer], [OPEN_EVENT_ROOM, THANKS_WAVED, WELCOME_EVENT, intro, offer]]
+    if kind == "event_roam":
+        tail = _look_tail(LOOK_STEM_EVENT, talk)
+        return [[OPEN_ROOM, tail], [OPEN_ROOM, THANKS_EVENT, tail], [OPEN_ROOM, intro, tail]]
     if kind.startswith("event_group_bye_"):
         n = int(kind.rsplit("_", 1)[1])
         thanks = THANKS_EVENT_BYE
@@ -501,6 +585,8 @@ def _event_forms(kind, talk):
 
 
 def span(kind):
+    if kind.endswith("roam"):
+        return EVENT_ROAM_S if kind.startswith("event") else ROAM_S
     if kind.startswith("event"):
         return EVENT_BYE_S if "bye" in kind else EVENT_S
     return BYE_S if "bye" in kind else GROUP_S if kind.startswith("group") else WELCOME_S
@@ -569,10 +655,10 @@ def pick(kind, talk=True, period=None, rng=random):
     return line
 
 
-EVENT_KINDS = ("event_welcome", "event_room", "event_waved", "event_group_2", "event_group_3", "event_group_4",
+EVENT_KINDS = ("event_welcome", "event_room", "event_waved", "event_roam", "event_group_2", "event_group_3", "event_group_4",
                "event_group_room_2", "event_group_room_3", "event_group_room_4", "event_bye", "event_group_bye_2",
                "event_group_bye_3", "event_group_bye_4")
-KINDS = ("welcome", "room", "wave", "waved", "group_2", "group_3", "group_4", "group_room_2", "group_room_4", "bye",
+KINDS = ("welcome", "room", "wave", "waved", "roam", "group_2", "group_3", "group_4", "group_room_2", "group_room_4", "bye",
          "group_bye_2", "group_bye_3", "group_bye_4")
 
 

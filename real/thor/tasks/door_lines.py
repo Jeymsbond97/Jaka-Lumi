@@ -79,13 +79,13 @@ CALL = [   # talk on, an offer that may also end the intro's sentence (FUSED)
     ("If there is anything I can do for you, please call me.", "제가 도와드릴 일이 있으면 불러 주십시오."),
     ("If you are looking for someone, please tell me.", "찾으시는 분이 계시면 말씀해 주십시오."),
 ]
-ASK = [   # talk on, a short question after the intro (opens the invite window)
-    ("How may I help you?", "어떻게 도와드리면 좋겠습니까?"),
-    ("What can I do for you?", "무엇을 도와드리면 되겠습니까?"),
-    ("Are you looking for someone?", "찾으시는 분이 계십니까?"),
-    ("Is there anything I can help you with?", "도와드릴 일이 있으십니까?"),
+ASK = [   # talk on, a plain offer after the intro, never a question (owner, 2026-12-17; opens the invite window)
+    ("If you need help, I will help you.", "도움이 필요하시면 제가 도와드리겠습니다."),
+    ("If you have any questions, please feel free to ask me.", "궁금하신 점이 있으시면 편하게 물어봐 주십시오."),
+    ("If you need anything, please tell me any time.", "필요하신 것이 있으시면 언제든 말씀해 주십시오."),
+    ("If you are looking for something, I will help you.", "찾으시는 것이 있으시면 제가 도와드리겠습니다."),
 ]
-ASK_DOOR = [("May I ask what brings you here today?", "오늘 어떤 일로 오셨습니까?")]   # only to someone coming in
+ASK_DOOR = []
 HELP = CALL + ASK + ASK_DOOR
 HELP_ROOM = CALL + ASK
 HELP_QUIET = [   # talk off (only Welcome): no promise, no question, nobody would answer (owner review, 2026-12-11)
@@ -178,7 +178,7 @@ GROUP_GREET = [   # {who}: 두 분 / 세 분 / 여러분; one greeting word, an 
 ]
 GROUP_HELP = [   # talk on
     ("If you need help, just say 'Lumi'.", "도움이 필요하시면 '루미야' 하고 불러 주십시오."),
-    ("How may I help you?", "어떻게 도와드리면 좋겠습니까?"),
+    ("If you need anything, please tell me any time.", "필요하신 것이 있으시면 언제든 말씀해 주십시오."),
     ("For any question, just call 'Lumi'.", "궁금하신 점은 '루미야' 하고 불러 주십시오."),
 ]
 GROUP_HELP_QUIET = [
@@ -262,6 +262,12 @@ STAFF = {   # 합쇼체 only, one greeting word (owner, 2026-12-11)
         ("Welcome back. Have a good day.", "잘 다녀오셨습니까? 오늘도 좋은 하루 되십시오."),
         ("Welcome back. Did it go well?", "다녀오셨습니까? 일은 잘 보셨습니까?"),
         ("You're back. Thank you for your trouble.", "돌아오셨습니까? 수고 많으셨습니다."),
+        ("Welcome back. Thank you for your trouble.", "다녀오시느라 수고 많으셨습니다."),   # no question last (2026-12-17)
+        ("Come in. Thank you for your hard work.", "어서 오십시오. 다녀오시느라 수고 많으셨습니다."),
+        ("Welcome back. Please rest a little.", "다녀오시느라 고생하셨습니다. 잠시 쉬십시오."),
+        ("Thank you for your trouble. Please come in.", "다녀오시느라 수고하셨습니다. 어서 들어오십시오."),
+        ("You are back. Keep up the good work today.", "돌아오시느라 고생하셨습니다. 오늘도 힘내십시오."),
+        ("Welcome back. Have a good rest of the day.", "다녀오시느라 수고하셨습니다. 남은 하루도 힘내십시오."),
     ],
     "hello": [   # comes in, came and went today already
         ("Hello, have a good day.", "안녕하십니까, 좋은 하루 되십시오."),
@@ -337,7 +343,8 @@ STAFF = {   # 합쇼체 only, one greeting word (owner, 2026-12-11)
 }
 STAFF_NEVER = ("루미", "방문", "처음 뵙", "와 주셔서 감사", "환영", "손님")   # the staff never hear these (owner)
 
-ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어")
+ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어|"
+                  r"도와드리겠습니다|답해 드리겠습니다|말씀만 해 주|돕겠습니다")   # as tasks/greetings.ASKS
 OFFERS = re.compile(r"도와드|도움|안내해|안내를|안내 드|답해 드|풀어 드|알려 드|대화할 수|무엇이든")   # "안내 로봇" (a title) is no promise
 
 
@@ -413,7 +420,8 @@ def _group(lines, more, n):
 _COMBOS = {"neutral": greeting(NEUTRAL_GREET, HELP, WELCOME_SYLLABLES),
            "neutral_quiet": greeting(NEUTRAL_GREET, HELP_QUIET_DOOR, WELCOME_SYLLABLES),
            "neutral_short": _all(NEUTRAL_SHORT), "neutral_bye": _all(NEUTRAL_BYE),
-           **{f"staff_{k}": _all(v) for k, v in STAFF.items()}}
+           **{f"staff_{k}": [c for c in _all(v) if not c[0][1].rstrip().endswith("?")] for k, v in STAFF.items()}}
+# a staff line may ask "다녀오셨습니까?" first, but never ends on a question (owner, 2026-12-17)
 NEUTRAL_WELCOME = list(dict.fromkeys(l for l, _ in _COMBOS["neutral"] + _COMBOS["neutral_quiet"]))
 STAFF_LINES = {k: [l for l, _ in _COMBOS[f"staff_{k}"]] for k in STAFF}
 PERIODS = ("early", "morning", "lunch", "afternoon", "evening", "late")
