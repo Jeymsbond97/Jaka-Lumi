@@ -59,7 +59,7 @@ def problems(name, ko):
         if name.startswith(BUILT) and OFFER.search(s) and not any("루미" in t for t in ss[:i + 1]):
             out.append(f"an offer before any intro: {s}")
     out += [f"free-floating: {f}" for f in FLOATING if f in ko]
-    if HAEYO.search(ko.replace("필요", "")):
+    if HAEYO.search(__import__("tasks.greetings").greetings.OPENER.sub("", ko).replace("필요", "")):
         out.append("해요체")
     if name != "wave long" and len(dl.GREETING_WORDS.findall(ko)) > 1:
         out.append(f"greeting words: {dl.GREETING_WORDS.findall(ko)}")

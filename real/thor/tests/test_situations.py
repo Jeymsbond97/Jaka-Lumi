@@ -63,4 +63,4 @@ def test_time_of_day_everyday(monkeypatch):
 
 
 def test_in_a_talk_only_a_short_word():
-    assert dl.CHAT_WELCOME == [("Welcome.", "어서 오십시오.")]    # someone comes in while Lumi talks with another
+    assert dl.CHAT_WELCOME == [("Welcome.", "어서 오세요.")]    # someone comes in while Lumi talks with another

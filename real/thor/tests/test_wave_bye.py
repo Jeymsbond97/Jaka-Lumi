@@ -41,7 +41,7 @@ def test_lines():
         assert not greetings.OFFERS.search(ko) and "?" not in ko, ko
         s = sentences(ko)
         assert 3 <= len(s) <= 4, ko
-        for t in s:
+        for t in s[1:]:                                   # after the 해요체 goodbye word (2026-12-17)
             assert POLITE_END.search(t) and not (CASUAL_END.search(t) and not t.endswith("니다")), (ko, t)
         assert "당신" not in ko and not any(w in ko for w in TIME_WORDS), ko
     assert "세 분" in b.line(people=3)[1] and "손님" not in b.line(people=0)[1]

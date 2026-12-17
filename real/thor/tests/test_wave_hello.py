@@ -24,14 +24,14 @@ def test_lines():
     """Composed (tasks/greetings.py "wave", owner 2026-12-15): a hello to 손님, a welcome or thanks, who Lumi is, an
     offer that opens the reply window; 3-4 formal sentences, thousands of lines; a group gets its own shared line."""
     from tasks import greetings
-    assert len(h.HELLO) >= 2000, len(h.HELLO)
+    assert len(h.HELLO) >= 1000, len(h.HELLO)
     assert len({ko for _, ko in h.HELLO}) == len(h.HELLO)
     for en, ko in h.HELLO:
         assert en and "손님" not in ko and "고객님" not in ko and "루미" in ko, ko
         assert greetings.asks(ko) and not re.search(r"어서 (?:들어)?오|환영", ko), ko   # in the room: no door welcome
         s = sentences(ko)
         assert 3 <= len(s) <= 4, ko
-        for t in s:
+        for t in s[1:]:                                   # after the 해요체 greeting (2026-12-17)
             assert POLITE_END.search(t) and not (CASUAL_END.search(t) and not t.endswith("니다")), (ko, t)
         assert "당신" not in ko and not any(w in ko for w in TIME_WORDS), ko
     assert h.kind(0) == h.kind(1) == "wave" and h.kind(2) == "group_room_2" and h.kind(7) == "group_room_4"

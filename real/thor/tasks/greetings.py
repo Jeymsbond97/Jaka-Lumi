@@ -43,24 +43,11 @@ RECENT = 100                 # lines of a kind not said again yet
 PART_RECENT = 2              # lines whose parts (the opener above all) are not used in the next line
 
 # ---------- parts ----------
-OPEN_DOOR = [
-    ("Welcome, dear guest.", "어서 오십시오, 손님."),
-    ("Dear guest, welcome.", "손님, 어서 오십시오."),
-    ("Hello, dear guest.", "안녕하십니까, 손님."),
-    ("Dear guest, hello.", "손님, 안녕하십니까."),
-    ("It is nice to see you, dear guest.", "반갑습니다, 손님."),
-    ("Dear guest, it is nice to see you.", "손님, 반갑습니다."),
-]
-OPEN_ROOM = [
-    ("Hello, dear guest.", "안녕하십니까, 손님."),
-    ("Dear guest, hello.", "손님, 안녕하십니까."),
-    ("It is nice to see you, dear guest.", "반갑습니다, 손님."),
-    ("Dear guest, it is nice to see you.", "손님, 반갑습니다."),
-    ("It is a pleasure to meet you, dear guest.", "만나 뵙게 되어 반갑습니다, 손님."),
-    ("Dear guest, it is a pleasure to meet you.", "손님, 만나 뵙게 되어 반갑습니다."),
-]
-OPEN_MORNING = [("Good morning, dear guest.", "좋은 아침입니다, 손님."),
-                ("Dear guest, good morning.", "손님, 좋은 아침입니다.")]
+# every welcome starts with "어서 오세요" or "안녕하세요" (owner, 2026-12-17: service speech, a 해요체 greeting before
+# the 합쇼체 body); "어서 오세요" more often at the door, "안녕하세요" in the room (_open_weight)
+OPEN_DOOR = [("Welcome.", "어서 오세요."), ("Hello.", "안녕하세요.")]
+OPEN_ROOM = [("Hello.", "안녕하세요.")]   # in the room no 어서 (owner, 2026-12-11)
+OPEN_MORNING = []
 
 THANKS_ANY = [
     ("Thank you for coming.", "와 주셔서 감사합니다."),
@@ -235,13 +222,7 @@ QUIET_DOOR = [("Please come in and look around at your ease.", "들어오셔서 
 
 # a group: {who} is 두 분 / 세 분 / 여러분 (English: both of you / all three of you / everyone)
 WHO_GROUP = {2: ("both of you", "두 분"), 3: ("all three of you", "세 분"), 4: ("everyone", "여러분")}
-OPEN_GROUP = [
-    ("{who}, welcome.", "{who}, 어서 오십시오."),
-    ("{who}, hello.", "{who}, 안녕하십니까."),
-    ("Hello, {who}.", "안녕하십니까, {who}."),
-    ("{who}, it is nice to see you.", "{who}, 반갑습니다."),
-    ("It is a pleasure to meet {who}.", "{who}, 만나 뵙게 되어 반갑습니다."),
-]
+OPEN_GROUP = [("{who}, welcome.", "{who}, 어서 오세요."), ("{who}, hello.", "{who}, 안녕하세요.")]   # (owner, 2026-12-17)
 THANKS_GROUP = [
     ("Thank you for coming together.", "함께 와 주셔서 감사합니다."),
     ("Welcome to Cutshion.", "쿳션에 오신 것을 환영합니다."),
@@ -255,15 +236,13 @@ THANKS_GROUP_ROOM = [t for t in THANKS_GROUP if "환영" not in t[1]] + [
     ("I am glad to meet you all like this.", "이렇게 뵙게 되어 기쁩니다.")]
 
 # ---------- goodbyes ----------
-FAREWELL = [
-    ("Goodbye, dear guest.", "안녕히 가십시오, 손님."),
-    ("Dear guest, goodbye.", "손님, 안녕히 가십시오."),
-    ("Please go safely, dear guest.", "살펴 가십시오, 손님."),
-    ("Dear guest, please go safely.", "손님, 살펴 가십시오."),
+FAREWELL = [   # every goodbye starts with one of these, 안녕히 가세요 most often (owner, 2026-12-17; _open_weight)
+    ("Goodbye.", "안녕히 가세요."),
+    ("Please take care.", "조심히 가세요."),
+    ("Please go safely.", "살펴 가세요."),
 ]   # 조심히 들어가십시오 / 안녕히 돌아가십시오 only at the end (FAREWELL_END): said first, the talk went on after the
     # send-off (review, 2026-12-17)
-FAREWELL_END = [("Goodbye.", "안녕히 가십시오."), ("Please take care on your way.", "조심히 들어가십시오."),
-                ("Please go safely.", "살펴 가십시오.")]
+FAREWELL_END = []   # no goodbye said again at the end: every goodbye starts with one (forms with it are empty)
 THANKS_BYE = [
     ("Thank you for coming today.", "오늘 와 주셔서 감사합니다."),
     ("Thank you sincerely for visiting Cutshion.", "쿳션을 방문해 주셔서 진심으로 감사드립니다."),
@@ -305,10 +284,9 @@ AGAIN_BYE = [
     ("Please visit us again.", "다음에 또 방문해 주십시오."),
 ]
 FAREWELL_GROUP = [
-    ("{who}, goodbye.", "{who}, 안녕히 가십시오."),
-    ("Goodbye, {who}.", "안녕히 가십시오, {who}."),
-    ("Please take care on your way, {who}.", "{who}, 조심히 들어가십시오."),
-    ("Please go safely, {who}.", "{who} 모두 살펴 가십시오."),
+    ("{who}, goodbye.", "{who}, 안녕히 가세요."),
+    ("{who}, please take care.", "{who}, 조심히 가세요."),
+    ("{who}, please go safely.", "{who}, 살펴 가세요."),
 ]
 THANKS_BYE_GROUP = [
     ("Thank you for coming together.", "함께 와 주셔서 감사합니다."),
@@ -326,8 +304,10 @@ STEMS = [re.compile(p) for p in (
     r"마음껏|기꺼이", r"환영", r"쿳션", r"루미(?!야)", r"손님", r"안내", r"궁금", r"도와|도움", r"말씀", r"편[하안히]",
     r"언제든", r"오늘", r"하루", r"시간", r"진심", r"정말", r"와 주|오신|방문|걸음|들러|오시", r"모두", r"함께", r"보내",
     r"필요", r"찾으", r"인사", r"좋은", r"즐거", r"다음에", r"어서", r"주십시오", r"이렇게")]
-GREETING_WORDS = re.compile(r"안녕하십니까|어서 (?:들어)?오십시오|반갑습니다|좋은 아침입니다|안녕히 (?:가|돌아가)|"
-                            r"살펴 가|조심히 들어가")
+GREETING_WORDS = re.compile(r"안녕하십니까|안녕하세요|어서 (?:들어)?오(?:십시오|세요)|반갑습니다|좋은 아침입니다|"
+                            r"안녕히 (?:가|돌아가)|살펴 가|조심히 (?:들어)?가")
+OPENER = re.compile(r"^(?:(?:두 분|세 분|여러분), )?(?:어서 오세요|안녕하세요|안녕히 가세요|조심히 가세요|살펴 가세요)\. ?")
+# the greeting that starts a line, in 해요체 (owner, 2026-12-17): the rest of the line is 합쇼체
 HAPSYO = re.compile(r"(?:니다|니까|시오)(?:, (?:손님|두 분|세 분|여러분))?[.?!]$")   # the address may follow
 NEVER = ("고객님", "찾아 주", "먼 길", "처음 뵙겠습니다", "길 안내", "장소", "당신")
 ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어|"
@@ -361,6 +341,7 @@ def promises(ko):
 
 def problems(ko, span=None):
     """Why the Korean line `ko` may not be said ([] when it may)."""
+    whole, ko = ko, OPENER.sub("", ko)       # the rules below are for the 합쇼체 body
     out, ss = [], sentences(ko)
     if "".join(ss).replace(" ", "") != ko.replace(" ", ""):
         out.append("a piece without an ending")
@@ -371,10 +352,10 @@ def problems(ko, span=None):
     out += [f"twice: {p.pattern}" for p in STEMS if len(p.findall(ko)) > 1]
     if "?" in ko or re.search(r"(?:니까|까요)\W*$", ko):   # a plain offer ends every greeting (owner, 2026-12-17)
         out.append("a question")
-    if len(GREETING_WORDS.findall(ko)) > 1:
+    if len(GREETING_WORDS.findall(whole)) > 1:
         out.append("two greeting words")
-    if span and not span[0] <= speech_s(ko) <= span[1]:
-        out.append(f"{speech_s(ko):.1f} s")
+    if span and not span[0] <= speech_s(whole) <= span[1]:
+        out.append(f"{speech_s(whole):.1f} s")
     return out
 
 
@@ -577,7 +558,7 @@ def _event_forms(kind, talk):
         return [[opens, THANKS_EVENT, intro, offer], [opens, WELCOME_EVENT, intro, offer],
                 [opens, THANKS_WELCOME_EVENT, intro, offer]]
     if kind == "event_waved":                      # someone waved first: thank the wave, then the event
-        return [[THANKS_WAVED, WELCOME_EVENT, intro, offer], [OPEN_EVENT_ROOM, THANKS_WAVED, WELCOME_EVENT, intro, offer]]
+        return [[OPEN_EVENT_ROOM, THANKS_WAVED, WELCOME_EVENT, intro, offer], [OPEN_EVENT_ROOM, THANKS_WAVED, intro, offer]]
     if kind == "event_roam":
         tail = _look_tail(LOOK_STEM_EVENT, talk)
         return [[OPEN_ROOM, tail], [OPEN_ROOM, THANKS_EVENT, tail], [OPEN_ROOM, intro, tail]]
@@ -664,13 +645,23 @@ def pick(kind, talk=True, period=None, rng=random):
     every = [c for c in every if c[2] == form]
     used = {p for ps in _parts for p in ps}
     fresh = [c for c in fresh if c[2] == form]
-    last_open = _opens[-1] if _opens else None
-    line, parts, _ = rng.choice([c for c in fresh if not used.intersection(c[1])] or
-                                [c for c in fresh if c[1][0] != last_open] or fresh or every)
+    cands = [c for c in fresh if not used.intersection(c[1][1:])] or fresh or every   # the opener may come again:
+    line, parts, _ = rng.choices(cands, [_open_weight(kind, c[1][0][1]) for c in cands])[0]   # two only (owner)
     _opens.append(parts[0])
     _recent[kind].append(line)
-    _parts.append(set(parts))
+    _parts.append(set(parts[1:]))
     return line
+
+
+def _open_weight(kind, opener):
+    """How often a line with `opener` is picked: 안녕히 가세요 most often of the goodbyes, 어서 오세요 at the door and
+    안녕하세요 in the room, the other one too (owner, 2026-12-17)."""
+    if "bye" in kind:
+        return 3.0 if "안녕히" in opener else 1.0
+    door = kind in ("welcome", "event_welcome") or re.match(r"(?:event_)?group_\d", kind) is not None
+    if "어서 오세요" in opener:
+        return 2.0 if door else 1.0
+    return 1.0 if door else 2.0
 
 
 EVENT_KINDS = ("event_welcome", "event_room", "event_waved", "event_roam", "event_group_2", "event_group_3", "event_group_4",

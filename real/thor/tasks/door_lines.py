@@ -97,7 +97,7 @@ HELP_QUIET = [   # talk off (only Welcome): no promise, no question, nobody woul
 ]
 HELP_QUIET_DOOR = HELP_QUIET + [("I hope you have a pleasant visit.", "편안한 방문 되시길 바랍니다.")]
 GREETING_WORDS = re.compile(r"안녕하십니까|안녕하세요|어서 (?:들어)?오십시오|어서 오세요|반갑습니다|좋은 아침입니다|"
-                            r"안녕히 가")
+                            r"안녕히 가|조심히 가|살펴 가")
 REPEAT_ONCE = ("쿳션", "감사", "반갑", "환영", "하루", "시간", "편안", "편하게", "편히", "찾으시", "찾아")
 
 # openers by the KST clock (period): said in place of OPEN now and then (TIMED_SHARE)
@@ -127,14 +127,12 @@ TIME_WORDS = ("아침", "오전", "점심", "오후", "저녁", "밤", "새벽",
               "night", "tonight")
 
 # ---------- the count is unsure: no address, no number (owner review, 2026-12-11) ----------
-NEUTRAL_GREET = [
-    ("Welcome.", "어서 오십시오."),
-    ("Hello.", "안녕하십니까."),
-    ("Please come in.", "어서 들어오십시오."),
-    ("Welcome, you are most welcome.", "어서 오십시오, 환영합니다."),
-    ("Welcome to Cutshion.", "쿳션에 오신 것을 환영합니다."),
-    ("Hello, thank you for visiting.", "안녕하십니까, 방문해 주셔서 감사합니다."),
-    ("Welcome, thank you for coming.", "어서 오십시오, 와 주셔서 감사합니다."),
+NEUTRAL_GREET = [   # "어서 오세요" / "안녕하세요" first (owner, 2026-12-17)
+    ("Welcome.", "어서 오세요."),
+    ("Hello.", "안녕하세요."),
+    ("Welcome. Welcome to Cutshion.", "어서 오세요. 쿳션에 오신 것을 환영합니다."),
+    ("Hello. Thank you for visiting.", "안녕하세요. 방문해 주셔서 감사합니다."),
+    ("Welcome. Thank you for coming.", "어서 오세요. 와 주셔서 감사합니다."),
 ]
 NEUTRAL_SHORT = [   # short words without address; no longer said at the door (owner, 2026-12-17: fragments)
     ("Welcome, you are most welcome.", "어서 오십시오, 환영합니다."),
@@ -145,20 +143,21 @@ NEUTRAL_SHORT = [   # short words without address; no longer said at the door (o
     ("Welcome, thank you for coming.", "어서 오십시오, 와 주셔서 감사합니다."),
 ]
 RETURN = [   # someone who crossed the door within wave_greet.RETURN_S comes in again: no welcome, no introduction
-    ("Welcome. Please look around at your ease.", "어서 오십시오. 편하게 둘러보십시오."),     # (owner, 2026-12-17;
-    ("Welcome. Please take your time looking around.", "어서 오십시오. 천천히 둘러보십시오."),   # review: light, no
-    ("Welcome. If you need anything, please tell me.", "어서 오십시오. 필요하신 것이 있으시면 말씀해 주십시오."),
-    ("Hello. Please take your time looking around.", "안녕하십니까. 천천히 둘러보십시오."),   # 계십시오: a goodbye)
+    ("Welcome. Please look around at your ease.", "어서 오세요. 편하게 둘러보십시오."),     # (owner, 2026-12-17;
+    ("Welcome. Please take your time looking around.", "어서 오세요. 천천히 둘러보십시오."),   # review: light, no
+    ("Welcome. If you need anything, please tell me.", "어서 오세요. 필요하신 것이 있으시면 말씀해 주십시오."),
+    ("Hello. Please take your time looking around.", "안녕하세요. 천천히 둘러보십시오."),   # 계십시오: a goodbye)
+    ("Hello. If you need anything, please tell me.", "안녕하세요. 필요하신 것이 있으시면 말씀해 주십시오."),
 ]
-CHAT_WELCOME = [("Welcome.", "어서 오십시오.")]   # someone comes in while Lumi talks with someone else: between its
+CHAT_WELCOME = [("Welcome.", "어서 오세요.")]   # someone comes in while Lumi talks with someone else: between its
                                                 # sentences, nothing more (owner review, 2026-12-11)
 NEUTRAL_BYE = [
-    ("Goodbye, thank you.", "안녕히 가십시오, 감사합니다."),
-    ("Goodbye, take care.", "안녕히 가십시오. 돌아가시는 길 조심하십시오."),
-    ("Thank you for coming. Goodbye.", "와 주셔서 감사합니다. 안녕히 가십시오."),
-    ("Goodbye, see you again.", "안녕히 가십시오, 또 뵙겠습니다."),
-    ("Please go safely.", "살펴 가십시오."),
-    ("Thank you for visiting. Have a good day.", "방문해 주셔서 감사합니다. 좋은 하루 보내십시오."),
+    ("Goodbye. Thank you.", "안녕히 가세요. 감사합니다."),     # a goodbye word first (owner, 2026-12-17)
+    ("Goodbye. Please take care on your way back.", "안녕히 가세요. 돌아가시는 길 조심하십시오."),
+    ("Goodbye. Thank you for coming.", "안녕히 가세요. 와 주셔서 감사합니다."),
+    ("Goodbye. See you again.", "안녕히 가세요. 또 뵙겠습니다."),
+    ("Please go safely. Thank you for visiting.", "살펴 가세요. 방문해 주셔서 감사합니다."),
+    ("Please take care. Have a good day.", "조심히 가세요. 좋은 하루 보내십시오."),
 ]
 
 # ---------- a group comes in (leaves): ONE shared line by n, one short help sentence at most (owner, 2026-12-11) ----
