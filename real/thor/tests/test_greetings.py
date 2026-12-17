@@ -1,0 +1,122 @@
+"""The composed greetings (tasks/greetings.py, owner 2026-12-15): thousands of lines per kind, every one in 합쇼체,
+to 손님 (a group by its number), never 고객님 or 찾아 주셔서, the length the voice says in about 8-10 s, one question
+at most and only at the end, no word stem twice, the welcome invites an answer (talk on) or promises nothing (talk
+off), the goodbye offers no chat, no line or opener back to back.
+
+    PYTHONPATH=$PWD .venv/bin/python -m pytest -q tests/test_greetings.py"""
+import random
+import re
+
+from tasks import greetings as g
+
+WELCOMES = ("welcome", "room", "wave", "waved")
+GROUPS = {"group_2": "두 분", "group_3": "세 분", "group_4": "여러분", "group_room_2": "두 분",
+          "group_room_4": "여러분"}
+BYES = {"bye": "손님", "group_bye_2": "두 분", "group_bye_3": "세 분", "group_bye_4": "여러분"}
+PERIODS = (None, "early", "morning", "lunch", "afternoon", "evening", "late")
+TIME_WORDS = ("아침", "오전", "점심", "오후", "저녁", "밤", "새벽")
+
+
+def every(kind, talk=True, period=None):
+    return g.lines(kind, talk, period)
+
+
+def test_thousands_per_kind():
+    for kind in WELCOMES[:3] + tuple(GROUPS):
+        assert len(every(kind)) >= 2000, (kind, len(every(kind)))
+        assert len(every(kind, False)) >= 1000, (kind, len(every(kind, False)))
+    assert len(every("waved")) >= 1500 and len(every("bye")) >= 1500
+    assert all(len(every(k)) >= 600 for k in BYES)
+
+
+def test_rules_hold_for_every_line():
+    for kind in WELCOMES + tuple(GROUPS) + tuple(BYES):
+        for talk in ((True,) if "bye" in kind else (True, False)):
+            for en, ko in every(kind, talk):
+                assert not g.problems(ko, g.span(kind)), (kind, ko, g.problems(ko))
+                assert en and not re.search(r"[가-힣]", en), (kind, en)
+
+
+def test_hapsyo_endings_and_words():
+    for kind in WELCOMES + tuple(GROUPS) + tuple(BYES):
+        for en, ko in every(kind):
+            for s in g.sentences(ko):
+                assert re.search(r"(니다|니까|시오)[.?!]$", s), (kind, s)
+            assert "고객님" not in ko and "찾아 주" not in ko and "컷션" not in ko, ko
+            assert not re.search(r"요[.?!]", ko), ko
+
+
+def test_length_in_seconds():
+    for kind in WELCOMES:
+        for en, ko in every(kind) + every(kind, False):
+            assert 7.0 <= g.speech_s(ko) <= 11.0, (kind, g.speech_s(ko), ko)
+    for kind in BYES:
+        for en, ko in every(kind):
+            assert 5.0 <= g.speech_s(ko) <= 10.5, (kind, ko)
+
+
+def test_single_addresses_one_guest_and_introduces_lumi():
+    for kind in WELCOMES:
+        for talk in (True, False):
+            for en, ko in every(kind, talk):
+                assert ko.count("손님") == 1 and "루미" in ko and "Lumi" in en, ko
+                assert not any(w in ko for w in ("두 분", "세 분", "여러분")), ko
+                assert g.asks(ko) if talk else not g.promises(ko), (kind, talk, ko)
+
+
+def test_group_plural_never_one_guest():
+    for kind, word in GROUPS.items():
+        for talk in (True, False):
+            for en, ko in every(kind, talk):
+                assert word in ko and "손님" not in ko and "루미" in ko, ko
+    for kind, word in BYES.items():
+        for en, ko in every(kind):
+            assert word in ko, ko
+            assert "루미" not in ko and not g.OFFERS.search(ko) and "?" not in ko, ko   # no offer of a chat
+
+
+def test_room_and_wave_never_welcome_at_the_door():
+    for kind in ("room", "wave", "waved", "group_room_2", "group_room_4"):
+        for en, ko in every(kind) + every(kind, False):
+            assert not re.search(r"어서 (?:들어)?오|환영|오신 것", ko), (kind, ko)
+
+
+def test_time_of_day_only_by_the_clock():
+    for kind in WELCOMES + tuple(GROUPS) + tuple(BYES):
+        for en, ko in every(kind):
+            assert not any(w in ko for w in TIME_WORDS), (kind, ko)
+    assert any("아침 일찍" in ko for _, ko in every("welcome", True, "early"))
+    assert not any("저녁" in ko for _, ko in every("welcome", True, "morning"))
+    assert any("저녁" in ko for _, ko in every("bye", True, "evening"))
+
+
+def test_no_repeat_and_no_opener_back_to_back():
+    rng = random.Random(1)
+    for kind in ("welcome", "wave", "bye", "group_2"):
+        said = [g.pick(kind, rng=rng) for _ in range(300)]
+        assert all(said[i] not in said[max(0, i - g.RECENT):i] for i in range(len(said))), kind
+        opener = [re.split(r"(?<=[.?!]) ", ko)[0] for _, ko in said]
+        assert all(opener[i] != opener[i - 1] for i in range(1, len(opener))), kind
+        assert len(set(said)) >= 270, kind          # repeats only 100 lines apart or more
+
+
+def test_full_four_part_welcomes_are_said_often():
+    """The thanks part ("와 주셔서 감사합니다") is in a good share of what is said, not only in the bank."""
+    rng = random.Random(2)
+    said = [g.pick("welcome", rng=rng)[1] for _ in range(400)]
+    four = sum(len(g.sentences(ko)) == 4 for ko in said)
+    assert four >= 80, four
+
+
+def test_rules_catch_bad_lines():
+    for ko in ("안녕하세요! 저는 루미입니다. 도와드릴 일이 있으신가요?", "손님, 반갑습니다. 만나 뵙게 되어 반갑습니다.",
+               "어서 오십시오, 고객님. 저는 안내 로봇 루미입니다.", "손님, 찾아 주셔서 감사합니다. 저는 안내 로봇 루미입니다.",
+               "손님, 무엇을 도와드릴까요? 저는 안내 로봇 루미입니다. 궁금하신 점이 있으십니까?"):
+        assert g.problems(ko), ko
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+    print("greetings: ok")

@@ -1,0 +1,442 @@
+"""Lumi's composed greetings (owner, 2026-12-15): every welcome, hello and goodbye is ONE warm, connected utterance put
+together from meaning-connected parts, like a polite host, so there are thousands of distinct lines per kind instead
+of a few hundred hand-written ones.
+
+    welcome  (the door, one guest)   OPEN  ->  THANKS  ->  INTRO  ->  OFFER        ("어서 오십시오, 손님. 와 주셔서 ...")
+    room     (someone already in)    OPEN  ->  THANKS  ->  INTRO  ->  OFFER        (no "어서 오십시오", no 환영)
+    wave     (the app's WAVE button) OPEN  ->  THANKS  ->  INTRO  ->  OFFER        (Lumi says hello first)
+    waved    (someone waved first)   OPEN  ->  thanks for the wave -> INTRO -> OFFER
+    group_n  (2, 3, 4+ together)     ONE shared line: "두 분" / "세 분" / "여러분", never 손님
+    bye      (one guest leaves)      FAREWELL -> THANKS -> WISH (-> SEE YOU AGAIN), or THANKS -> WISH -> FAREWELL
+    group_bye_n
+
+Some forms skip the THANKS part or fuse INTRO and OFFER in one sentence ("저는 ... 루미이며, ... 말씀해 주십시오.").
+`talk` off (only Welcome, nobody would answer): a quiet wish in place of the offer and no promise of help.
+
+The owner's rules (2026-12-11, kept): 합쇼체 only; the guest is 손님, never 고객님; the company is 쿳션; 와 주셔서 /
+방문해 주셔서, never 찾아 주셔서; a welcome runs about 8-10 s; no gender guesses, no flirting, no presumption ("먼 길",
+"처음 뵙겠습니다"), no guiding promise ("길 안내", "장소": no facility sheet); goodbyes offer no chat. Lumi promises only
+what it does: answer questions about Cutshion and its robots, talk in Korean and English.
+
+ok() is the rule set that keeps a combination out: a word stem twice, two questions or a question before the end, a
+sentence not in 합쇼체, two greeting words, too short or too long for the voice. Each line is (English, Korean).
+pick(kind) never says one of the last RECENT lines of that kind nor a part (the opener above all) of the last
+PART_RECENT lines said by any kind.
+"""
+import collections
+import itertools
+import random
+import re
+
+SYLLABLES_PER_S = 4.3        # Korean syllables a second of the voice (Supertonic F1, speed 0.92, measured 2026-12-15:
+                             # 3.9-4.3 over 4 welcomes, sentence gaps counted apart)
+PAUSE_S = 0.25               # s between two sentences (measured with the same lines)
+WORDS_PER_S = 2.5            # English words a second (estimate)
+WELCOME_S = (7.0, 11.0)      # s a welcome / hello runs (owner: about 8-10 s; the measured voice varies by 0.5 s)
+GROUP_S = (6.0, 11.0)
+BYE_S = (5.0, 10.5)          # a goodbye: warm but short, the guest is leaving
+RECENT = 100                 # lines of a kind not said again yet
+PART_RECENT = 2              # lines whose parts (the opener above all) are not used in the next line
+
+# ---------- parts ----------
+OPEN_DOOR = [
+    ("Welcome, dear guest.", "어서 오십시오, 손님."),
+    ("Dear guest, welcome.", "손님, 어서 오십시오."),
+    ("Hello, dear guest.", "안녕하십니까, 손님."),
+    ("Dear guest, hello.", "손님, 안녕하십니까."),
+    ("Please come in, dear guest.", "어서 들어오십시오, 손님."),
+    ("It is nice to see you, dear guest.", "반갑습니다, 손님."),
+    ("Dear guest, it is nice to see you.", "손님, 반갑습니다."),
+]
+OPEN_ROOM = [
+    ("Hello, dear guest.", "안녕하십니까, 손님."),
+    ("Dear guest, hello.", "손님, 안녕하십니까."),
+    ("It is nice to see you, dear guest.", "반갑습니다, 손님."),
+    ("Dear guest, it is nice to see you.", "손님, 반갑습니다."),
+    ("It is a pleasure to meet you, dear guest.", "만나 뵙게 되어 반갑습니다, 손님."),
+    ("Dear guest, it is a pleasure to meet you.", "손님, 만나 뵙게 되어 반갑습니다."),
+]
+OPEN_MORNING = [("Good morning, dear guest.", "좋은 아침입니다, 손님."),
+                ("Dear guest, good morning.", "손님, 좋은 아침입니다.")]
+
+THANKS_ANY = [
+    ("Thank you for coming.", "와 주셔서 감사합니다."),
+    ("Thank you for your visit.", "방문해 주셔서 감사합니다."),
+    ("Thank you for coming to Cutshion.", "쿳션에 와 주셔서 감사합니다."),
+    ("Thank you for visiting Cutshion.", "쿳션을 방문해 주셔서 감사합니다."),
+    ("Thank you so much for coming today.", "오늘 와 주셔서 정말 감사합니다."),
+    ("Thank you for making the trip.", "귀한 걸음 해 주셔서 감사합니다."),
+    ("Thank you for coming on such a busy day.", "바쁘신 중에 와 주셔서 감사합니다."),
+    ("Thank you for visiting us today.", "오늘 저희 쿳션을 방문해 주셔서 감사합니다."),
+    ("Thank you sincerely for your visit.", "방문해 주셔서 진심으로 감사드립니다."),
+    ("Thank you kindly for coming.", "와 주셔서 고맙습니다."),
+    ("Thank you for stopping by.", "들러 주셔서 감사합니다."),
+    ("Thank you for coming today.", "오늘 와 주셔서 감사합니다."),
+    ("Thank you for coming like this.", "이렇게 와 주셔서 감사합니다."),
+]
+THANKS_WELCOME = [   # the door: welcome to the place
+    ("Welcome to Cutshion.", "쿳션에 오신 것을 환영합니다."),
+    ("A warm welcome to Cutshion.", "쿳션에 오신 것을 진심으로 환영합니다."),
+    ("Thank you for taking the trouble to come.", "오시느라 수고 많으셨습니다."),
+    ("Your visit is most welcome.", "방문을 진심으로 환영합니다."),
+]
+THANKS_ROOM = [("I am glad to meet you like this.", "이렇게 뵙게 되어 기쁩니다."),
+               ("I am glad to meet you.", "만나 뵈어 기쁩니다.")]
+THANKS_WAVE = [("Let me wave hello to you.", "반갑게 손 흔들어 인사드립니다.")]   # the WAVE button: Lumi first
+THANKS_WAVED = [   # someone waved at Lumi first
+    ("Thank you for waving.", "손 흔들어 주셔서 감사합니다."),
+    ("Thank you for the kind wave.", "반갑게 손 흔들어 주셔서 감사합니다."),
+    ("Thank you for saying hello first.", "먼저 인사해 주셔서 감사합니다."),
+    ("Thank you for the warm greeting.", "반갑게 인사해 주셔서 감사합니다."),
+]
+THANKS_TIMED = {   # said in place of THANKS by the KST clock only (door_lines.period)
+    "early": [("Thank you for coming so early.", "아침 일찍 와 주셔서 감사합니다.")],
+    "lunch": [("Thank you for coming at lunchtime.", "점심시간에 와 주셔서 감사합니다."),
+              ("Thank you for stopping by over lunch.", "점심시간에 들러 주셔서 감사합니다.")],
+    "afternoon": [("Thank you for coming this afternoon.", "오후에 와 주셔서 감사합니다."),
+                  ("Thank you for visiting this afternoon.", "오후에 방문해 주셔서 감사합니다.")],
+    "evening": [("Thank you for coming this evening.", "저녁에 와 주셔서 감사합니다."),
+                ("Thank you for visiting this evening.", "저녁 시간에 방문해 주셔서 감사합니다.")],
+}
+THANKS_TIMED["late"] = THANKS_TIMED["evening"] + [("Thank you for coming so late.", "늦은 저녁에 와 주셔서 감사합니다.")]
+THANKS_TIMED["morning"] = []                 # the morning says it in the opener (OPEN_MORNING)
+
+WHO = [   # what Lumi is: "저는 {who} 루미입니다."
+    ("the guide robot here", "이곳의 안내 로봇"),
+    ("Cutshion's guide robot", "쿳션의 안내 로봇"),
+    ("Cutshion's assistant robot", "쿳션의 어시스턴트 로봇"),
+    ("the assistant robot here", "이곳의 어시스턴트 로봇"),
+    ("the guide robot working at Cutshion", "쿳션에서 일하는 안내 로봇"),
+    ("the assistant robot working at Cutshion", "쿳션에서 일하는 어시스턴트 로봇"),
+    ("the robot who introduces Cutshion", "쿳션을 소개해 드리는 로봇"),
+    ("an assistant robot made by Cutshion", "쿳션이 만든 어시스턴트 로봇"),
+    ("the robot who welcomes visitors here", "이곳에서 방문하신 분들을 맞이하는 로봇"),
+    ("the guide robot", "안내 로봇"),
+    ("the assistant robot", "어시스턴트 로봇"),
+    ("Cutshion's robot", "쿳션의 로봇"),
+    ("a Cutshion robot", "쿳션 로봇"),
+    ("the guide robot of this place", "이곳 안내 로봇"),
+]
+INTRO = [(f"I'm Lumi, {we}.", f"저는 {wk} 루미입니다.") for we, wk in WHO] + \
+        [(f"My name is Lumi, {we}.", f"저는 {wk} 루미라고 합니다.") for we, wk in WHO] + [
+    ("My name is Lumi, and I'm Cutshion's assistant robot.", "제 이름은 루미이고, 쿳션의 어시스턴트 로봇입니다."),
+    ("My name is Lumi, and I'm the guide robot here.", "제 이름은 루미이고, 이곳의 안내 로봇입니다."),
+    ("I'm Lumi, a robot who can talk with you in Korean and English.",
+     "저는 한국어와 영어로 대화할 수 있는 로봇 루미입니다."),
+]
+INTRO_ABLE = [   # what Lumi does: a promise, never said with talk off
+    ("I'm Lumi, and I answer questions about Cutshion.", "저는 쿳션에 대한 궁금증을 풀어 드리는 로봇 루미입니다."),
+    ("I'm Lumi, Cutshion's robot, and I can answer your questions.",
+     "저는 쿳션의 로봇 루미이고, 궁금하신 점에 답해 드릴 수 있습니다."),
+]
+FUSED = [(f"I'm Lumi, {we}, and", f"저는 {wk} 루미이며,") for we, wk in WHO]   # + an OFFER_IF in the same sentence
+
+OFFER_IF = [   # a request with a condition: may end the FUSED sentence; every one invites an answer
+    ("If you have any questions, please feel free to tell me.", "궁금하신 점이 있으시면 편하게 말씀해 주십시오."),
+    ("If you need anything, please tell me any time.", "필요하신 것이 있으시면 언제든 말씀해 주십시오."),
+    ("If you need help, please just call me.", "도움이 필요하시면 편하게 불러 주십시오."),
+    ("If you are looking for someone, please let me know.", "찾으시는 분이 계시면 말씀해 주십시오."),
+    ("For any question, just say 'Lumi'.", "궁금하신 점은 '루미야' 하고 불러 주십시오."),
+    ("Please ask me anything you are curious about.", "궁금하신 것은 무엇이든 물어봐 주십시오."),
+    ("If there is anything I can do for you, please call me.", "제가 도와드릴 일이 있으면 불러 주십시오."),
+    ("If you need me, please call me.", "필요하시면 불러 주십시오."),
+]
+OFFER_SHORT = [   # short requests, alone in their sentence
+    ("Please feel free to talk to me.", "편하게 말씀해 주십시오."),
+    ("Please ask me anything.", "무엇이든 물어봐 주십시오."),
+    ("Please call me any time.", "언제든 불러 주십시오."),
+    ("Please ask me whatever you are curious about.", "궁금하신 점은 물어봐 주십시오."),
+]
+OFFER_ASK = [
+    ("How may I help you?", "어떻게 도와드리면 좋겠습니까?"),
+    ("What can I do for you?", "무엇을 도와드리면 되겠습니까?"),
+    ("Is there anything I can help you with?", "도와드릴 일이 있으십니까?"),
+    ("Are you looking for someone?", "찾으시는 분이 계십니까?"),
+    ("Is there anything you would like to know?", "궁금하신 점이 있으십니까?"),
+    ("Is there anything you need?", "필요하신 것이 있으십니까?"),
+]
+OFFER_DOOR = [("May I ask what brings you here today?", "오늘 어떤 일로 오셨습니까?")]
+OFFER = OFFER_IF + OFFER_ASK + OFFER_SHORT
+QUIET = [   # talk off: no promise, no question
+    ("Have a pleasant time here.", "편안한 시간 보내십시오."),
+    ("Have a good day.", "좋은 하루 보내십시오."),
+    ("I hope you have a good time.", "즐거운 시간 되시길 바랍니다."),
+    ("Please make yourself comfortable.", "편히 계십시오."),
+    ("I wish you a good day.", "오늘도 좋은 하루 되시길 바랍니다."),
+    ("Please take your time and look around.", "천천히 둘러보십시오."),
+]
+QUIET_DOOR = [("I hope you have a pleasant visit.", "편안한 방문 되시길 바랍니다.")]
+
+# a group: {who} is 두 분 / 세 분 / 여러분 (English: both of you / all three of you / everyone)
+WHO_GROUP = {2: ("both of you", "두 분"), 3: ("all three of you", "세 분"), 4: ("everyone", "여러분")}
+OPEN_GROUP = [
+    ("Welcome, {who}.", "{who}, 어서 오십시오."),
+    ("Welcome, {who}.", "어서 오십시오, {who}."),
+    ("Hello, {who}.", "{who}, 안녕하십니까."),
+    ("Hello, {who}.", "안녕하십니까, {who}."),
+    ("It is nice to see {who}.", "{who}, 반갑습니다."),
+    ("It is nice to see {who}.", "반갑습니다, {who}."),
+    ("It is a pleasure to meet {who}.", "{who}, 만나 뵙게 되어 반갑습니다."),
+]
+THANKS_GROUP = [
+    ("Thank you for coming together.", "함께 와 주셔서 감사합니다."),
+    ("Welcome to Cutshion.", "쿳션에 오신 것을 환영합니다."),
+    ("Thank you for your visit.", "방문해 주셔서 감사합니다."),
+    ("You are all most welcome.", "모두 진심으로 환영합니다."),
+    ("Thank you for visiting Cutshion.", "쿳션을 방문해 주셔서 감사합니다."),
+    ("Thank you all for coming.", "모두 와 주셔서 감사합니다."),
+    ("Thank you for making the trip together.", "함께 귀한 걸음 해 주셔서 감사합니다."),
+]
+THANKS_GROUP_ROOM = [t for t in THANKS_GROUP if "환영" not in t[1]] + [
+    ("I am glad to meet you all like this.", "이렇게 뵙게 되어 기쁩니다.")]
+
+# ---------- goodbyes ----------
+FAREWELL = [
+    ("Goodbye, dear guest.", "안녕히 가십시오, 손님."),
+    ("Dear guest, goodbye.", "손님, 안녕히 가십시오."),
+    ("Dear guest, please take care on your way.", "손님, 조심히 들어가십시오."),
+    ("Please go safely, dear guest.", "살펴 가십시오, 손님."),
+    ("Dear guest, have a safe trip back.", "손님, 안녕히 돌아가십시오."),
+    ("Dear guest, please go safely.", "손님, 살펴 가십시오."),
+    ("Please take care on your way, dear guest.", "조심히 들어가십시오, 손님."),
+]
+FAREWELL_END = [("Goodbye.", "안녕히 가십시오."), ("Please take care on your way.", "조심히 들어가십시오."),
+                ("Please go safely.", "살펴 가십시오.")]
+THANKS_BYE = [
+    ("Thank you for coming today.", "오늘 와 주셔서 감사합니다."),
+    ("Thank you sincerely for visiting Cutshion.", "쿳션을 방문해 주셔서 진심으로 감사드립니다."),
+    ("Thank you for making the trip.", "귀한 걸음 해 주셔서 감사합니다."),
+    ("Thank you for taking the time on such a busy day.", "바쁘신 중에 시간 내 주셔서 감사합니다."),
+    ("Thank you for being with us.", "함께해 주셔서 감사합니다."),
+    ("It was a pleasure to meet you.", "만나 뵙게 되어 반가웠습니다."),
+    ("Thank you so much for coming.", "와 주셔서 정말 감사했습니다."),
+    ("Thank you for your visit.", "방문해 주셔서 감사합니다."),
+    ("Thank you for your interest in Cutshion.", "저희 쿳션에 관심을 가져 주셔서 감사합니다."),
+    ("Thank you for your precious time.", "소중한 시간 내 주셔서 감사합니다."),
+    ("Thank you for stopping by.", "들러 주셔서 감사합니다."),
+    ("Thank you for coming like this.", "이렇게 와 주셔서 감사합니다."),
+    ("Thank you kindly for your visit.", "방문해 주셔서 고맙습니다."),
+    ("It was good to see you today.", "오늘 뵙게 되어 반가웠습니다."),
+    ("Thank you for spending time with us.", "저희와 함께 시간 보내 주셔서 감사합니다."),
+]
+WISH_BYE = [
+    ("Have a good rest of the day.", "남은 하루도 좋은 하루 보내십시오."),
+    ("I wish you good health and happiness.", "늘 건강하시고 행복하시길 바랍니다."),
+    ("I wish you all the best.", "좋은 일만 가득하시길 바랍니다."),
+    ("I hope the rest of your plans go well.", "남은 일정도 잘 마무리하시길 바랍니다."),
+    ("I hope you have a comfortable trip back.", "돌아가시는 길 편안하시길 바랍니다."),
+    ("Have a comfortable day.", "편안한 하루 되십시오."),
+    ("I hope today was a meaningful visit.", "오늘 방문이 뜻깊은 시간이 되셨기를 바랍니다."),
+    ("Have a wonderful day.", "즐거운 하루 보내십시오."),
+    ("Have a good day.", "좋은 하루 보내십시오."),
+    ("Please stay healthy.", "늘 건강하십시오."),
+    ("I wish you a happy day.", "행복한 하루 되십시오."),
+    ("Enjoy the rest of your time.", "남은 시간도 즐겁게 보내십시오."),
+]
+WISH_BYE_EVENING = [("Have a relaxing evening.", "편안한 저녁 보내십시오."),
+                    ("I hope you rest well this evening.", "오늘 저녁은 푹 쉬십시오.")]
+AGAIN_BYE = [
+    ("We look forward to seeing you again.", "다음에 또 뵙기를 기다리겠습니다."),
+    ("Please drop by again any time.", "언제든 다시 들러 주십시오."),
+    ("See you again next time.", "다음에 또 뵙겠습니다."),
+    ("We will always be glad to welcome you again.", "언제든 다시 오시면 반갑게 맞이하겠습니다."),
+    ("I hope to see you again soon.", "곧 다시 뵙기를 바랍니다."),
+    ("Please visit us again.", "다음에 또 방문해 주십시오."),
+]
+FAREWELL_GROUP = [
+    ("Goodbye, {who}.", "{who}, 안녕히 가십시오."),
+    ("Goodbye, {who}.", "안녕히 가십시오, {who}."),
+    ("Please take care on your way, {who}.", "{who}, 조심히 들어가십시오."),
+    ("Please go safely, {who}.", "{who} 모두 살펴 가십시오."),
+]
+THANKS_BYE_GROUP = [
+    ("Thank you for coming together.", "함께 와 주셔서 감사합니다."),
+    ("Thank you for your visit.", "방문해 주셔서 감사합니다."),
+    ("Thank you sincerely for visiting Cutshion.", "쿳션을 방문해 주셔서 진심으로 감사드립니다."),
+    ("Thank you for making the trip.", "귀한 걸음 해 주셔서 감사합니다."),
+    ("It was a pleasure to meet you all.", "만나 뵙게 되어 반가웠습니다."),
+    ("Thank you all for coming.", "모두 와 주셔서 감사합니다."),
+    ("Thank you for being with us.", "함께해 주셔서 감사합니다."),
+]
+
+# ---------- the rules ----------
+STEMS = [re.compile(p) for p in (
+    r"반[갑가]", r"감사", r"환영", r"쿳션", r"루미", r"손님", r"안내", r"궁금", r"도와|도움", r"말씀", r"편[하안히]",
+    r"언제든", r"오늘", r"하루", r"시간", r"진심", r"정말", r"와 주|오신|방문|걸음|들러|오시", r"모두", r"함께",
+    r"필요", r"찾으", r"인사", r"좋은", r"즐거", r"다음에", r"어서", r"주십시오", r"이렇게", r"기쁩")]
+GREETING_WORDS = re.compile(r"안녕하십니까|어서 (?:들어)?오십시오|반갑습니다|좋은 아침입니다|안녕히 (?:가|돌아가)|"
+                            r"살펴 가|조심히 들어가")
+HAPSYO = re.compile(r"(?:니다|니까|시오)[.?!]$")
+NEVER = ("고객님", "찾아 주", "먼 길", "처음 뵙겠습니다", "길 안내", "장소", "당신")
+ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|여쭤봐 주|말씀 걸어")
+OFFERS = re.compile(r"도와드|도움|안내해|안내를|안내 드|답해 드|풀어 드|무엇이든")
+
+
+def sentences(ko):
+    return [s.strip() for s in re.findall(r"[^.?!]+[.?!]", ko)]
+
+
+def syllables(ko):
+    return len(re.findall(r"[가-힣]", ko))
+
+
+def speech_s(text):
+    """Seconds the voice takes to say `text` (SYLLABLES_PER_S, PAUSE_S between sentences; measured)."""
+    n = syllables(text)
+    pauses = PAUSE_S * max(0, len(re.findall(r"[.?!]", text)) - 1)
+    return (n / SYLLABLES_PER_S if n else len(text.split()) / WORDS_PER_S) + pauses
+
+
+def asks(ko):
+    """A sentence of the line is a question or asks to be told or called: the guest is invited to answer."""
+    return any(ASKS.search(s) for s in sentences(ko))
+
+
+def promises(ko):
+    return asks(ko) or bool(OFFERS.search(ko))
+
+
+def problems(ko, span=None):
+    """Why the Korean line `ko` may not be said ([] when it may)."""
+    out, ss = [], sentences(ko)
+    if "".join(ss).replace(" ", "") != ko.replace(" ", ""):
+        out.append("a piece without an ending")
+    out += [f"not 합쇼체: {s}" for s in ss if not HAPSYO.search(s)]
+    out += [f"never: {w}" for w in NEVER if w in ko]
+    if re.search(r"요(?=[\s,.!?'\"]|$)", ko.replace("필요", "")):
+        out.append("해요체")
+    out += [f"twice: {p.pattern}" for p in STEMS if len(p.findall(ko)) > 1]
+    if ko.count("?") > 1 or "?" in ko.rstrip("?"):
+        out.append("two questions, or a question before the end")
+    if len(GREETING_WORDS.findall(ko)) > 1:
+        out.append("two greeting words")
+    if span and not span[0] <= speech_s(ko) <= span[1]:
+        out.append(f"{speech_s(ko):.1f} s")
+    return out
+
+
+def _join(parts):
+    """One line of the parts: the English of a FUSED intro goes on in the same sentence."""
+    en, ko = [], []
+    for i, (e, k) in enumerate(parts):
+        if i and en[-1].endswith(", and"):
+            e = e[:1].lower() + e[1:]
+        en.append(e)
+        ko.append(k)
+    return " ".join(en), " ".join(ko)
+
+
+def _fill(parts, n):
+    we, wk = WHO_GROUP[min(n, 4)]
+    return [(e.replace("{who}", we), k.replace("{who}", wk)) for e, k in parts]
+
+
+def _forms(kind, talk, period):
+    """The part lists of `kind`: each a list of slots, each slot a list of (en, ko) parts."""
+    offer = OFFER if talk else QUIET
+    intro = INTRO + (INTRO_ABLE if talk else [])
+    fused = [[FUSED, OFFER_IF]] if talk else []
+    if kind in ("welcome", "room", "wave", "waved"):
+        if kind == "welcome":
+            opens, thanks = OPEN_DOOR, THANKS_ANY + THANKS_WELCOME
+            offer = offer + (OFFER_DOOR if talk else QUIET_DOOR)
+            if period in ("early", "morning"):
+                opens = opens + OPEN_MORNING
+            if THANKS_TIMED.get(period):
+                thanks = thanks + THANKS_TIMED[period]
+        elif kind == "room":
+            opens, thanks = OPEN_ROOM, THANKS_ANY + THANKS_ROOM
+        elif kind == "wave":
+            opens, thanks = OPEN_ROOM, THANKS_ANY + THANKS_ROOM + THANKS_WAVE
+        else:
+            opens, thanks = OPEN_ROOM, THANKS_WAVED
+        forms = [[opens, thanks, intro, offer], [opens, intro, offer]]
+        return forms + [[opens, thanks] + f for f in fused] + [[opens] + f for f in fused]
+    if kind.startswith("group_bye_"):
+        n = int(kind.rsplit("_", 1)[1])
+        addressed = _fill([(f"{{who}}, {e[:1].lower() + e[1:]}", f"{{who}}, {k}") for e, k in THANKS_BYE_GROUP], n)
+        addressed = [(e[:1].upper() + e[1:], k) for e, k in addressed]
+        return [[_fill(FAREWELL_GROUP, n), THANKS_BYE_GROUP, WISH_BYE + AGAIN_BYE],
+                [_fill(FAREWELL_GROUP, n), THANKS_BYE_GROUP, WISH_BYE, AGAIN_BYE],
+                [addressed, WISH_BYE + AGAIN_BYE, FAREWELL_END]]
+    if kind.startswith("group"):           # group_2 / group_room_3 ...
+        n = int(kind.rsplit("_", 1)[1])
+        opens = _fill([o for o in OPEN_GROUP if "어서" not in o[1]] if "room" in kind else OPEN_GROUP, n)
+        thanks = THANKS_GROUP_ROOM if "room" in kind else THANKS_GROUP
+        return [[opens, thanks, intro, offer], [opens, intro, offer]] + \
+            [[opens, thanks] + f for f in fused] + [[opens] + f for f in fused]
+    if kind == "bye":
+        wish = WISH_BYE + (WISH_BYE_EVENING if period in ("evening", "late") else [])
+        addressed = [(f"Dear guest, {e[:1].lower() + e[1:]}", f"손님, {k}") for e, k in THANKS_BYE]
+        return [[FAREWELL, THANKS_BYE, wish], [FAREWELL, THANKS_BYE, AGAIN_BYE],
+                [FAREWELL, THANKS_BYE, wish, AGAIN_BYE], [addressed, wish, FAREWELL_END],
+                [addressed, AGAIN_BYE, FAREWELL_END]]
+    raise KeyError(kind)
+
+
+def span(kind):
+    return BYE_S if "bye" in kind else GROUP_S if kind.startswith("group") else WELCOME_S
+
+
+_banks = {}
+
+
+def bank(kind, talk=True, period=None):
+    """Every line of `kind` ([(en, ko)], and the parts of each) that passes the rules; built once, then kept."""
+    key = (kind, talk, period)
+    if key not in _banks:
+        out, seen, lo, hi = [], set(), *span(kind)
+        for i, form in enumerate(_forms(kind, talk, period)):
+            for parts in itertools.product(*form):
+                syl = sum(syllables(p[1]) for p in parts) / SYLLABLES_PER_S + PAUSE_S * (len(parts) - 1)
+                if not lo - 1 <= syl <= hi + 1:   # far too short or long: not worth the rules
+                    continue
+                en, ko = _join(parts)
+                if ko in seen or problems(ko, span(kind)):
+                    continue
+                if talk and kind not in ("bye",) and "bye" not in kind and not asks(ko):
+                    continue                  # talk on: the welcome invites an answer (the reply window opens)
+                if not talk and promises(ko):
+                    continue
+                seen.add(ko)
+                out.append(((en, ko), parts, i))
+        _banks[key] = out
+    return _banks[key]
+
+
+def lines(kind, talk=True, period=None):
+    return [c[0] for c in bank(kind, talk, period)]
+
+
+_recent = collections.defaultdict(lambda: collections.deque(maxlen=RECENT))
+_parts = collections.deque(maxlen=PART_RECENT)        # the parts of the last lines, any kind
+
+
+def pick(kind, talk=True, period=None, rng=random):
+    """One (English, Korean) line of `kind`: none of the last RECENT of that kind, no part (the opener first) of the
+    last PART_RECENT lines said. Each form of the kind (with or without the thanks, fused or not) is as likely."""
+    every = bank(kind, talk, period)
+    fresh = [c for c in every if c[0] not in _recent[kind]] or every
+    form = rng.choice(sorted({c[2] for c in fresh}))   # each form as often (the long, full ones too), then a line
+    every = [c for c in every if c[2] == form]
+    used = {p for ps in _parts for p in ps}
+    fresh = [c for c in fresh if c[2] == form]
+    line, parts, _ = rng.choice([c for c in fresh if not used.intersection(c[1])] or fresh or every)
+    _recent[kind].append(line)
+    _parts.append(set(parts))
+    return line
+
+
+KINDS = ("welcome", "room", "wave", "waved", "group_2", "group_3", "group_4", "group_room_2", "group_room_4", "bye",
+         "group_bye_2", "group_bye_3", "group_bye_4")
+
+
+if __name__ == "__main__":
+    import sys
+    n = int(sys.argv[1]) if len(sys.argv) > 1 else 5
+    for kind in KINDS:
+        for talk in ((True,) if "bye" in kind else (True, False)):
+            b = lines(kind, talk)
+            print(f"\n== {kind}{'' if talk else ' (quiet)'}: {len(b)}")
+            for en, ko in random.Random(7).sample(b, min(n, len(b))):
+                print(f"  {speech_s(ko):4.1f}s  {ko}")
