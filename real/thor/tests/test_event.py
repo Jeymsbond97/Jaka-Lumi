@@ -11,6 +11,7 @@ import re
 from tasks import greetings as g
 
 WELCOMES = ("event_welcome", "event_group_2", "event_group_3", "event_group_4")
+ROOMS = ("event_room", "event_group_room_2", "event_group_room_3", "event_group_room_4")   # in the room: no 어서
 BYES = ("event_bye", "event_group_bye_2", "event_group_bye_3", "event_group_bye_4")
 
 
@@ -40,12 +41,15 @@ def test_thousands_and_rules():
         for talk in ((True,) if "bye" in kind else (True, False)):
             for en, ko in g.lines(kind, talk):
                 assert not g.problems(ko, g.span(kind)), (kind, ko, g.problems(ko))
+                assert ko.count("연말") <= 1 and len(re.findall(r"바랍니다|기다리겠습니다", ko)) <= 1, ko
+                assert "들어오십시오" not in ko and "걸음으로 왕림" not in ko, ko
+                assert "보내 주신" not in ko and "편안한 시간" not in ko, ko
                 assert en and not re.search(r"[가-힣]", en), en
                 assert "고객님" not in ko and "찾아 주" not in ko and "이민석" not in ko, ko
 
 
 def test_welcome_first_then_intro_and_offer():
-    for kind, who in zip(WELCOMES, ("손님", "두 분", "세 분", "여러분")):
+    for kind, who in list(zip(WELCOMES, ("손님", "두 분", "세 분", "여러분"))) + list(zip(ROOMS, ("손님", "두 분", "세 분", "여러분"))):
         for talk in (True, False):
             for en, ko in g.lines(kind, talk):
                 assert who in ko and "루미" in ko, ko
@@ -54,7 +58,9 @@ def test_welcome_first_then_intro_and_offer():
                 intro = next(i for i, s in enumerate(ss) if "루미" in s)
                 assert intro >= 2 and re.search(r"연말|한 해|입주식|사무실|보금자리|왕림|축하|출발", " ".join(ss[:intro])), ko
                 assert g.asks(ko) if talk else not g.promises(ko), (talk, ko)
-            if kind != "event_welcome":
+            assert kind in WELCOMES or all("어서" not in ko for _, ko in g.lines(kind, talk))
+            assert g.sentences(g.lines(kind, talk)[0][1])[1].endswith(("감사합니다.", "감사드립니다.", "환영합니다."))
+            if kind not in ("event_welcome", "event_room"):
                 assert all("손님" not in ko for _, ko in g.lines(kind, talk))
 
 
@@ -71,8 +77,8 @@ def test_pick_swaps_while_on():
     try:
         rng = random.Random(3)
         g.EVENT_FORCE = True
-        for kind, ev in (("welcome", "event_welcome"), ("room", "event_welcome"), ("wave", "event_welcome"),
-                         ("waved", "event_welcome"), ("group_room_2", "event_group_2"), ("bye", "event_bye"),
+        for kind, ev in (("welcome", "event_welcome"), ("room", "event_room"), ("wave", "event_room"),
+                         ("waved", "event_waved"), ("group_room_2", "event_group_room_2"), ("bye", "event_bye"),
                          ("group_bye_4", "event_group_bye_4")):
             assert g.pick(kind, rng=rng) in g.lines(ev), kind
         assert g.pick("welcome", False, rng=rng) in g.lines("event_welcome", False)
@@ -97,3 +103,11 @@ def test_buttons_and_door_say_event_lines():
         assert wave_lines.room_line(rng)[1] in {k for _, k in g.lines("event_welcome")}
     finally:
         g.EVENT_FORCE = real
+
+
+def test_waved_thanks_the_wave():
+    for talk in (True, False):
+        lines = [ko for _, ko in g.lines("event_waved", talk)]
+        assert len(lines) >= 40 and all("인사해 주셔서" in ko or "손 흔들어 주셔서" in ko for ko in lines)
+        assert all("입주식" in ko or "사무실" in ko or "보금자리" in ko for ko in lines)
+        assert all("어서" not in ko and "루미" in ko for ko in lines)
