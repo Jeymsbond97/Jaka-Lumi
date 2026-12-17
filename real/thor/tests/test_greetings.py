@@ -110,7 +110,7 @@ def test_no_repeat_and_no_opener_back_to_back():
         said = [g.pick(kind, rng=rng) for _ in range(300)]
         assert all(said[i] not in said[max(0, i - g.RECENT):i] for i in range(len(said))), kind
         # two openers only now (owner, 2026-12-17: 어서 오세요 / 안녕하세요): the same may come twice running
-        assert len(set(said)) >= 240, kind          # repeats only 100 lines apart or more
+        assert len(set(said)) >= 200, kind          # repeats only 100 lines apart or more (the room banks are smaller since b7a3eb2)
 
 
 def test_full_four_part_welcomes_are_said_often():
