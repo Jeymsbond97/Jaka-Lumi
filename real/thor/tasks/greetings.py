@@ -410,6 +410,7 @@ def lines(kind, talk=True, period=None):
 
 _recent = collections.defaultdict(lambda: collections.deque(maxlen=RECENT))
 _parts = collections.deque(maxlen=PART_RECENT)        # the parts of the last lines, any kind
+_opens = collections.deque(maxlen=1)                  # the opener of the last line: never twice in a row
 
 
 def pick(kind, talk=True, period=None, rng=random):
@@ -421,7 +422,10 @@ def pick(kind, talk=True, period=None, rng=random):
     every = [c for c in every if c[2] == form]
     used = {p for ps in _parts for p in ps}
     fresh = [c for c in fresh if c[2] == form]
-    line, parts, _ = rng.choice([c for c in fresh if not used.intersection(c[1])] or fresh or every)
+    last_open = _opens[-1] if _opens else None
+    line, parts, _ = rng.choice([c for c in fresh if not used.intersection(c[1])] or
+                                [c for c in fresh if c[1][0] != last_open] or fresh or every)
+    _opens.append(parts[0])
     _recent[kind].append(line)
     _parts.append(set(parts))
     return line
