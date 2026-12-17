@@ -137,3 +137,26 @@ def _cross(kind, t, look=A):
     return g._door_staff([{"t": t, "cam": "torso", "track": {"look": look, "face": None}}], kind, t)
 
 
+def test_staff_on_the_event_day(door):
+    """On the 입주식 day guests come first: back in within minutes of going out is staff ("다녀오셨습니까?"), later a
+    guest again; going out as staff only after real come-and-go (out and back in before)."""
+    greetings.EVENT_FORCE = True
+    t = 10_000.0
+    assert _cross("in", t) is None                      # a guest comes in
+    assert _cross("out", t + 600) is None               # ... leaves after a visit: the guest goodbye
+    assert _cross("in", t + 1800) is None               # back 20 min later: a guest again (was "back")
+    assert _cross("out", t + 1900) is None              # 4 crossings, but never out and back within minutes
+    assert _cross("in", t + 1960) == "back"             # back within a minute: clearly staff
+    assert _cross("out", t + 2000) in ("out", "done")   # real come-and-go: the staff's goodbye
+    assert _cross("in", t + 3000, look=B) is None       # someone else: a guest
+
+
+def test_staff_on_other_days(door):
+    """Other days as before (owner, 2026-12-11): back within STAFF_BACK_S, or STAFF_CROSSINGS crossings."""
+    t = 10_000.0
+    assert _cross("in", t) is None
+    assert _cross("out", t + 600) is None
+    assert _cross("in", t + 1800) == "back"             # back 20 min later: staff
+    assert _cross("out", t + 1900) in ("out", "done")   # crossed twice already
+
+

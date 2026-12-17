@@ -142,6 +142,11 @@ DOOR_GATHER_S = 0.5          # s after the last of people coming in (leaving) to
 DOOR_GATHER_MAX_S = 2.0      # ... but never longer than this after the first of them
 STAFF_BACK_S = 4 * 3600.0    # s after going out within which someone coming in again is staff ("다녀오셨습니까?")
 STAFF_CROSSINGS = 2          # door crossings today from which someone is staff (owner, 2026-12-11)
+STAFF_BACK_EVENT_S = 300.0   # on an event day (greetings.event_on: the 입주식) the staff's "back" only within this of
+                             # going out (owner, 2026-12-17: guests' lines unless they clearly went out and came back
+                             # within minutes; most who cross are guests, and two guests in dark suits look alike)
+                             # their "out" as staff only once they came back so today (real come-and-go): a guest
+                             # leaving after a visit hears the guest goodbye
 DOOR_JOIN_S = 8.0            # s after the last of a group welcomed (seen off) that someone coming in (leaving) is one
                              # more of it: a short word without address; later a new guest (owner review, 2026-12-11)
 DOOR_UNSURE_S = 3.0          # s between two arrivals (leaves) from the two cameras within which their count is unsure:
@@ -944,15 +949,17 @@ class _DoorMemory:
         return max(hits, key=lambda h: (h[0][0] == "face", h[0][1]), default=(None, None))[1]
 
     def crossed(self, look, face, kind, now):
-        """They crossed (`kind` "in" / "out") at `now`: what was known of them before ({"n", "kind", "t"}, None for
-        someone not seen at the door today)."""
+        """They crossed (`kind` "in" / "out") at `now`: what was known of them before ({"n", "kind", "t", "backs": times
+        they came back in within STAFF_BACK_EVENT_S of going out}, None for someone not seen at the door today)."""
         p = self.find(look, face, now)
-        before = None if p is None else {"n": p["n"], "kind": p["kind"], "t": p["t"]}
+        before = None if p is None else {"n": p["n"], "kind": p["kind"], "t": p["t"], "backs": p["backs"]}
         if p is None:
-            p = {"who": reid.Person(look, face, now), "n": 0}
+            p = {"who": reid.Person(look, face, now), "n": 0, "backs": 0}
             self.people.append(p)
         else:
             p["who"].seen(look, face, now)
+            if kind == "in" and p["kind"] == "out" and now - p["t"] <= STAFF_BACK_EVENT_S:
+                p["backs"] += 1                  # out and back in within minutes (the staff on an event day)
         p.update(n=p["n"] + 1, kind=kind, t=now)
         return before
 
@@ -963,7 +970,10 @@ _door_memory = _DoorMemory()
 def _door_staff(events, kind, now):
     """The staff case (door_lines.staff_case) of `events` [event] crossing now when they all are staff, else None:
     staff is someone back within STAFF_BACK_S of going out, or who crossed the door STAFF_CROSSINGS times today
-    already (owner, 2026-12-11). Each crossing is remembered (_door_memory); someone without a look is a guest."""
+    already (owner, 2026-12-11). On an event day (the 입주식) guests come first (owner, 2026-12-17): back only within
+    STAFF_BACK_EVENT_S of going out, and going out as staff only after such a come-back today. Each crossing is remembered (_door_memory); someone without a look is a guest."""
+    from tasks import greetings
+    event = greetings.event_on(now)
     cases = []
     for e in events:
         k = e.get("track") or {}
@@ -971,8 +981,12 @@ def _door_staff(events, kind, now):
             cases.append(None)
             continue
         before = _door_memory.crossed(k.get("look"), k.get("face"), kind, now)
-        back = bool(before) and kind == "in" and before["kind"] == "out" and now - before["t"] <= STAFF_BACK_S
-        staff = bool(before) and (back or before["n"] >= STAFF_CROSSINGS)
+        back = bool(before) and kind == "in" and before["kind"] == "out" and \
+            now - before["t"] <= (STAFF_BACK_EVENT_S if event else STAFF_BACK_S)
+        if event:
+            staff = back or bool(before) and kind == "out" and before["backs"] > 0
+        else:
+            staff = bool(before) and (back or before["n"] >= STAFF_CROSSINGS)
         cases.append(door_lines.staff_case(kind, back, now) if staff else None)
     if cases and all(cases):
         return cases[0]
