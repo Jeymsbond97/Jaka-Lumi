@@ -58,7 +58,11 @@ JOKE_AFTER_S = 10.0          # s of waving before the first joke ...
 JOKE_EVERY_S = 12.0          # ... and between jokes
 WAIST_MIN_DEG = 10.0         # deg; a person nearer the front than this: only the head turns
 WAIST_MAX_DEG = 30.0         # deg from the front the waist turns to a waving person at most, the head covers the rest
-                             # (owner: it faces the front, a little toward them is fine); estimate
+                             # (owner: it faces the front, a little toward them is fine); estimate. Off the charger
+                             # only: resting toward the door it turns from that rest to WAIST_LEFT_DEG (_waist_span)
+WAIST_LEFT_DEG = 120.0       # deg from the front the waist turns left to people at most when it rests toward the door
+                             # (owner, 2026-12-17: nothing is in the way on the left; as fetch.WAIST_SCAN_MAX, the body
+                             # allows 168); every turn still checked by fetch._waist_to
 WAIST_FOLLOW_DEG = 20.0      # deg the waving person may move off the waist's front before it turns to them again ...
 FOLLOW_EVERY_S = 3.0         # ... at most this often (between swings)
 WAIST_PARTS = (1.0, 0.75, 0.5, 0.25)   # a blocked waist turn is tried again this much of the way (beside a wall)
@@ -1072,16 +1076,20 @@ def _settle():
 
 def _face(bearing):
     """Waist turned to the person (they face each other), the head staying on them; only the head when they are
-    nearly in front. The waist stays within WAIST_MAX_DEG of the front; a turn whose sweep is not clear is tried part
-    of the way (WAIST_PARTS); the head covers the rest."""
+    nearly in front. The waist stays within _waist_span (on the charger never right of its rest toward the door); a turn
+    whose sweep is not clear is tried part of the way (WAIST_PARTS); the head covers the rest."""
     from tasks import fetch
     fetch._stop.clear()                  # no task runs: an old stop must not end this turn
     tried = set()
+    lo, hi = _waist_span()
+    now = fetch._waist_turn()
     for part in WAIST_PARTS:
         if abs(bearing * part) < WAIST_MIN_DEG:
             break
-        want = round(max(-WAIST_MAX_DEG, min(WAIST_MAX_DEG, fetch._waist_turn() + bearing * part)), 1)
-        if want in tried:                # cut to WAIST_MAX_DEG like a longer part before it
+        want = round(max(lo, min(hi, now + bearing * part)), 1)
+        if abs(want - now) < 1.0:        # at the limit already: only the head turns
+            break
+        if want in tried:                # cut to the limit like a longer part before it
             continue
         tried.add(want)
         if fetch._waist_to(want, in_place=True, look=bearing):

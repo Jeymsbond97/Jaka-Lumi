@@ -1602,7 +1602,10 @@ class Lumi:
             self.look_toward(angle)
             return 0.0
         w = waist_turned()
-        want = max(-LOOK_WAIST_MAX, min(LOOK_WAIST_MAX, w + angle))
+        right = -LOOK_WAIST_MAX                            # on the charger never right of the door rest (owner,
+        if on_charger() and wave_greet.door_waist() is not None:   # 2026-12-17): the head looks on from there
+            right = max(right, home_waist())
+        want = max(right, min(LOOK_WAIST_MAX, w + angle))
         log(f"  look me: {angle:+.0f} deg is past the head: waist to {want:+.0f} deg")
         try:
             fetch._waist_to(want, in_place=True, look=angle)
