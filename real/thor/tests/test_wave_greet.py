@@ -25,6 +25,13 @@ waver = {"w": None}                                 # (bearing, distance, look, 
 A, B = [1.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 1.0]   # clothes signatures (vision/reid.py) of two people
 
 
+def is_intro(line):
+    """`line` is an introduction (wave_lines.intro_line): an INTRO line, with "안녕하세요." / "Hello." put first
+    when it has none (c6ef6c9)."""
+    lines = sum(g.wave_lines.INTRO, ())
+    return line in lines or any(line == f"{h} {l}" for h in ("안녕하세요.", "Hello.") for l in lines)
+
+
 def W(bearing, look=A):
     return (bearing, 2.0, look, None)
 plan_error = {"e": None}
@@ -106,7 +113,7 @@ fresh()
 waver["w"] = W(30.0)
 run(100.0, 100.0)
 assert done == ["head +30", "up route"] + ["swing"] * g.GREET_SWINGS + ["waist +30 look 30.0"], done
-assert len(said) == 1 and said[0] in sum(g.wave_lines.INTRO, ()), said        # someone new: Lumi introduces itself
+assert len(said) == 1 and is_intro(said[0]), said        # someone new: Lumi introduces itself
 assert g.busy()
 
 # they keep waving: swings, and a joke after GENTLE_AFTER_S, then not again before GENTLE_EVERY_S
@@ -882,7 +889,7 @@ for home in (True, False):
     waver["w"] = W(30.0)
     run(6300.0, 6300.0 + g.GENTLE_AFTER_S + 1)        # greeted with the arm going up; they wave on: no joke
     assert done[:2] == ["head +30", "up route"], done
-    assert (len(said) == 1 and said[0] in sum(g.wave_lines.INTRO, ())) if home else said == [], (home, said)
+    assert (len(said) == 1 and is_intro(said[0])) if home else said == [], (home, said)
     waver["w"] = None
     run(6312.0, 6312.0 + g.NEW_WAVE_S)
     waver["w"] = W(30.0)                            # the hand still up, they wave anew: a hello again
@@ -951,7 +958,7 @@ waver["w"] = None
 run(607.5, 607.0 + g.NEW_WAVE_S + 1)
 waver["w"] = W(0.0, B)
 run(614.0, 614.0)
-assert [l in sum(g.wave_lines.INTRO, ()) for l in said] == [True, False, True], said
+assert [is_intro(l) for l in said] == [True, False, True], said
 assert said[1] in sum(g.wave_lines.GREET, ()), said
 for k in g._met.known:
     k.last_seen -= g.GONE_S + 1                     # both left the view
@@ -959,7 +966,7 @@ waver["w"] = None
 run(614.5, 614.0 + g.NEW_WAVE_S + 1)
 waver["w"] = W(0.0)
 run(621.0, 621.0)
-assert said[-1] in sum(g.wave_lines.INTRO, ()), said
+assert is_intro(said[-1]), said
 
 # a drive's wave for people passing (Wave on): only with the hand up, a new person PASSER_MIN_M..PASSER_M away,
 # nobody by the arm; each person once (_mark_passed after the swings, owner 2026-11-16)
@@ -1462,7 +1469,7 @@ assert "swing" not in done and len(said) == 1 + len(words), (done, said)
 waver["w"] = W(5.0)                                 # 4. waving again after NEW_WAVE_S: a hello again, swings again
 done.clear()
 run(7030.0 + g.NEW_WAVE_S + 0.5, 7030.0 + g.NEW_WAVE_S + 1.5)
-assert said[-1] in greets and said[-1].startswith("안녕하세요") and len(said) == 2 + len(words), said
+assert (said[-1] in greets or is_intro(said[-1])) and said[-1].startswith("안녕하세요") and len(said) == 2 + len(words), said
 assert "swing" in done, done
 waver["w"] = None
 g._home, g._talk, g._rest, g._say = real_home5, real_talk5, real_rest5, fake_say5
