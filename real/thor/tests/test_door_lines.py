@@ -8,6 +8,9 @@ import random
 import re
 
 from tasks import door_lines as dl
+from tasks import greetings as _greetings  # noqa: E402
+
+_greetings.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_event.py)
 
 POLITE_END = re.compile(r"(니다|니까|시오)(, [^,.?!]+)?[.?!]$")   # the sentence's own 합쇼체 (one register)
 CASUAL = ("당신", "너는", "너의", "해라", "하자", "했어", "할게", "이야.", "거야", "인데.", "고마워", "미안해", "안녕.",

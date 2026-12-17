@@ -14,6 +14,9 @@ from tests import no_robot                           # noqa: F401  any connectio
 from api import server
 from manipulation import wave
 from tasks import hello_lines as h
+from tasks import greetings as _greetings  # noqa: E402
+
+_greetings.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_event.py)
 from tests.test_wave_bye import CASUAL_END, POLITE_END, TIME_WORDS, sentences
 
 

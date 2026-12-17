@@ -11,6 +11,9 @@ import no_robot                                     # noqa: F401  any connection
 from manipulation import arm_route, wave
 from robot import head, motion
 from tasks import fetch, wave_greet as g
+from tasks import greetings
+
+greetings.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_event.py)
 from vision import waving
 
 g.KEEP_ALIVE = True                                 # keep alive is checked as built; off is checked where it is due

@@ -27,8 +27,10 @@ PART_RECENT lines said by any kind.
 """
 import collections
 import itertools
+import pathlib
 import random
 import re
+import time
 
 SYLLABLES_PER_S = 4.3        # Korean syllables a second of the voice (Supertonic F1, speed 0.92, measured 2026-12-15:
                              # 3.9-4.3 over 4 welcomes, sentence gaps counted apart)
@@ -372,7 +374,131 @@ def _forms(kind, talk, period):
     raise KeyError(kind)
 
 
+# ---------- an event: 쿳션's 입주식 (owner, 2026-12-17) ----------
+# While an event is on, every welcome, hello, wave reply and goodbye is said from its own bank (pick swaps the kind):
+# a host's welcome first (thanks for coming in the busy year-end, welcome to the new office and the ceremony), then who
+# Lumi is and an offer; the goodbye thanks for the congratulations and wishes a good year-end and new year. On from EVENT["from"] to EVENT["until"] (KST dates), unless
+# EVENT_OFF exists (touch data/event_off to turn it off at once, no restart) or EVENT_FORCE says otherwise (tests).
+EVENT = {"name": "입주식", "from": "2026-12-17", "until": "2026-12-31"}
+EVENT_OFF = pathlib.Path(__file__).resolve().parents[1] / "data" / "event_off"
+EVENT_FORCE = None           # True / False: on / off whatever the date (tests); None: by the dates and EVENT_OFF
+EVENT_S = (7.5, 13.0)        # s an event welcome runs (owner: 8-12 s; the host's welcome comes first, so a little more)
+EVENT_BYE_S = (6.0, 12.0)
+KST_S = 9 * 3600
+
+
+def event_on(now=None):
+    """The event bank is used now: EVENT_FORCE, else EVENT's KST dates and no EVENT_OFF file."""
+    if EVENT_FORCE is not None:
+        return EVENT_FORCE
+    day = time.strftime("%Y-%m-%d", time.gmtime((time.time() if now is None else now) + KST_S))
+    return EVENT["from"] <= day <= EVENT["until"] and not EVENT_OFF.exists()
+
+
+def event_fact(now=None):
+    """What the talk's model is told while the event is on ("" when off): today is the 입주식, nothing invented."""
+    if not event_on(now):
+        return ""
+    return ("\n(Today is Cutshion's move-in ceremony, 입주식: Cutshion recently bought this office and moved in, and "
+            "guests have come to celebrate. Welcome and thank them warmly when it fits. You do not know the programme, "
+            "the times, the food or who is coming: never guess them; say a staff member will help.)\n")
+
+
+OPEN_EVENT = OPEN_DOOR
+THANKS_EVENT = [
+    ("Thank you for coming in this busy year-end.", "바쁘신 연말에 와 주셔서 감사합니다."),
+    ("Thank you for making the trip at the year-end.", "연말에 귀한 걸음 해 주셔서 감사합니다."),
+    ("Thank you for honouring us with your visit on such a busy day.", "바쁘신 중에 왕림해 주셔서 감사합니다."),
+    ("Thank you for coming to celebrate with us.", "이렇게 축하하러 와 주셔서 감사합니다."),
+    ("Thank you sincerely for coming in this busy year-end.", "바쁘신 연말에 와 주셔서 진심으로 감사드립니다."),
+    ("Thank you for coming despite the busy end of the year.", "한 해를 마무리하는 바쁜 때에 와 주셔서 감사합니다."),
+    ("Thank you for honouring us with your visit.", "귀한 걸음으로 왕림해 주셔서 감사합니다."),
+]
+WELCOME_EVENT = [
+    ("Welcome to Cutshion's move-in ceremony.", "쿳션 입주식에 오신 것을 환영합니다."),
+    ("Welcome to Cutshion's new office.", "쿳션의 새 사무실에 오신 것을 환영합니다."),
+    ("A warm welcome to our move-in ceremony.", "저희 입주식에 오신 것을 진심으로 환영합니다."),
+    ("Welcome to the new home of Cutshion.", "쿳션의 새 보금자리에 오신 것을 환영합니다."),
+]
+THANKS_WELCOME_EVENT = [   # the thanks and the event in one sentence
+    ("Thank you for coming to Cutshion's move-in ceremony in this busy year-end.", "바쁘신 연말에 쿳션 입주식에 와 주셔서 감사합니다."),
+    ("Thank you for honouring our move-in ceremony on such a busy day.", "바쁘신 중에도 저희 입주식에 왕림해 주셔서 감사합니다."),
+    ("Thank you for coming all the way to Cutshion's new office at the year-end.", "연말에 쿳션의 새 사무실까지 와 주셔서 감사합니다."),
+    ("Thank you for coming to celebrate Cutshion's new start.", "쿳션의 새 출발을 축하하러 와 주셔서 감사합니다."),
+    ("Thank you for gracing our move-in ceremony.", "귀한 걸음으로 저희 입주식을 빛내 주셔서 감사합니다."),
+]
+INTRO_EVENT = [(e, k) for e, k in INTRO if syllables(k) <= 14] + [
+    ("I'm Lumi, Cutshion's robot, welcoming everyone today.", "저는 오늘 오시는 분들을 맞이하는 로봇 루미입니다."),
+]
+OFFER_EVENT = [o for o in OFFER if syllables(o[1]) <= 14] + [
+    ("Please look around at your ease, and ask me anything.", "편히 둘러보시고, 궁금하신 점은 언제든 물어보십시오."),
+]
+QUIET_EVENT = [
+    ("I hope you have a lovely time today.", "오늘 즐거운 시간 보내시길 바랍니다."),
+    ("Please look around at your ease.", "편히 둘러보십시오."),
+    ("Have a pleasant time with us today.", "오늘 함께 편안한 시간 보내십시오."),
+]
+OPEN_EVENT_GROUP = OPEN_GROUP
+THANKS_EVENT_GROUP = [
+    ("Thank you for coming together in this busy year-end.", "바쁘신 연말에 함께 와 주셔서 감사합니다."),
+    ("Thank you for coming to celebrate with us.", "이렇게 축하하러 와 주셔서 감사합니다."),
+    ("Thank you for honouring us with your visit.", "귀한 걸음으로 왕림해 주셔서 감사합니다."),
+    ("Thank you all for coming at the year-end.", "연말에 모두 와 주셔서 감사합니다."),
+]
+THANKS_EVENT_BYE = [
+    ("Thank you for coming to our move-in ceremony today.", "오늘 입주식에 와 주셔서 감사합니다."),
+    ("Thank you for coming to celebrate in this busy year-end.", "바쁘신 연말에 축하하러 와 주셔서 감사합니다."),
+    ("Thank you for honouring the day with your presence.", "귀한 걸음으로 자리를 빛내 주셔서 감사합니다."),
+    ("Thank you sincerely for celebrating with us today.", "오늘 함께 축하해 주셔서 진심으로 감사드립니다."),
+    ("We will not forget your congratulations and support.", "보내 주신 축하와 응원 잊지 않겠습니다."),
+    ("Your congratulations gave us great strength today.", "오늘 보내 주신 축하가 저희에게 큰 힘이 되었습니다."),
+]
+WISH_EVENT_BYE = [
+    ("Wrap up the year well, and happy new year.", "연말 잘 마무리하시고 새해 복 많이 받으십시오."),
+    ("I hope you round off the year well.", "올 한 해 잘 마무리하시길 바랍니다."),
+    ("Happy new year to you.", "새해 복 많이 받으십시오."),
+    ("Have a warm year-end.", "따뜻한 연말 보내십시오."),
+    ("I wish you health and all the best in the new year.", "새해에도 건강하시고 좋은 일만 가득하시길 바랍니다."),
+]
+AGAIN_EVENT_BYE = AGAIN_BYE + [("We look forward to seeing you again at our new office.",
+                                "새 사무실에서 또 뵙기를 기다리겠습니다.")]
+EVENT_KIND = {"welcome": "event_welcome", "room": "event_welcome", "wave": "event_welcome",
+              "waved": "event_welcome", "bye": "event_bye",
+              **{f"group_{n}": f"event_group_{n}" for n in (2, 3, 4)},
+              **{f"group_room_{n}": f"event_group_{n}" for n in (2, 3, 4)},
+              **{f"group_bye_{n}": f"event_group_bye_{n}" for n in (2, 3, 4)}}
+
+
+def _event_forms(kind, talk):
+    offer = OFFER_EVENT if talk else QUIET_EVENT
+    intro = INTRO_EVENT if talk else [i for i in INTRO_EVENT if not OFFERS.search(i[1])]
+    if kind == "event_welcome":
+        addressed = [(f"Dear guest, {e[:1].lower() + e[1:]}", f"손님, {k}") for e, k in THANKS_EVENT]
+        return [[OPEN_EVENT, THANKS_EVENT, intro, offer], [OPEN_EVENT, WELCOME_EVENT, intro, offer],
+                [OPEN_EVENT, THANKS_WELCOME_EVENT, intro, offer], [addressed, WELCOME_EVENT, intro, offer]]
+    if kind.startswith("event_group_bye_"):
+        n = int(kind.rsplit("_", 1)[1])
+        thanks = THANKS_EVENT_BYE
+        addressed = _fill([(f"{{who}}, {e[:1].lower() + e[1:]}", f"{{who}}, {k}") for e, k in thanks], n)
+        return [[_fill(FAREWELL_GROUP, n), thanks, WISH_EVENT_BYE], [_fill(FAREWELL_GROUP, n), thanks, WISH_EVENT_BYE,
+                                                                     AGAIN_EVENT_BYE],
+                [addressed, WISH_EVENT_BYE, FAREWELL_END]]
+    if kind.startswith("event_group_"):
+        n = int(kind.rsplit("_", 1)[1])
+        opens = _fill(OPEN_EVENT_GROUP, n)
+        thanks = [t for t in THANKS_EVENT_GROUP if n > 2 or "모두" not in t[1]]
+        return [[opens, thanks, intro, offer], [opens, WELCOME_EVENT, intro, offer],
+                [opens, THANKS_WELCOME_EVENT, intro, offer]]
+    if kind == "event_bye":
+        addressed = [(f"Dear guest, {e[:1].lower() + e[1:]}", f"손님, {k}") for e, k in THANKS_EVENT_BYE]
+        return [[FAREWELL, THANKS_EVENT_BYE, WISH_EVENT_BYE], [FAREWELL, THANKS_EVENT_BYE, WISH_EVENT_BYE, AGAIN_EVENT_BYE],
+                [addressed, WISH_EVENT_BYE, FAREWELL_END], [addressed, WISH_EVENT_BYE, AGAIN_EVENT_BYE, FAREWELL_END]]
+    raise KeyError(kind)
+
+
 def span(kind):
+    if kind.startswith("event"):
+        return EVENT_BYE_S if "bye" in kind else EVENT_S
     return BYE_S if "bye" in kind else GROUP_S if kind.startswith("group") else WELCOME_S
 
 
@@ -386,7 +512,8 @@ def bank(kind, talk=True, period=None):
     key = (kind, talk, period)
     if key not in _banks:
         out, seen, lo, hi = [], set(), *span(kind)
-        for i, form in enumerate(_forms(kind, talk, period)):
+        forms = _event_forms(kind, talk) if kind.startswith("event") else _forms(kind, talk, period)
+        for i, form in enumerate(forms):
             for parts in itertools.product(*form):
                 syl = sum(syllables(p[1]) for p in parts) / SYLLABLES_PER_S + PAUSE_S * (len(parts) - 1)
                 if not lo - 1 <= syl <= hi + 1:   # far too short or long: not worth the rules
@@ -416,6 +543,8 @@ _opens = collections.deque(maxlen=1)                  # the opener of the last l
 def pick(kind, talk=True, period=None, rng=random):
     """One (English, Korean) line of `kind`: none of the last RECENT of that kind, no part (the opener first) of the
     last PART_RECENT lines said. Each form of the kind (with or without the thanks, fused or not) is as likely."""
+    if kind in EVENT_KIND and event_on():   # the event's own lines while it is on (owner, 2026-12-17)
+        kind, period = EVENT_KIND[kind], None
     every = bank(kind, talk, period)
     fresh = [c for c in every if c[0] not in _recent[kind]] or every
     form = rng.choice(sorted({c[2] for c in fresh}))   # each form as often (the long, full ones too), then a line
@@ -431,6 +560,8 @@ def pick(kind, talk=True, period=None, rng=random):
     return line
 
 
+EVENT_KINDS = ("event_welcome", "event_group_2", "event_group_3", "event_group_4", "event_bye", "event_group_bye_2",
+               "event_group_bye_3", "event_group_bye_4")
 KINDS = ("welcome", "room", "wave", "waved", "group_2", "group_3", "group_4", "group_room_2", "group_room_4", "bye",
          "group_bye_2", "group_bye_3", "group_bye_4")
 

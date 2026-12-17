@@ -15,6 +15,9 @@ from api import server
 from manipulation import wave
 from robot import motion
 from tasks import bye_lines as b
+from tasks import greetings as _greetings  # noqa: E402
+
+_greetings.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_event.py)
 
 POLITE_END = re.compile(r"(?:니다|니까|시오|님)$")   # 합쇼체, or ending on the address (손님)
 CASUAL_END = re.compile(r"(?:야|해|어|아|지|냐|니|자|라|다|요)$")   # 반말, 해라체 ("좋다", "가자"), 해요체 too

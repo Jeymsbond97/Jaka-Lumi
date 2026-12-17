@@ -9,6 +9,8 @@ import re
 
 from tasks import greetings as g
 
+g.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_event.py)
+
 WELCOMES = ("welcome", "room", "wave", "waved")
 GROUPS = {"group_2": "두 분", "group_3": "세 분", "group_4": "여러분", "group_room_2": "두 분",
           "group_room_4": "여러분"}

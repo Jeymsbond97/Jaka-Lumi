@@ -6,6 +6,9 @@ import re
 import time
 
 from tasks import wave_lines as w
+from tasks import greetings as _greetings  # noqa: E402
+
+_greetings.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_event.py)
 
 BANKS = ("INTRO", "GREET", "LONG", "ROOM", "ROOM_QUIET", "BYE", "ASKED", "STOPPED")
 POLITE_END = re.compile(r"(?:니다|니까|시오|님|여러분)$")   # 합쇼체 only (owner, 2026-12-11), or an address
