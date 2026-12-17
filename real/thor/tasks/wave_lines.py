@@ -234,7 +234,7 @@ _gentle_last = collections.deque(maxlen=RECENT)
 def gentle_line(rng=random, talk=True):
     """A gentle word for someone who goes on waving: from the event bank while the 입주식 is on, never one of the last
     RECENT (so never the same twice in a row); `talk` off (only Welcome): one that offers and asks nothing."""
-    bank = GENTLE_EVENT if greetings.event_on() else GENTLE
+    bank = GENTLE   # people waving are in the room, mostly the staff: no event thanks (owner, 2026-12-17)
     if not talk:
         bank = [p for p in bank if not door_lines.promises(p[1])]
     pair = rng.choice([p for p in bank if p not in _gentle_last] or [p for p in bank if p != _gentle_last[-1]])

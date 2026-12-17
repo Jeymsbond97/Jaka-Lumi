@@ -87,7 +87,7 @@ def test_gentle_lines():
     for event in (False, True):
         _greetings.EVENT_FORCE = event
         got = [w.gentle_line(rng) for _ in range(300)]
-        assert all(a != b for a, b in zip(got, got[1:])) and set(got) <= set(w.GENTLE_EVENT if event else w.GENTLE)
+        assert all(a != b for a, b in zip(got, got[1:])) and set(got) <= set(w.GENTLE)   # wavers are in the room: everyday words (owner, 2026-12-17)
         quiet = [w.gentle_line(rng, talk=False)[1] for _ in range(100)]
         assert not any(w.door_lines.promises(k) for k in quiet), quiet
     _greetings.EVENT_FORCE = False

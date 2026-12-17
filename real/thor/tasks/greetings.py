@@ -543,10 +543,10 @@ WISH_EVENT_BYE = [
 ]
 AGAIN_EVENT_BYE = AGAIN_BYE + [("We look forward to seeing you again at our new office.",
                                 "새 사무실에서 또 뵙기를 기다리겠습니다.")]
-EVENT_KIND = {"welcome": "event_welcome", "room": "event_room", "wave": "event_room", "roam": "event_roam",
-              "waved": "event_waved", "bye": "event_bye",
+# The event lines only for those who come in from outside through the door and for goodbyes: people already in the
+# room (room hello, wave, waved, looking around), mostly the staff, get the everyday lines (owner, 2026-12-17).
+EVENT_KIND = {"welcome": "event_welcome", "bye": "event_bye",
               **{f"group_{n}": f"event_group_{n}" for n in (2, 3, 4)},
-              **{f"group_room_{n}": f"event_group_room_{n}" for n in (2, 3, 4)},
               **{f"group_bye_{n}": f"event_group_bye_{n}" for n in (2, 3, 4)}}
 
 

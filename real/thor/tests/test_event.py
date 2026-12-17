@@ -77,10 +77,14 @@ def test_pick_swaps_while_on():
     try:
         rng = random.Random(3)
         g.EVENT_FORCE = True
-        for kind, ev in (("welcome", "event_welcome"), ("room", "event_room"), ("wave", "event_room"),
-                         ("waved", "event_waved"), ("group_room_2", "event_group_room_2"), ("bye", "event_bye"),
+        for kind, ev in (("welcome", "event_welcome"), ("group_2", "event_group_2"), ("bye", "event_bye"),
                          ("group_bye_4", "event_group_bye_4")):
             assert g.pick(kind, rng=rng) in g.lines(ev), kind
+        # people already in the room, mostly the staff, get the everyday lines, no event thanks (owner, 2026-12-17)
+        for kind in ("room", "wave", "waved", "roam", "group_room_2"):
+            for _ in range(30):
+                line = g.pick(kind, rng=rng)
+                assert line in g.lines(kind) and "입주식" not in line[1] and "새 사무실" not in line[1], (kind, line)
         assert g.pick("welcome", False, rng=rng) in g.lines("event_welcome", False)
         assert "입주식" in g.event_fact() and "never guess" in g.event_fact()
         g.EVENT_FORCE = False
@@ -95,12 +99,12 @@ def test_buttons_and_door_say_event_lines():
     try:
         g.EVENT_FORCE = True
         rng = random.Random(4)
-        assert hello_lines.line(rng)[1] in {k for _, k in g.lines("event_room")}
-        assert hello_lines.line(rng, people=3)[1] in {k for _, k in g.lines("event_group_3")}
+        assert "입주식" not in hello_lines.line(rng)[1]          # a hello in the room: everyday (owner, 2026-12-17)
+        assert "입주식" not in hello_lines.line(rng, people=3)[1]
         assert bye_lines.line(rng)[1] in {k for _, k in g.lines("event_bye")}
         assert door_lines.welcome(1, rng=rng)[1] in {k for _, k in g.lines("event_welcome")}
         assert door_lines.goodbye(2, rng=rng)[1] in {k for _, k in g.lines("event_group_bye_2")}
-        assert wave_lines.room_line(rng)[1] in {k for _, k in g.lines("event_room")}
+        assert "입주식" not in wave_lines.room_line(rng)[1]
     finally:
         g.EVENT_FORCE = real
 
