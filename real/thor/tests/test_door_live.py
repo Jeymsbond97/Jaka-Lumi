@@ -106,6 +106,33 @@ def test_door_voice_while_the_greeter_is_held_up(door, monkeypatch):
     assert len(door) == 1 and door[0] in [ko for _, ko in dl.SINGLE_BYE], door
 
 
+def test_more_of_a_group_hears_a_whole_line(door):
+    """One more coming in just after a welcome: a whole welcome, never a short word (live: '진심으로 환영합니다.'); two
+    more: the group's line."""
+    short = {ko for _, ko in dl.NEUTRAL_SHORT}
+    for _ in range(20):
+        one = dl.welcome(1, more=True)[1]
+        assert one not in short and one in {ko for _, ko in dl.SINGLE_WELCOME + [x for v in dl.TIMED_WELCOME.values()
+                                                                                for x in v]}, one
+        assert dl.welcome(2, more=True)[1] in {ko for _, ko in dl.GROUP_WELCOME[2]}
+        assert dl.goodbye(1, more=True)[1] in {ko for _, ko in dl.SINGLE_BYE}
+    greetings.EVENT_FORCE = True
+    for _ in range(20):
+        line = dl.welcome(2, more=True)[1]
+        assert line not in short and dl.syllables(line) >= 15 and ("두 분" in line or "여러분" in line), line
+
+
+def test_more_of_a_group_at_the_door(door, monkeypatch):
+    """Two come in 3 s after a welcome (live 11:02:22): their group line, not the fragment."""
+    monkeypatch.setattr(g, "_talk", lambda: True)
+    monkeypatch.setattr(g, "_lang", lambda: 1)
+    g._door_said["in"] = 999.0
+    ins = [{"kind": "in", "t": 1002.0, "bearing": 22.0, "d": 2.2, "spot": None, "cam": "torso", "said": False},
+           {"kind": "in", "t": 1002.5, "bearing": 32.0, "d": 2.1, "spot": None, "cam": "torso", "said": False}]
+    g._door_welcome(ins, 1004.0)
+    assert len(door) == 1 and door[0] in {ko for _, ko in dl.GROUP_WELCOME[2]}, door
+
+
 def _cross(kind, t, look=A):
     return g._door_staff([{"t": t, "cam": "torso", "track": {"look": look, "face": None}}], kind, t)
 

@@ -95,11 +95,11 @@ def test_group_one_line_by_number():
 
 
 def test_unsure_count_names_nobody():
-    """Two cameras within 3 s, or one more just after a welcome: no address, no number (owner review)."""
+    """Two cameras within 3 s: no address, no number (owner review). One more just after a welcome hears a whole
+    line of their own (owner, 2026-12-17: no fragments), tests/test_door_live.py."""
     rng = random.Random(6)
     for _ in range(100):
-        for en, ko in (dl.welcome(2, sure=False, rng=rng), dl.welcome(3, more=True, rng=rng),
-                       dl.goodbye(2, sure=False, rng=rng), dl.goodbye(1, more=True, rng=rng)):
+        for en, ko in (dl.welcome(2, sure=False, rng=rng), dl.goodbye(2, sure=False, rng=rng)):
             assert not re.search(r"(^|, |\. )손님|손님,|두 분|세 분|여러분", ko), ko
 
 

@@ -136,7 +136,7 @@ NEUTRAL_GREET = [
     ("Hello, thank you for visiting.", "안녕하십니까, 방문해 주셔서 감사합니다."),
     ("Welcome, thank you for coming.", "어서 오십시오, 와 주셔서 감사합니다."),
 ]
-NEUTRAL_SHORT = [   # one more coming in just after a welcome (a late one of a group): a short word, no address
+NEUTRAL_SHORT = [   # short words without address; no longer said at the door (owner, 2026-12-17: fragments)
     ("Welcome, you are most welcome.", "어서 오십시오, 환영합니다."),
     ("Welcome.", "어서 오십시오."),
     ("Welcome, please come in.", "어서 들어오십시오."),
@@ -529,10 +529,10 @@ def staff_line(case, rng=random):
 
 def welcome(n, more=False, now=None, rng=random, talk=True, sure=True):
     """What to say for `n` people who came in at once: one, the whole welcome; a group, ONE shared line by n. `more`
-    (more of a group just welcomed) or not `sure` of the count: no address and no number (owner review, 2026-12-11).
-    `talk` off: nothing that promises help or asks anything."""
-    if more:
-        return neutral_welcome(rng, talk, short=True)
+    (more of a group just welcomed): their own whole welcome all the same, never a short word (owner, 2026-12-17:
+    "진심으로 환영합니다." alone is a fragment; every welcome a full, connected line). Not `sure` of the count: a whole
+    welcome without address or number (owner review, 2026-12-11). `talk` off: nothing that promises help or asks
+    anything."""
     if not sure:
         return neutral_welcome(rng, talk)
     if n <= 1:
@@ -541,9 +541,10 @@ def welcome(n, more=False, now=None, rng=random, talk=True, sure=True):
 
 
 def goodbye(n, more=False, rng=random, sure=True):
-    """What to say for `n` people who left at once: one, the whole goodbye; a group, ONE shared line by n; `more` or
-    not `sure` of the count: a goodbye without address or number."""
-    if more or not sure:
+    """What to say for `n` people who left at once: one, the whole goodbye; a group, ONE shared line by n, also when
+    they are `more` of a group just seen off (owner, 2026-12-17: whole lines only); not `sure` of the count: a goodbye
+    without address or number."""
+    if not sure:
         return neutral_bye(rng)
     if n <= 1:
         return single_bye(rng)

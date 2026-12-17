@@ -649,7 +649,7 @@ run(6040.5, 6043.0)
 assert len(said) == 1 and said[0] in [ko for _, ko in dl.GROUP_WELCOME[3]], said
 assert done[0] == "head -20" and done.count("swing") == g.IDLE_SWINGS, done
 # one more comes in while Lumi still speaks, within DOOR_JOIN_S of the group's last: nothing cuts the sentence; after
-# it, a short welcome without address or number (they are of the group)
+# it, their own whole welcome (owner, 2026-12-17: never a short fragment)
 done.clear()
 said.clear()
 g._speaking.acquire()                                                   # a sentence is being said
@@ -659,7 +659,7 @@ assert said == [], said
 g._speaking.release()
 g._spoke["end"] = 6060.0
 run(6060.5, 6062.0)
-assert len(said) == 1 and said[0] in [ko for _, ko in dl.NEUTRAL_SHORT], said
+assert len(said) == 1 and said[0] in WELCOMES_KO, said
 # a late joiner more than DOOR_JOIN_S after the group is a new guest of their own (owner review, 2026-12-11)
 said.clear()
 g._door_note("in", 6045.0 + g.DOOR_JOIN_S + 1.0, -15.0, 2.5)
@@ -716,9 +716,9 @@ arrive("out", 6060.0, -25.0, 3.0)
 run(6060.5, 6062.0)
 assert len(said) == 1 and "swing" not in done, (said, done)
 g._someone_within = lambda m: False
-g._door_note("out", 6063.0, -25.0, 3.0)                                 # the next one right behind: a goodbye
-run(6063.5, 6065.0)                                                     # without address or number (a group)
-assert len(said) == 2 and said[1] in [ko for _, ko in dl.NEUTRAL_BYE], (said, done)
+g._door_note("out", 6063.0, -25.0, 3.0)                                 # the next one right behind: their own
+run(6063.5, 6065.0)                                                     # whole goodbye (owner, 2026-12-17)
+assert len(said) == 2 and said[1] in DOOR_BYES, (said, done)
 arrive("out", 6080.0, -25.0, 3.0)          # nobody could say it in time: nothing
 done.clear()
 said.clear()
