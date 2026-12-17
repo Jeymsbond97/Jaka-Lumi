@@ -34,6 +34,13 @@ FOREARM_UP_DEG = 40.0        # deg the forearm points up from level at least (re
                              # the hands, pointing 22-27; most hands at the head 30-50)
 AT_HEAD = 0.3                # shoulder widths: a palm this near the face or ears is at the head (scratching, a phone,
                              # glasses, hair; recorded 0.07-0.32), not waving (recorded waves 0.36 and more)
+MIN_SHOULDER_PX = 14         # px (full size) between the shoulder keypoints at least: narrower is no person facing
+                             # Lumi within GREET_M (a front at 5 m is ~44 px), but the pose net's "person" on a thing
+                             # (live, 2026-12-17: the leaflet rack by the door, 2-9 px at 4.7 m, greeted again and
+                             # again)
+FLOW_MIN_PX = 0.4            # px per frame (half size) of hand flow that counts as a swing at least, however small the
+                             # person: below it is the camera's noise (the rack's +-0.1 px flipped "waving"; a wave at
+                             # 5 m moves the hand ~3 px a frame)
 TRACK_PX = 120               # px (full size); a person's shoulder centre moves less than this between frames
 LOST_S = 1.0                 # s a person may be unseen before their history is dropped
 
@@ -106,8 +113,9 @@ class Watcher:
                 tr = {"flows": []}
                 self.tracks.append(tr)
             tr["at"], tr["seen"] = at, t
-            hand = _hand(p["kp"])
-            swing_px = FLOW_PX * min(1.0, np.hypot(ls[0] - rs[0], ls[1] - rs[1]) / FLOW_SHOULDER_PX)
+            shoulders = np.hypot(ls[0] - rs[0], ls[1] - rs[1])
+            hand = _hand(p["kp"]) if shoulders >= MIN_SHOULDER_PX else None
+            swing_px = max(FLOW_MIN_PX, FLOW_PX * min(1.0, shoulders / FLOW_SHOULDER_PX))
             f = _flow_x(self.prev, gray, hand, swing_px) if hand and self.prev is not None else 0.0
             tr["flows"] = [(ft, v) for ft, v in tr["flows"] if t - ft <= WINDOW_S] + [(t, f)]
             out.append((p, hand is not None and _flips([v for _, v in tr["flows"]], swing_px) >= MIN_FLIPS))

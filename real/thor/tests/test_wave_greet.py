@@ -1396,6 +1396,38 @@ kp[g.pose.K["right_wrist"]] = (480, 200, 1.0)
 kp[g.pose.K["right_elbow"]] = (520, 280, 1.0)
 assert waving._hand(kp) is not None                 # palm at (460, 160): out to the side
 
+# false wavers (live, 2026-12-17: Lumi greeted and swung at nobody every 10-20 s with Welcome on): the pose net's
+# "person" on the leaflet rack by the door (shoulders 2-9 px apart at 4.7 m) whose hand box only had the camera's
+# noise (+-0.1 px a frame) was "waving", since the swing threshold shrank with the shoulders. Now: never a waver that
+# narrow, never noise
+def _frames(shifts, seed=7):
+    """Grey half-size frames of a smooth random texture, each moved sideways by `shifts` px from the first."""
+    rng = np.random.default_rng(seed)
+    tex = cv2.GaussianBlur(rng.integers(0, 255, (360, 640)).astype(np.float32), (0, 0), 3)
+    tex = cv2.normalize(tex, None, 0, 255, cv2.NORM_MINMAX)
+    return [cv2.warpAffine(tex, np.float32([[1, 0, dx], [0, 1, 0]]), (640, 360),
+                           borderMode=cv2.BORDER_REFLECT).astype(np.uint8) for dx in shifts]
+
+
+def _person(shoulder_px):
+    """A person with the right hand raised out to the side, the shoulders `shoulder_px` apart (full size)."""
+    kp = np.zeros((17, 3))
+    for name, xy in (("nose", (640, 200)), ("left_eye", (650, 190)), ("right_eye", (630, 190)),
+                     ("left_shoulder", (640 + shoulder_px / 2, 320)), ("right_shoulder", (640 - shoulder_px / 2, 320)),
+                     ("right_elbow", (520, 280)), ("right_wrist", (480, 200))):
+        kp[g.pose.K[name]] = (*xy, 1.0)
+    return {"box": (440, 150, 760, 700), "score": 0.45, "kp": kp}
+
+
+def _waving(shoulder_px, shifts, fps=10.0):
+    """Per frame: the person counts as waving (waving.Watcher) in frames moved by `shifts`."""
+    w = waving.Watcher()
+    return [any(v for _, v in w.update(i / fps, f, [_person(shoulder_px)])) for i, f in enumerate(_frames(shifts))]
+
+
+jitter = [0.12 * (-1) ** i for i in range(40)]                   # the rack: 0.12 px of noise back and forth, 4 s
+assert not any(_waving(6, jitter)), "a 6 px wide 'person' with noise only is no waver"
+assert not any(_waving(120, jitter)), "noise is no wave, however near"
 # the detector on the recordings: every wave found, nothing else ever counts as waving
 DATA = Path(__file__).parent / "data" / "waves"
 if DATA.exists():
