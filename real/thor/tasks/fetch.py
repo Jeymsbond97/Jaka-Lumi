@@ -163,6 +163,7 @@ HEAD_AIM_EVERY_S = 0.5       # s between those checks while the base drives (as 
 HEAD_READS = 4               # head camera frames read per view (10 a second) ...
 HEAD_SAME_MM = 120.0         # ... an object counts when seen at least twice within this distance
 WAIST_VEL = 30               # % of the waist's speed: the arm sweeps sideways
+WAIST_SLOW_VEL = 15          # % of it for a slow turn: to the rest on arriving at the charger (owner, 2026-12-17)
 WAIST_STEP_DEG = 10.0        # deg; a waist turn made together with an arm move goes in moves this long: the body API
                              # cannot stop a moveto, so a STOP ends the turn after the move it is in (_give_turning)
 HEAD_AHEAD = (0.0, head.HEAD_REST_PITCH)   # head (yaw, pitch) deg before a drive to a place and after every task: ahead, at rest
@@ -854,13 +855,13 @@ def _sweep_blocked(deg, what, pts=None):
     return False
 
 
-def _waist_to(rel, in_place=False, look=None):
+def _waist_to(rel, in_place=False, look=None, vel=None):
     """Turn the waist to `rel` deg from the front (the waist of measure-axis), lift and head stay; the arm keeps its
     pose; `rel` is cut to the body's limit. False when the arm's sweep is not clear (_sweep_blocked), or with Patrol
     off (stay_put) unless `in_place` (reach: turning to the person in front of Lumi, the base stays). `look`: the
     waist-frame angle (deg, + left, as before the turn) the head keeps facing: it sits on the waist, so its yaw goes to
     look minus the turn (cut to head.YAW_LIMIT) in the same body move. Without it the head keeps its yaw and turns
-    with the waist."""
+    with the waist. `vel`: the speed (%, WAIST_VEL unless given; WAIST_SLOW_VEL for a slow one)."""
     waist = head.status()[1]
     lo, hi = head.AXIS_LIMITS[1]
     d = max(lo, min(hi, waist - _waist_turn() + rel)) - waist
@@ -878,7 +879,7 @@ def _waist_to(rel, in_place=False, look=None):
         yaw = max(-head.YAW_LIMIT, min(head.YAW_LIMIT, look - d))
         log(f"head yaw {yaw:+.0f} deg with the waist: still on {look:+.0f} deg")
     log(f"waist {waist:.0f} -> {waist + d:.0f} deg")
-    _body_move([lift, waist + d, yaw, pitch], vel=WAIST_VEL, acc=20, timeout=60)
+    _body_move([lift, waist + d, yaw, pitch], vel=vel or WAIST_VEL, acc=20, timeout=60)
     skills.moved()
     _go_on()
     return True

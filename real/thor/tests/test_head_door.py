@@ -62,24 +62,54 @@ def test_rest_pose():
 
 
 def test_waist_rest():
-    """With Welcome on the charger the waist rests toward the door (the torso camera faces it), within WAIST_MAX_DEG;
-    else at HOME_WAIST_DEG as before."""
+    """On the charger the waist rests toward the door, where the owner turned it by hand after the charger moved
+    (DOOR_REST_DEG, 2026-12-17), with Welcome on or off, never cut back to WAIST_MAX_DEG; without a door at
+    HOME_WAIST_DEG as before."""
     fresh(True)
-    assert lumi.home_waist() == wave_greet.door_waist() == -27.9
-    fresh(True, welcome=False)
-    assert lumi.home_waist() == lumi.HOME_WAIST_DEG
+    assert lumi.home_waist() == wave_greet.door_waist() == wave_greet.DOOR_REST_DEG == -60.8
+    assert -75.0 < wave_greet.door_bearing() < -65.0                  # the door's middle (both cameras, the lidar)
+    assert abs(wave_greet.door_waist() - wave_greet.door_bearing()) < 12.0   # the head covers the rest
+    assert abs(wave_greet.door_waist()) > wave_greet.WAIST_MAX_DEG    # not cut to the waver turns' limit
+    fresh(True, welcome=False)                      # Welcome off: it stands the same (owner, 2026-12-17)
+    assert lumi.home_waist() == wave_greet.DOOR_REST_DEG
+    lo, hi = lumi.head.AXIS_LIMITS[1]
+    assert lo < wave_greet.DOOR_REST_DEG < hi       # within the body's waist range
     real = wave_greet.DOOR
     try:
-        wave_greet.DOOR = ((-3.0, 1.0), (-2.0, 3.0))   # a door far to the left: cut at WAIST_MAX_DEG
-        fresh(True)
-        assert lumi.home_waist() == wave_greet.WAIST_MAX_DEG
         wave_greet.DOOR = None
         assert lumi.home_waist() == lumi.HOME_WAIST_DEG
     finally:
         wave_greet.DOOR = real
     src = Path(lumi.__file__).read_text()
     assert "rest=lambda: home_waist() if on_charger() else 0.0" in src
-    assert "fetch._waist_to(rest, in_place=True)" in src            # the checked waist turn, its sweep tested
+    assert "fetch._waist_to(rest, in_place=True, " in src           # the checked waist turn, its sweep tested
+
+
+def test_slow_to_the_rest_on_arriving():
+    """Arriving at the charger the waist turns slowly to its rest (fetch.WAIST_SLOW_VEL, owner 2026-12-17); the other
+    rest turns at the usual speed."""
+    assert fetch.WAIST_SLOW_VEL < fetch.WAIST_VEL
+    src = Path(lumi.__file__).read_text()
+    assert 'args=("docked", True)' in src and 'waist_home_rest("at home", True)' in src
+    assert '**({"vel": fetch.WAIST_SLOW_VEL} if slow else {})' in src
+
+
+def test_look_turn_never_right_of_the_rest():
+    """A voice or a person to the right past the head's reach on the charger: the waist stops at the door rest, the
+    head looks on (owner, 2026-12-17); to the left it turns as far as LOOK_WAIST_MAX; off the charger both ways."""
+    turns = []
+    real_to = fetch._waist_to
+    fetch._waist_to = lambda rel, in_place=False, look=None, vel=None: turns.append(rel) or True
+    try:
+        for charger, angle, want in ((True, -80.0, -60.8), (True, 90.0, 29.2), (False, -80.0, -lumi.LOOK_WAIST_MAX)):
+            L = fresh(charger)
+            waist["at"] = wave_greet.DOOR_REST_DEG
+            L.modes = types.SimpleNamespace(patrol=False)
+            turns.clear()
+            L.turn_body_to(angle)
+            assert len(turns) == 1 and abs(turns[0] - want) < 0.01, (charger, angle, turns)
+    finally:
+        fetch._waist_to = real_to
 
 
 def test_passers_then_the_door():

@@ -365,7 +365,7 @@ def waist_home_rest(why, slow=False):
                 else:
                     log(f"  arm stays ({why}): Wave is off")
             rest = home_waist()
-            turned = fetch._waist_to(rest, in_place=True)
+            turned = fetch._waist_to(rest, in_place=True, **({"vel": fetch.WAIST_SLOW_VEL} if slow else {}))
             door = wave_greet.door_head(wave_greet.waist_now()) if rest != HOME_WAIST_DEG else None
             if door is not None:                      # the head toward the door from where the waist is now (a
                 safe(head.turn, *door)                # refused turn: the head aims alone)
@@ -1122,12 +1122,12 @@ class Patrol:
                 self.mode = "charging" if st.get("charge_state") else "patrol"
                 log("docked, charging" if self.mode == "charging" else f"could not dock ({ms})")
                 if self.mode == "charging":
-                    threading.Thread(target=waist_home_rest, args=("docked",), daemon=True).start()
+                    threading.Thread(target=waist_home_rest, args=("docked", True), daemon=True).start()
                 return
             if ms == "succeeded":
                 log(f"patrol at {self.route[self.i]}")
                 if self.route[self.i] == "home":
-                    threading.Thread(target=lambda: time.sleep(HOME_DOCK_WAIT_S) or waist_home_rest("at home"),
+                    threading.Thread(target=lambda: time.sleep(HOME_DOCK_WAIT_S) or waist_home_rest("at home", True),
                                      daemon=True).start()
                 if self.once and self.i == len(self.route) - 1:
                     self.mode = "done"
