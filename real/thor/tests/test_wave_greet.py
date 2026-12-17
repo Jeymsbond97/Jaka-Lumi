@@ -1053,8 +1053,9 @@ done.clear()
 # the head rests toward the door on the charger (owner, 2026-12-11): its yaw at the door's middle (+ left), its pitch at
 # the faces there; after a hello at the door it goes straight back there once the hello and its swings end (owner,
 # 2026-12-11: never linger on them, they pass Lumi's side or go behind it); after a waver, with the waist; switched off, with the waist. DOOR None or off the charger: as before
-real_door0, real_rest_deg0 = g.DOOR, g.DOOR_REST_DEG   # these checks on the 2026-12-09 door and a rest toward its
-g.DOOR, g.DOOR_REST_DEG = ((0.84, 3.63), (1.94, 1.61)), -27.9   # middle (the charger's old place); the real one below
+real_door0, real_rest_deg0, real_aim0 = g.DOOR, g.DOOR_REST_DEG, g.DOOR_AIM   # these checks on the 2026-12-09 door
+g.DOOR, g.DOOR_REST_DEG, g.DOOR_AIM = ((0.84, 3.63), (1.94, 1.61)), -27.9, None   # and a rest toward its middle (the
+# charger's old place); the real one below
 assert g.door_head() == (-27.9, 4.2), g.door_head()
 assert g.door_head(10.0) == (-37.9, 4.2)            # the waist 10 deg left: the head that much more to the right
 assert g.rest_head(False) == (0.0, head.HEAD_REST_PITCH) and g.rest_head(True) == (-27.9, 4.2)
@@ -1262,7 +1263,7 @@ g._door_events.clear()
 arm["at"] = "look"
 fresh()
 g._st.update(up=False, held=False, head_out=0.0)
-g.DOOR, g.DOOR_REST_DEG = real_door0, real_rest_deg0
+g.DOOR, g.DOOR_REST_DEG, g.DOOR_AIM = real_door0, real_rest_deg0, real_aim0
 
 # the charger moved (2026-12-17): the waist rests where the owner turned it, toward the door (DOOR_REST_DEG), the head
 # the rest of the way to its middle. That rest is the right-hand limit of every turn to people there; to the left the

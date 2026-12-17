@@ -89,13 +89,20 @@ KEEP_QUIET_S = 30.0          # s without a wave before keep alive (owner, 2026-1
                              # at home (Welcome) it waves every IDLE_WAVE_EVERY_S until someone comes or waves
 KEEP_ALIVE = False           # keep alive on or off, on the way and at home (owner, 2026-12-09: off for now, Lumi
                              # waves only at people it sees)
-DOOR = ((2.42, 2.06), (2.80, -0.18))  # m (right, ahead) from the base on its charger: the two ends of the glass door Lumi
+DOOR = ((3.10, 1.72), (2.80, -0.18))  # m (right, ahead) from the base on its charger: the two ends of the glass door Lumi
                              # faces there (hinge post, right post), from both cameras' depth 2026-12-17 after the
-                             # charger moved (the floor at both posts, the two cameras within 0.2 m; its middle at -70
-                             # deg, 2.8 m, as the lidar matched to the 2026-12-11 clips' gives; 2026-12-09:
-                             # (0.84, 3.63) to (1.94, 1.61)). Measure again when the charger moves, with DOOR_REST_DEG.
+                             # charger moved; the hinge end from the torso camera's depth at its post's foot, the waist
+                             # at its rest (the first measure, (2.42, 2.06), was the foot of the open leaf's free edge,
+                             # 0.75 m inside the room: the owner on the door line read 3.2 m and was counted 0.45 m
+                             # outside). The closed leaf's floor pivot lies on this line too; on it at -9 deg from the
+                             # torso camera's front the depth is 3.2 m (owner, live). 2026-12-09: (0.84, 3.63) to
+                             # (1.94, 1.61). Measure again when the charger moves, with DOOR_REST_DEG.
                              # None: no door, nobody is greeted by voice and people behind the glass are waved at like
                              # the others
+DOOR_AIM = (2.61, 0.94)      # m (right, ahead) the head aims at on the charger (door_head, door_bearing): the way in
+                             # through the open leaf, as before DOOR's hinge end was measured again (2026-12-17: the
+                             # head rest stays where the owner saw it, -9.4 deg with the waist at its rest). None:
+                             # DOOR's middle
 DOOR_REST_DEG = -60.8        # deg from the front (+ left, fetch._waist_turn) the waist rests at on the charger, toward
                              # the door: the owner turned it there by hand, 2026-12-17 (status waist -60.74), the head
                              # aims the rest of the way at the door's middle (door_head). The right-hand limit of every
@@ -140,9 +147,10 @@ DOOR_FRESH_S = 6.0           # s an arrival waits for its hello after it came in
                              # (never cut: they are welcomed after it), then it is late
 DOOR_VIEW_MAX_S = 30.0       # s after coming in that someone still in view is welcomed at most (owner review: keep an
                              # arrival while the person is in view, not DOOR_FRESH_S only)
-DOOR_CROSS_M = 0.3           # m outside the door line, within the door, that someone from the room (DOOR_IN_M inside
+DOOR_CROSS_M = 0.15          # m outside the door line, within the door, that someone from the room (DOOR_IN_M inside
                              # before) is seen at: they went out, a goodbye (owner, 2026-12-11: only who leaves through
-                             # the door, never who walks about inside, also close to the glass: the depth is +-0.2 m)
+                             # the door, never who walks about inside, also close to the glass: the depth is +-0.2 m;
+                             # 2026-12-17: 0.15, was 0.3, with the door line measured again the old clips score the same)
 DOOR_LEAVE_M = 0.05          # m inside the door line at most where someone from the room was last seen, within the
                              # door, when a camera loses them: on the line, the door or its frosted band hid them on
                              # the way out. Not someone lost inside the room, nearer the door or not (the frame's edge,
@@ -258,8 +266,7 @@ def door_head(waist=0.0):
     (assistant/lumi.py HEAD_SIGN only maps an image angle to it). None without a door."""
     if DOOR is None:
         return None
-    (ax, ay), (bx, by) = DOOR
-    right, ahead = (ax + bx) / 2, (ay + by) / 2
+    right, ahead = _door_aim()
     yaw = math.degrees(math.atan2(-right, ahead)) - waist
     pitch = math.degrees(math.atan2(FACE_H_M - HEAD_CAM_H_M, math.hypot(right, ahead)))
     lo, hi = head.PITCH_RANGE
@@ -267,12 +274,20 @@ def door_head(waist=0.0):
 
 
 def door_bearing():
-    """The bearing of DOOR's middle from the base on its charger (deg from the base's front, + left); None without a
+    """The bearing of the head's aim at the door (DOOR_AIM, else DOOR's middle) from the base on its charger (deg from the base's front, + left); None without a
     door."""
     if DOOR is None:
         return None
+    right, ahead = _door_aim()
+    return round(math.degrees(math.atan2(-right, ahead)), 1)
+
+
+def _door_aim():
+    """(right, ahead) m the head aims at on the charger: DOOR_AIM, else DOOR's middle."""
+    if DOOR_AIM is not None:
+        return DOOR_AIM
     (ax, ay), (bx, by) = DOOR
-    return round(math.degrees(math.atan2(-(ax + bx) / 2, (ay + by) / 2)), 1)
+    return (ax + bx) / 2, (ay + by) / 2
 
 
 def door_waist():

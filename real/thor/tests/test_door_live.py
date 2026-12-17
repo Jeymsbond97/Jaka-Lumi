@@ -50,6 +50,17 @@ def _spot(inside):
     return (mid[0] + inside * n[0], mid[1] + inside * n[1])
 
 
+def test_door_line_where_the_owner_stood(door):
+    """The owner on the door line read 3.2 m from the torso camera at about -9 deg, the waist at its rest: on the line
+    (the first DOOR counted them 0.45 m outside: its hinge end was the open leaf's free edge)."""
+    s, along = g._door_side(g._floor(-9.0, 3.2, 0.0, g.DOOR_REST_DEG))
+    assert abs(s) < 0.15, s
+    (ax, ay), (bx, by) = g.DOOR
+    assert 0.0 <= along <= math.hypot(bx - ax, by - ay)
+    s, _ = g._door_side(g._floor(-12.0, 3.0, 0.0, g.DOOR_REST_DEG))   # a "leave" live: still on the line, not out
+    assert s > -g.DOOR_CROSS_M, s
+
+
 def test_goodbye_after_the_sentence_it_waited_for(door):
     """A leave while Lumi says a welcome is seen off once the sentence ends, a little late (live: dropped 4 s after
     the leave); never DOOR_BYE_MAX_S after it."""
