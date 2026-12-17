@@ -47,6 +47,7 @@ GREET = [
 ]
 
 # said while the waving goes on and on (the jokes the owner kept, 합쇼체)
+GREET = greetings.unaddressed_all(GREET)   # no 손님 (owner, 2026-12-17)
 LONG = [
     ("My arm is getting a little tired. How about yours?", "제 팔이 조금 피곤해졌습니다. 팔은 괜찮으십니까?"),
     ("Still waving? You have more energy than my battery.", "아직도 흔드십니까? 제 배터리보다 힘이 넘치십니다."),

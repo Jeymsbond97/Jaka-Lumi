@@ -58,12 +58,12 @@ OPEN_ROOM = [   # someone already inside: no "어서 오십시오", no welcome t
 WHO = [   # what Lumi is, said in the intro ("저는 {who} 루미입니다.")
     ("the guide robot here", "이곳의 안내 로봇"),
     ("Cutshion's guide robot", "쿳션의 안내 로봇"),
-    ("the guide robot who welcomes guests here", "이곳에서 손님을 맞이하는 안내 로봇"),
-    ("the robot who welcomes guests at Cutshion", "쿳션에서 손님을 맞이하는 로봇"),
+    ("the guide robot who welcomes guests here", "이곳에서 오시는 분들을 맞이하는 안내 로봇"),
+    ("the robot who welcomes guests at Cutshion", "쿳션에서 오시는 분들을 맞이하는 로봇"),
     ("Cutshion's assistant robot", "쿳션의 어시스턴트 로봇"),
     ("the assistant robot here", "이곳의 어시스턴트 로봇"),
     ("the guide robot working at Cutshion", "쿳션에서 일하는 안내 로봇"),
-    ("the assistant robot who welcomes guests", "손님을 맞이하는 어시스턴트 로봇"),
+    ("the assistant robot who welcomes guests", "오시는 분들을 맞이하는 어시스턴트 로봇"),
     ("the guide robot", "안내 로봇"),
     ("the assistant robot", "어시스턴트 로봇"),
 ]
@@ -372,7 +372,8 @@ def speech_s(text):
 
 
 def _join(*pairs):
-    return " ".join(p[0] for p in pairs), " ".join(p[1] for p in pairs)
+    from tasks import greetings          # no 손님 in any line (owner, 2026-12-17: the staff hear them too)
+    return greetings.unaddressed((" ".join(p[0] for p in pairs), " ".join(p[1] for p in pairs)))
 
 
 SAY_ONCE = ("반갑", "기쁩", "환영", "쿳션", "감사", "루미", "어서", "안녕히", "또 뵙", "조심", "발밑", "안녕하",
@@ -400,7 +401,8 @@ def greeting(opens, closes, most=None, alone=False, fuse=True):
         en, ko = _join(*f)
         if f[1] in FUSED and not re.match(r"I\b|I'", f[2][0]):
             en = " ".join((f[0][0], f[1][0], f[2][0][:1].lower() + f[2][0][1:]))
-        return en, ko
+        from tasks import greetings
+        return greetings.unaddressed((en, ko))
     return [(join(f), f) for f in forms if not any(sum(w in p[1] for p in f) > 1 for w in REPEAT_ONCE)
             and (most is None or syllables(join(f)[1]) <= most)]
 

@@ -72,11 +72,11 @@ def test_single_welcome_about_9_s():
     8-10 s by the voice's measured rate (owner, 2026-12-11 and 12-15, tasks/greetings.py). With talk off nothing that
     promises help or asks anything."""
     for en, ko in dl.SINGLE_WELCOME + [l for v in dl.TIMED_WELCOME.values() for l in v]:
-        assert "손님" in ko and "루미" in ko and "Lumi" in en, ko
+        assert "손님" not in ko and "루미" in ko and "Lumi" in en, ko
         assert 7.0 <= dl.speech_s(ko) <= 11.0, ko
         assert dl.asks(ko), ko
     for en, ko in dl.SINGLE_WELCOME_QUIET:
-        assert "손님" in ko and "루미" in ko and not dl.promises(ko), ko
+        assert "손님" not in ko and "루미" in ko and not dl.promises(ko), ko
     rng = random.Random(4)
     for _ in range(100):
         assert not dl.promises(dl.welcome(1, talk=False, rng=rng)[1])

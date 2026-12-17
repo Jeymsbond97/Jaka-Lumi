@@ -381,6 +381,23 @@ def problems(ko, span=None):
     return out
 
 
+def unaddressed(pair):
+    """(en, ko) without the address 손님 / "dear guest" (owner, 2026-12-17: the staff and others who are not guests hear
+    every line too): "어서 오십시오, 손님." -> "어서 오십시오.", "손님, 반갑습니다." -> "반갑습니다."; groups keep
+    두 분 / 세 분 / 여러분."""
+    e, k = pair
+    k = re.sub(r",\s*손님(?=[,.?!])", "", k)
+    k = re.sub(r"(^|(?<=[.?!] ))손님,\s*", "", k)
+    e = re.sub(r",\s*dear guest(?=[,.?!])", "", e)
+    e = re.sub(r"(^|(?<=[.?!] ))[Dd]ear guest,\s*(\w)", lambda m: m.group(1) + m.group(2).upper(), e)
+    return e, k
+
+
+def unaddressed_all(pairs):
+    """unaddressed() of each pair, each line once (two parts that differed only by where 손님 stood become one)."""
+    return list(dict.fromkeys(unaddressed(p) for p in pairs))
+
+
 def _join(parts):
     """One line of the parts: the English of a FUSED intro goes on in the same sentence."""
     en, ko = [], []
@@ -611,6 +628,7 @@ def bank(kind, talk=True, period=None):
     if key not in _banks:
         out, seen, lo, hi = [], set(), *span(kind)
         forms = _event_forms(kind, talk) if kind.startswith("event") else _forms(kind, talk, period)
+        forms = [[unaddressed_all(slot) for slot in form] for form in forms]   # no 손님 in any line (owner, 2026-12-17)
         for i, form in enumerate(forms):
             for parts in itertools.product(*form):
                 syl = sum(syllables(p[1]) for p in parts) / SYLLABLES_PER_S + PAUSE_S * (len(parts) - 1)

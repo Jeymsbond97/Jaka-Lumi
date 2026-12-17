@@ -37,14 +37,14 @@ def test_lines():
     assert all(en and re.search(r"[가-힣]", ko) for en, ko in b.BYE)       # (EN, KO)
     assert sum("쿳션" in ko for _, ko in b.BYE) >= 50
     for _, ko in b.BYE:
-        assert ko.count("손님") == 1 and "고객님" not in ko and "찾아 주" not in ko, ko
+        assert "손님" not in ko and "고객님" not in ko and "찾아 주" not in ko, ko
         assert not greetings.OFFERS.search(ko) and "?" not in ko, ko
         s = sentences(ko)
         assert 3 <= len(s) <= 4, ko
         for t in s:
             assert POLITE_END.search(t) and not (CASUAL_END.search(t) and not t.endswith("니다")), (ko, t)
         assert "당신" not in ko and not any(w in ko for w in TIME_WORDS), ko
-    assert "세 분" in b.line(people=3)[1] and "손님" in b.line(people=0)[1]
+    assert "세 분" in b.line(people=3)[1] and "손님" not in b.line(people=0)[1]
 
 
 def test_no_recent_repeat():

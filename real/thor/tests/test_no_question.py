@@ -15,6 +15,7 @@ def test_composed_banks():
         for talk in ((True,) if "bye" in kind else (True, False)):
             for en, ko in g.lines(kind, talk):
                 assert "?" not in ko and not QUESTION.search(ko), (kind, ko)
+                assert "손님" not in ko and "고객님" not in ko and "guest" not in en.lower(), (kind, ko)   # 2026-12-17
                 if talk and "bye" not in kind:
                     assert g.asks(ko) and door_lines.asks(ko), (kind, ko)   # the window opens after it
 
@@ -23,7 +24,7 @@ def test_other_greetings():
     other = list(door_lines.NEUTRAL_WELCOME) + [l for v in door_lines.STAFF_LINES.values() for l in v] + \
         list(wave_lines.GREET) + list(wave_lines.ROOM) + list(wave_lines.BYE) + list(wave_lines.ROAM)
     for en, ko in other:
-        assert not QUESTION.search(ko), ko
+        assert not QUESTION.search(ko) and "손님" not in ko, ko
 
 
 def test_plain_offers_invite():

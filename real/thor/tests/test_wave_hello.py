@@ -27,7 +27,7 @@ def test_lines():
     assert len(h.HELLO) >= 2000, len(h.HELLO)
     assert len({ko for _, ko in h.HELLO}) == len(h.HELLO)
     for en, ko in h.HELLO:
-        assert en and ko.count("손님") == 1 and "고객님" not in ko and "루미" in ko, ko
+        assert en and "손님" not in ko and "고객님" not in ko and "루미" in ko, ko
         assert greetings.asks(ko) and not re.search(r"어서 (?:들어)?오|환영", ko), ko   # in the room: no door welcome
         s = sentences(ko)
         assert 3 <= len(s) <= 4, ko

@@ -14,7 +14,7 @@ g.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_ev
 WELCOMES = ("welcome", "room", "wave", "waved")
 GROUPS = {"group_2": "두 분", "group_3": "세 분", "group_4": "여러분", "group_room_2": "두 분",
           "group_room_4": "여러분"}
-BYES = {"bye": "손님", "group_bye_2": "두 분", "group_bye_3": "세 분", "group_bye_4": "여러분"}
+BYES = {"bye": "", "group_bye_2": "두 분", "group_bye_3": "세 분", "group_bye_4": "여러분"}
 PERIODS = (None, "early", "morning", "lunch", "afternoon", "evening", "late")
 TIME_WORDS = ("아침", "오전", "점심", "오후", "저녁", "밤", "새벽")
 
@@ -58,11 +58,11 @@ def test_length_in_seconds():
             assert 5.0 <= g.speech_s(ko) <= 10.5, (kind, ko)
 
 
-def test_single_addresses_one_guest_and_introduces_lumi():
+def test_single_introduces_lumi_without_an_address():
     for kind in WELCOMES:
         for talk in (True, False):
             for en, ko in every(kind, talk):
-                assert ko.count("손님") == 1 and "루미" in ko and "Lumi" in en, ko
+                assert "손님" not in ko and "루미" in ko and "Lumi" in en and "guest" not in en, ko
                 assert not any(w in ko for w in ("두 분", "세 분", "여러분")), ko
                 assert g.asks(ko) if talk else not g.promises(ko), (kind, talk, ko)
 
@@ -94,10 +94,12 @@ def test_time_of_day_only_by_the_clock():
 
 
 def test_address_before_and_after():
-    """"안녕하십니까, 손님." as well as "손님, 안녕하십니까." (the address after the greeting was filtered out once)."""
+    """No address for one person (owner, 2026-12-17: the staff hear the lines too): the greeting alone starts the
+    line ("어서 오십시오. ...", "안녕히 가십시오. ...")."""
     kos = [ko for _, ko in every("welcome")]
-    assert any(ko.startswith("어서 오십시오, 손님.") for ko in kos) and any(ko.startswith("손님, 어서") for ko in kos)
-    assert any(ko.startswith("안녕히 가십시오, 손님.") for _, ko in every("bye"))
+    assert any(ko.startswith("어서 오십시오. ") for ko in kos) and any(ko.startswith("안녕하십니까. ") for ko in kos)
+    assert any(ko.startswith("안녕히 가십시오. ") for _, ko in every("bye"))
+    assert not any("손님" in ko for _, ko in every("welcome") + every("bye") + every("room"))
 
 
 def test_no_repeat_and_no_opener_back_to_back():
