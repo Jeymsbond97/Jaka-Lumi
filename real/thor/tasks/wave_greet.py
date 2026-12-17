@@ -56,9 +56,13 @@ SWING_POLL_S = 0.2           # s between looks at the controller's queue while s
 SWING_S = 1.5                # s one swing takes (measured 1.5-1.6 at "swing"); with the queue reading, at most one swing
 SWING_LEAD_S = 0.5           # is queued ahead: the next is sent only when the ones sent end within this
 FRESH_S = 0.5                # s a waving person seen counts as waving now
-NEW_WAVE_S = 5.0             # s without any waving after which a wave is greeted anew (a new greeting line)
-JOKE_AFTER_S = 10.0          # s of waving before the first joke ...
-JOKE_EVERY_S = 12.0          # ... and between jokes
+NEW_WAVE_S = 3.0             # s without any waving after which a wave is a new episode: greeted anew ("안녕하세요...")
+                             # and swung at again (owner, 2026-12-17: per wave episode)
+WAVE_GAP_S = 1.0             # s a wave may go unseen and the swings go on without a break (the detector misses a
+                             # frame now and then); longer: they stopped, the swings stop
+GENTLE_AFTER_S = 8.0         # s of waving before the first gentle word (wave_lines.gentle_line) ...
+GENTLE_EVERY_S = 8.0         # ... and between them (owner, 2026-12-17: one per 6-10 s of waving, never nonstop) ...
+GENTLE_QUIET_S = 3.0         # ... and at least this long after Lumi's last line ended
 WAIST_MIN_DEG = 10.0         # deg; a person nearer the front than this: only the head turns
 WAIST_MAX_DEG = 30.0         # deg from the front the waist turns to a waving person at most, the head covers the rest
                              # (owner: it faces the front, a little toward them is fine); estimate. Off the charger
@@ -1678,7 +1682,7 @@ def step(now):
     w = _waver()
     new = bool(w) and now - st["last_wave"] > NEW_WAVE_S
     if new:
-        st["lang"], st["next_joke"] = _lang(), now + JOKE_AFTER_S
+        st["lang"], st["next_joke"] = _lang(), now + GENTLE_AFTER_S
         st["owed"] = GREET_SWINGS        # the hand up already: this many swings even if they stop sooner
     if w:
         st["last_wave"] = now
@@ -1700,12 +1704,12 @@ def step(now):
             fetch._stop.clear()
             st["waist_out"] = not fetch._waist_to(_rest(), in_place=True)
             st["refused_until"] = now + REFUSED_S
-    elif w or st["owed"] > 0:            # they stopped: the swings owed still run
-        if w and new:
-            _say(_greeting(w), st["lang"], _home(), w[0])
-        elif w and now > st["next_joke"]:
-            _say(wave_lines.LONG, st["lang"])
-            st["next_joke"] = now + JOKE_EVERY_S
+    elif w or st["owed"] > 0 or now - st["last_wave"] <= WAVE_GAP_S:   # waving on: the swings back to back; they
+        if w and new:                                                     # stopped: the swings owed still run
+            _say(_greeting(w), st["lang"], _home(), w[0])                 # a new episode: "안녕하세요..." again
+        elif w and now > st["next_joke"] and not _talking() and time.time() - _spoke["end"] >= GENTLE_QUIET_S:
+            _say([wave_lines.gentle_line(talk=_talk())], st["lang"], _home())   # no second hello: now and then a
+            st["next_joke"] = now + GENTLE_EVERY_S                              # gentle word (owner, 2026-12-17)
         if w and abs(w[0]) > WAIST_FOLLOW_DEG and now > st["follow_at"]:
             st["follow_at"] = now + FOLLOW_EVERY_S
             t0 = time.time()

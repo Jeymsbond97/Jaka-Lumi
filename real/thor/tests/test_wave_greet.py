@@ -109,12 +109,12 @@ assert done == ["head +30", "up route"] + ["swing"] * g.GREET_SWINGS + ["waist +
 assert len(said) == 1 and said[0] in sum(g.wave_lines.INTRO, ()), said        # someone new: Lumi introduces itself
 assert g.busy()
 
-# they keep waving: swings, and a joke after JOKE_AFTER_S, then not again before JOKE_EVERY_S
+# they keep waving: swings, and a joke after GENTLE_AFTER_S, then not again before GENTLE_EVERY_S
 done.clear()
 said.clear()
-run(100.5, 100.0 + g.JOKE_AFTER_S + 1)
-assert done.count("swing") >= g.JOKE_AFTER_S / g.SWING_S - 1 and "up route" not in done, done  # one per SWING_S
-assert len(said) == 1 and said[0] in sum(g.wave_lines.LONG, ()), said
+run(100.5, 100.0 + g.GENTLE_AFTER_S + 1)
+assert done.count("swing") >= g.GENTLE_AFTER_S / g.SWING_S - 1 and "up route" not in done, done  # one per SWING_S
+assert len(said) == 1 and said[0] in sum(g.wave_lines.GENTLE, ()), said
 
 # they move to the other side while waving: the waist turns to them again between swings, not more often than
 # FOLLOW_EVERY_S
@@ -137,22 +137,25 @@ g._swing_on(1000.0)
 assert done.count("swing") == 2, done
 g._st["swing_end"] = 0.0
 
-# they stop: the hand stays up, no swings; waving again: swings again, no new greeting within NEW_WAVE_S
+# they stop (unseen longer than WAVE_GAP_S): the hand stays up, no swings; waving again within NEW_WAVE_S: swings
+# again, no new greeting (the same episode)
 waver["w"] = None
 done.clear()
-run(112.0, 115.0)
+run(114.0 + g.WAVE_GAP_S + 0.5, 114.0 + g.NEW_WAVE_S - 0.5)
 assert done == [], done
 waver["w"] = W(30.0)
 said.clear()
-run(115.5, 116.0)
-assert done.count("swing") == 1 and said == [], (done, said)
+run(114.0 + g.NEW_WAVE_S, 114.0 + g.NEW_WAVE_S + 0.5)
+assert done.count("swing") == 1 and all(x in sum(g.wave_lines.GENTLE, ()) for x in said), (done, said)   # no hello
 
 # nobody waves for HOLD_S: the waist to the front, the hand stays up (held); not before
 waver["w"] = None
 done.clear()
-run(116.5, 116.0 + g.HOLD_S - 1)
-assert done == [], done
-run(116.0 + g.HOLD_S + 0.5, 116.0 + g.HOLD_S + 0.5)
+T = 114.0 + g.NEW_WAVE_S + 0.5
+run(T + 0.5, T + g.HOLD_S - 1)
+assert "waist +0 look None" not in done, done
+done.clear()
+run(T + g.HOLD_S + 0.5, T + g.HOLD_S + 0.5)
 assert done == ["waist +0 look None"], done
 assert not g.busy() and arm["at"] == "wave_start" and g._st["up"] and g._st["held"]
 
@@ -877,7 +880,7 @@ for home in (True, False):
     g._st.update(held=False, owed=0, bye=None)
     g._home = lambda: home
     waver["w"] = W(30.0)
-    run(6300.0, 6300.0 + g.JOKE_AFTER_S + 1)        # greeted with the arm going up; they wave on: no joke
+    run(6300.0, 6300.0 + g.GENTLE_AFTER_S + 1)        # greeted with the arm going up; they wave on: no joke
     assert done[:2] == ["head +30", "up route"], done
     assert (len(said) == 1 and said[0] in sum(g.wave_lines.INTRO, ())) if home else said == [], (home, said)
     waver["w"] = None
@@ -1328,7 +1331,8 @@ done.clear()
 run(9800.5, 9800.0 + g.HOME_HOLD_S - 0.5)
 assert not any(d.startswith("waist") for d in done), done   # not before HOME_HOLD_S
 run(9800.0 + g.HOME_HOLD_S + 0.5, 9800.0 + g.HOME_HOLD_S + 0.5)
-assert done[0] == "waist -60.8 look None" and waist["at"] == -60.8 and done[-1] == "head -9", done
+moved = [d for d in done if d != "swing"]           # (the swings go on WAVE_GAP_S after the last wave)
+assert moved[0] == "waist -60.8 look None" and waist["at"] == -60.8 and done[-1] == "head -9", done
 
 # someone waving from the side at home goes on waving (live, 2026-12-17): the body stays on them past HOME_HOLD_S,
 # also while the cameras need a moment after the turn (a slow turn: it took 2.5 s), with a different line each time;
@@ -1366,7 +1370,7 @@ assert "waist -60.8 look None" not in done, done   # not before HOME_HOLD_S afte
 run(last + g.HOME_HOLD_S + 0.5, last + g.HOME_HOLD_S + 0.5)
 assert "waist -60.8 look None" in done and waist["at"] == -60.8, done
 for _ in range(50):                                 # the line picker: never the same line twice in a row
-    a, b = g._pick(g.wave_lines.LONG), g._pick(g.wave_lines.LONG)
+    a, b = g._pick(g.wave_lines.GENTLE_A), g._pick(g.wave_lines.GENTLE_A)
     assert a != b
 g._say = said_fake
 fetch._waist_to, fetch._waist_turn, g._rest, g._at_dock = real_wto4, real_wturn4, real_rest4, real_dock4
@@ -1425,5 +1429,42 @@ g._speaking.acquire()
 assert not g._say(g.wave_lines.ROOM, 1, True) and "still saying" in logs[-1], logs
 g._speaking.release()
 g.log, g._talk, mouth.say, g._say = real_log, real_talk, real_msay, fake_say
+
+# wave episodes (owner, 2026-12-17): a start greets ("안녕하세요..."); waving on gets no second hello but a gentle word
+# now and then (GENTLE_EVERY_S, never the same twice running) and swings back to back; a stop (unseen longer than
+# WAVE_GAP_S) stops the swings; waving again after NEW_WAVE_S is a new episode and greets again
+real_home5, real_talk5, real_rest5, fake_say5 = g._home, g._talk, g._rest, g._say
+g._home, g._talk, g._rest = (lambda: True), (lambda: True), (lambda: 0.0)
+g._say = lambda lines, lang, always=False, bearing=None: said.append(g._pick(lines)[lang]) or True
+fresh()
+arm["at"] = "wave_start"
+g._st.update(up=True, held=True, owed=0)
+greets = {ko for _, ko in g.wave_lines.INTRO + g.wave_lines.GREET}
+gentle = {ko for _, ko in g.wave_lines.GENTLE}
+waver["w"] = W(5.0)
+run(7000.0, 7000.0)                                 # 1. a start: a hello
+assert len(said) == 1 and said[0] in greets and said[0].startswith("안녕하세요") and "?" not in said[0], said
+t, sent = 7000.5, []
+while t <= 7030.0:                                  # 2. waving on for 30 s, seen with short gaps
+    waver["w"] = W(5.0) if t % 1.0 < 0.5 else None
+    done.clear()
+    g._tick(t)
+    sent += [t] * done.count("swing")
+    t += 0.5
+assert len(sent) >= 30.0 / g.SWING_S - 1 and max(b - a for a, b in zip(sent, sent[1:])) <= g.SWING_S, sent  # no break
+words = said[1:]
+assert not set(words) & greets and set(words) <= gentle, words                 # no second hello: gentle words
+assert 30.0 / g.GENTLE_EVERY_S - 1 <= len(words) <= 30.0 / 6.0 and all(a != b for a, b in zip(words, words[1:])), words
+waver["w"] = None                                   # 3. they stop: no swing after WAVE_GAP_S
+done.clear()
+run(7030.0 + g.WAVE_GAP_S + 0.5, 7030.0 + g.NEW_WAVE_S - 0.5)
+assert "swing" not in done and len(said) == 1 + len(words), (done, said)
+waver["w"] = W(5.0)                                 # 4. waving again after NEW_WAVE_S: a hello again, swings again
+done.clear()
+run(7030.0 + g.NEW_WAVE_S + 0.5, 7030.0 + g.NEW_WAVE_S + 1.5)
+assert said[-1] in greets and said[-1].startswith("안녕하세요") and len(said) == 2 + len(words), said
+assert "swing" in done, done
+waver["w"] = None
+g._home, g._talk, g._rest, g._say = real_home5, real_talk5, real_rest5, fake_say5
 
 print("wave greeting: ok")
