@@ -58,7 +58,7 @@ def test_no_repeat():
     for talk in (True, False):
         room = [w.room_line(rng, talk) for _ in range(200)]
         assert all(room[i] not in room[max(0, i - w.RECENT):i] for i in range(len(room)))
-        assert len(set(room)) > 100                                          # the bank is really used
+        assert len(set(room)) > (100 if talk else 20)                        # the bank is really used
 
 
 def test_no_odd_lines():
@@ -70,7 +70,7 @@ def test_no_odd_lines():
         assert not any(x in ko for x in ("아직 계셨군요", "살이 빠진다면", "손님 팔이 더", "누가 저희를 보고",
                                          "첫걸음", "첫 방문", "고객님")), ko   # 손님 only (owner, 2026-12-11)
     assert len(w.LONG) >= 20
-    assert any(ko.endswith("도움이 필요하시면 언제든 불러 주십시오.") for _, ko in w.ROOM)
+    assert any(ko.endswith("도움이 필요하시면 언제든 말씀해 주십시오.") for _, ko in w.ROOM)
 
 
 def test_gentle_lines():

@@ -303,7 +303,7 @@ STEMS = [re.compile(p) for p in (
     r"반[갑가]|기쁩", r"감사", r"뵙|뵈", r"돌아가|살펴 가|조심히", r"저는", r"제가|제 ", r"답해|답을", r"둘러|구경",
     r"마음껏|기꺼이", r"환영", r"쿳션", r"루미(?!야)", r"손님", r"안내", r"궁금", r"도와|도움", r"말씀", r"편[하안히]",
     r"언제든", r"오늘", r"하루", r"시간", r"진심", r"정말", r"와 주|오신|방문|걸음|들러|오시", r"모두", r"함께", r"보내",
-    r"필요", r"찾으", r"인사", r"좋은", r"즐거", r"다음에", r"어서", r"주십시오", r"이렇게")]
+    r"필요", r"찾으", r"혹시", r"인사", r"좋은", r"즐거", r"다음에", r"어서", r"주십시오", r"이렇게")]
 GREETING_WORDS = re.compile(r"안녕하십니까|안녕하세요|어서 (?:들어)?오(?:십시오|세요)|반갑습니다|좋은 아침입니다|"
                             r"안녕히 (?:가|돌아가)|살펴 가|조심히 (?:들어)?가")
 OPENER = re.compile(r"^(?:(?:두 분|세 분|여러분), )?(?:어서 오세요|안녕하세요|안녕히 가세요|조심히 가세요|살펴 가세요)\. ?")
@@ -350,7 +350,8 @@ def problems(ko, span=None):
     if re.search(r"요(?=[\s,.!?'\"]|$)", ko.replace("필요", "")):
         out.append("해요체")
     out += [f"twice: {p.pattern}" for p in STEMS if len(p.findall(ko)) > 1]
-    if "?" in ko or re.search(r"(?:니까|까요)\W*$", ko):   # a plain offer ends every greeting (owner, 2026-12-17)
+    if re.search(r"[?？]\W*$|(?:니까|까요)\W*$", ko):   # a plain offer ends every greeting (owner, 2026-12-17); a
+        # short question before it ("혹시 찾으시는 것이 있으십니까?") is fine
         out.append("a question")
     if len(GREETING_WORDS.findall(whole)) > 1:
         out.append("two greeting words")
@@ -393,8 +394,90 @@ def _fill(parts, n):
     return [(e[:1].upper() + e[1:], k) for e, k in filled]
 
 
+# ---------- people already in the room (owner, 2026-12-17): short warm words to the moment, not the introduction ----------
+# room (a hello to someone coming toward Lumi), roam (someone looking around), waved (someone waved first) and
+# group_room_n: asking after them, an offer, an invitation to ask, "혹시 찾으시는 ...": mostly no 안녕하세요 (at most
+# about 1 in 4) and rarely who Lumi is (about 1 in 10, ROOM_FORM_W); a short question may come first, the line ends
+# on a plain offer.
+ROOM_TALK_S = (2.5, 9.5)
+HELLO_R = [("Hello.", "안녕하세요.")]
+CARE_R = [
+    ("How is your day going?", "오늘 하루 잘 보내고 계십니까?"),
+    ("I hope you are having a good day.", "오늘도 좋은 하루 보내고 계시길 바랍니다."),
+    ("Please look around at your ease.", "편하게 둘러보십시오."),
+    ("Please take your time looking around.", "천천히 둘러보십시오."),
+    ("Are you enjoying your time here?", "즐거운 시간 보내고 계십니까?"),
+    ("Is everything comfortable for you?", "불편하신 점은 없으십니까?"),
+    ("Are you looking for something?", "혹시 찾으시는 것이 있으십니까?"),
+    ("Do you need any help?", "혹시 도움이 필요하십니까?"),
+    ("Please feel free to look around Cutshion's office.", "쿳션 사무실을 편하게 둘러보십시오."),
+    ("I hope you are having a pleasant time.", "즐거운 시간 보내고 계시길 바랍니다."),
+]
+OFFER_R = [
+    ("If you are looking for something, I will help you.", "혹시 찾으시는 것이 있으시면 제가 도와드리겠습니다."),
+    ("If you have any questions, please feel free to ask me.", "궁금하신 점이 있으시면 편하게 물어봐 주십시오."),
+    ("If you need help, please tell me any time.", "도움이 필요하시면 언제든 말씀해 주십시오."),
+    ("If you need anything, please call me.", "필요하신 것이 있으시면 불러 주십시오."),
+    ("If you need help, please call me.", "혹시 도움이 필요하시면 저를 불러 주십시오."),
+    ("Please tell me anything you would like to know.", "궁금하신 것은 무엇이든 말씀해 주십시오."),
+    ("If you need me, please call me any time.", "필요하시면 언제든 저를 불러 주십시오."),
+    ("If you have a question, please tell me.", "혹시 궁금하신 점이 있으시면 말씀해 주십시오."),
+    ("If there is anything I can do, please feel free to tell me.", "제가 도와드릴 일이 있으면 편하게 말씀해 주십시오."),
+    ("If you are curious about Cutshion, I will tell you.", "쿳션에 대해 궁금하신 점이 있으시면 제가 알려 드리겠습니다."),
+    ("If you have a question, please feel free to tell me any time.", "질문이 있으시면 언제든 편하게 말씀해 주십시오."),
+    ("Please feel free to ask me anything.", "무엇이든 편하게 물어봐 주십시오."),
+    ("I am close by, so please call me if you need me.", "제가 가까이 있으니 필요하시면 불러 주십시오."),
+    ("Just call me and I will help you.", "언제든 불러 주시면 도와드리겠습니다."),
+    ("Please feel free to ask me your questions.", "궁금하신 점은 저에게 편하게 물어봐 주십시오."),
+    ("If you need anything, I will help you.", "필요하신 것이 있으시면 제가 도와드리겠습니다."),
+]
+QUIET_R = [
+    ("I hope you have a pleasant time.", "즐거운 시간 보내시길 바랍니다."),
+    ("I hope you enjoy the rest of your visit.", "남은 방문도 즐겁게 보내시길 바랍니다."),
+    ("Have a good time here.", "좋은 시간 보내십시오."),
+    ("Please make yourself comfortable.", "편히 머무르십시오."),
+    ("Have a comfortable time.", "편안한 시간 보내십시오."),
+    ("I hope the rest of your day goes well.", "남은 시간도 잘 보내시길 바랍니다."),
+]
+INTRO_R = [
+    ("I'm Lumi, the guide robot here.", "저는 이곳의 안내 로봇 루미입니다."),
+    ("I'm Lumi, Cutshion's robot.", "저는 쿳션의 로봇 루미입니다."),
+    ("I'm Lumi, the guide robot.", "저는 안내 로봇 루미입니다."),
+]
+ROOM_FORM_W = {"room": (2.0, 5.0, 0.8, 0.6, 0.8), "roam": (2.0, 5.0, 0.8, 0.6, 0.8, 2.0),
+               "waved": (3.0, 3.0, 1.0, 0.6)}   # by form (_room_forms): 안녕하세요 about 1 in 6, the intro 1 in 10
+
+
+def _room_kind(kind):
+    return kind in ("room", "roam", "waved") or kind.startswith("group_room_")
+
+
+def _room_forms(kind, talk):
+    """The part lists of a room kind (ROOM_FORM_W gives each form its share)."""
+    offer = OFFER_R if talk else QUIET_R
+    if kind == "waved":
+        forms = [[THANKS_WAVED, offer], [THANKS_WAVED, CARE_R, offer], [HELLO_R, THANKS_WAVED, offer],
+                 [THANKS_WAVED, INTRO_R, offer]]
+    else:
+        forms = [[offer], [CARE_R, offer], [HELLO_R, CARE_R, offer], [HELLO_R, offer], [INTRO_R, offer]]
+        if kind == "roam":
+            forms.append([[(e[7:] if e.startswith("Hello. ") else e, k) for e, k in _look_tail(LOOK_STEM, talk)]])
+    if kind.startswith("group_room_"):            # the same words to a group: "두 분, 혹시 ..." / "여러분, 안녕하세요."
+        n = int(kind.rsplit("_", 1)[1])
+        forms = [[_fill([(f"{{who}}, {e[:1].lower() + e[1:]}", f"{{who}}, {k}") for e, k in f[0]], n)] + f[1:]
+                 for f in forms]
+    return forms
+
+
+def _form_weight(kind, form):
+    w = ROOM_FORM_W.get("room" if kind.startswith("group_room_") else kind)
+    return w[form] if w and form < len(w) else 1.0
+
+
 def _forms(kind, talk, period):
     """The part lists of `kind`: each a list of slots, each slot a list of (en, ko) parts."""
+    if _room_kind(kind):
+        return _room_forms(kind, talk)
     offer = OFFER if talk else QUIET
     intro = INTRO + (INTRO_ABLE if talk else [])
     fused = [[FUSED, OFFER_IF]] if talk else []
@@ -583,6 +666,8 @@ def _event_forms(kind, talk):
 
 
 def span(kind):
+    if _room_kind(kind):
+        return ROOM_TALK_S
     if kind.endswith("roam"):
         return EVENT_ROAM_S if kind.startswith("event") else ROAM_S
     if kind.startswith("event"):
@@ -640,8 +725,10 @@ def pick(kind, talk=True, period=None, rng=random):
     if kind in EVENT_KIND and event_on():   # the event's own lines while it is on (owner, 2026-12-17)
         kind, period = EVENT_KIND[kind], None
     every = bank(kind, talk, period)
-    fresh = [c for c in every if c[0] not in _recent[kind]] or every
-    form = rng.choice(sorted({c[2] for c in fresh}))   # each form as often (the long, full ones too), then a line
+    fresh = [c for c in every if c[0] not in _recent[kind]] or \
+        [c for c in every if c[0] not in list(_recent[kind])[-(len(every) // 2):]] or every   # a small bank: the older half
+    forms = sorted({c[2] for c in fresh})   # each form as often (the long, full ones too; a room kind by ROOM_FORM_W)
+    form = rng.choices(forms, [_form_weight(kind, f) for f in forms])[0]
     every = [c for c in every if c[2] == form]
     used = {p for ps in _parts for p in ps}
     fresh = [c for c in fresh if c[2] == form]

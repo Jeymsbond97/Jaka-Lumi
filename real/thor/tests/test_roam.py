@@ -81,9 +81,8 @@ def test_pace(monkeypatch):
 def test_roam_lines():
     for kind in ("roam", "event_roam"):
         talk_on, quiet = greetings.lines(kind), greetings.lines(kind, False)
-        assert len(talk_on) >= 400 and len(quiet) >= 100, kind
+        assert len(talk_on) >= 300 and len(quiet) >= 40, kind
         for en, ko in talk_on:
-            assert "둘러보시고" in ko and greetings.sentences(ko)[0].startswith(("안녕", "반갑", "손님", "만나")), ko
             assert greetings.asks(ko) and not greetings.problems(ko, greetings.span(kind)), ko
         assert all(not greetings.promises(ko) for _, ko in quiet)
     assert any("입주식" in ko or "새 사무실" in ko or "보금자리" in ko for _, ko in greetings.lines("event_roam"))

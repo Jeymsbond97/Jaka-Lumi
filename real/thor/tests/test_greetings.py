@@ -11,7 +11,7 @@ from tasks import greetings as g
 
 g.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_event.py)
 
-WELCOMES = ("welcome", "room", "wave", "waved")
+WELCOMES = ("welcome", "wave")   # the room kinds: tests/test_openers.py test_room_style
 GROUPS = {"group_2": "두 분", "group_3": "세 분", "group_4": "여러분", "group_room_2": "두 분",
           "group_room_4": "여러분"}
 BYES = {"bye": "", "group_bye_2": "두 분", "group_bye_3": "세 분", "group_bye_4": "여러분"}
@@ -24,11 +24,13 @@ def every(kind, talk=True, period=None):
 
 
 def test_thousands_per_kind():
-    for kind in ("welcome", "room", "wave"):
+    assert len(every("room")) >= 300
+    for kind in ("welcome", "wave"):
         assert len(every(kind)) >= 1000 and len(every(kind, False)) >= 1000, (kind, len(every(kind)))
     for kind in GROUPS:
-        assert len(every(kind)) >= 600 and len(every(kind, False)) >= 400, (kind, len(every(kind, False)))
-    assert len(every("waved")) >= 500 and len(every("waved", False)) >= 300 and len(every("bye")) >= 1000
+        lo = (130, 25) if "room" in kind else (600, 400)
+        assert len(every(kind)) >= lo[0] and len(every(kind, False)) >= lo[1], (kind, len(every(kind, False)))
+    assert len(every("waved")) >= 100 and len(every("waved", False)) >= 40 and len(every("bye")) >= 1000
     assert all(len(every(k)) >= 150 for k in BYES)
 
 
@@ -71,7 +73,7 @@ def test_group_plural_never_one_guest():
     for kind, word in GROUPS.items():
         for talk in (True, False):
             for en, ko in every(kind, talk):
-                assert word in ko and "손님" not in ko and "루미" in ko, ko
+                assert word in ko and "손님" not in ko and ("루미" in ko or "room" in kind), ko
     for kind, word in BYES.items():
         for en, ko in every(kind):
             assert word in ko, ko

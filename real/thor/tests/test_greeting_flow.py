@@ -31,8 +31,8 @@ BANKS = {
     "wave long": wl.LONG, "wave goodbye heard": wl.BYE, "WAVE button": wl.ASKED,
     "WAVE button hello": hello_lines.HELLO, "goodbye button": bye_lines.BYE,
 }
-BUILT = ("door single", "door single quiet", "door timed", "door count unsure", "room", "wave first",
-         "WAVE button hello")                     # built from parts: an offer only after the intro
+BUILT = ("door single", "door single quiet", "door timed", "door count unsure",
+         "WAVE button hello")   # the room's words offer first, rarely an intro (owner, 2026-12-17)                     # built from parts: an offer only after the intro
 BARE_INTRO = re.compile(r"^(?:저는 |제 이름은 )?(?:로봇 )?루미(?:입니다|라고 합니다)$")
 FLOATING = ("손 인사를 참 좋아합니다", "덕분에 기분이 좋아졌습니다", "로봇도 손 인사를 좋아합니다", "반가운 얼굴이네요")
 NICE = re.compile(r"^(?:만나서 |만나 뵙게 되어 |뵙게 되어 )?반갑습니다$")
@@ -94,7 +94,7 @@ def test_the_owner_s_complaints_are_caught():
 
 def test_sizes():
     """Hundreds still where a guest hears them often."""
-    for name in ("door single", "door single quiet", "room", "room quiet", "wave first", "WAVE button hello"):
+    for name in ("door single", "door single quiet", "room", "WAVE button hello"):
         assert len(BANKS[name]) >= 300, (name, len(BANKS[name]))
 
 

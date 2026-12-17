@@ -14,7 +14,7 @@ def test_composed_banks():
     for kind in g.KINDS + g.EVENT_KINDS:
         for talk in ((True,) if "bye" in kind else (True, False)):
             for en, ko in g.lines(kind, talk):
-                assert "?" not in ko and not QUESTION.search(ko), (kind, ko)
+                assert not QUESTION.search(ko), (kind, ko)   # a short question before the offer is fine
                 assert "손님" not in ko and "고객님" not in ko and "guest" not in en.lower(), (kind, ko)   # 2026-12-17
                 if talk and "bye" not in kind:
                     assert g.asks(ko) and door_lines.asks(ko), (kind, ko)   # the window opens after it
