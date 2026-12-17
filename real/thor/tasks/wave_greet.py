@@ -147,6 +147,12 @@ STAFF_BACK_EVENT_S = 300.0   # on an event day (greetings.event_on: the 입주�
                              # within minutes; most who cross are guests, and two guests in dark suits look alike)
                              # their "out" as staff only once they came back so today (real come-and-go): a guest
                              # leaving after a visit hears the guest goodbye
+RETURN_S = 1800.0            # s after their last door crossing (in or out) within which someone coming in again hears
+                             # no welcome and no introduction again, only door_lines.return_line; later the whole
+                             # welcome (owner, 2026-12-17: within 10 min, and 10-30 min the same)
+STAFF_EVENT_BACKS = 1        # on an event day the staff's "다녀오셨습니까" only for someone who came back within
+                             # STAFF_BACK_EVENT_S this often before already (clearly staff: real come-and-go; owner,
+                             # 2026-12-17); a guest's first quick come-back hears the return word
 DOOR_JOIN_S = 8.0            # s after the last of a group welcomed (seen off) that someone coming in (leaving) is one
                              # more of it: a short word without address; later a new guest (owner review, 2026-12-11)
 DOOR_UNSURE_S = 3.0          # s between two arrivals (leaves) from the two cameras within which their count is unsure:
@@ -975,6 +981,7 @@ class _DoorMemory:
 
 
 _door_memory = _DoorMemory()
+_door_again = {"in": False, "out": False}   # the last _door_staff's people all crossed within RETURN_S already
 
 
 def _door_staff(events, kind, now):
@@ -984,20 +991,24 @@ def _door_staff(events, kind, now):
     STAFF_BACK_EVENT_S of going out, and going out as staff only after such a come-back today. Each crossing is remembered (_door_memory); someone without a look is a guest."""
     from tasks import greetings
     event = greetings.event_on(now)
-    cases = []
+    cases, agains = [], []
     for e in events:
         k = e.get("track") or {}
         if k.get("look") is None and k.get("face") is None:
             cases.append(None)
+            agains.append(False)             # someone not known: a new guest, the whole welcome
             continue
         before = _door_memory.crossed(k.get("look"), k.get("face"), kind, now)
         back = bool(before) and kind == "in" and before["kind"] == "out" and \
             now - before["t"] <= (STAFF_BACK_EVENT_S if event else STAFF_BACK_S)
-        if event:
-            staff = back or bool(before) and kind == "out" and before["backs"] > 0
+        if event:                        # clearly staff only (STAFF_EVENT_BACKS): else the guest's lines
+            staff = back and before["backs"] >= STAFF_EVENT_BACKS or \
+                bool(before) and kind == "out" and before["backs"] > STAFF_EVENT_BACKS
         else:
             staff = bool(before) and (back or before["n"] >= STAFF_CROSSINGS)
         cases.append(door_lines.staff_case(kind, back, now) if staff else None)
+        agains.append(bool(before) and now - before["t"] <= RETURN_S)
+    _door_again[kind] = bool(agains) and all(agains)   # every one of them crossed within RETURN_S (_door_welcome)
     if cases and all(cases):
         return cases[0]
     return None
@@ -1029,6 +1040,10 @@ def _door_welcome(ins, now):
     _door_said["in"] = max(e["t"] for e in ins)
     if staff:                                    # the staff: never the introduction or thanks for the visit
         _say([door_lines.staff_line(staff)], _lang(), True)
+        return
+    if _door_again["in"]:                        # back within RETURN_S (owner, 2026-12-17): no welcome again
+        log(f"Welcome: {len(ins)} back through the door within {RETURN_S / 60:.0f} min: no welcome again")
+        _say([door_lines.return_line()], _lang(), True)
         return
     _say([door_lines.welcome(len(ins), more, now, talk=_talk(), sure=sure)], _lang(), True, ins[0]["bearing"])
 

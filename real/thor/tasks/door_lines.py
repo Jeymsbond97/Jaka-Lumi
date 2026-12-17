@@ -144,6 +144,12 @@ NEUTRAL_SHORT = [   # short words without address; no longer said at the door (o
     ("Hello, you are welcome.", "안녕하십니까, 환영합니다."),
     ("Welcome, thank you for coming.", "어서 오십시오, 와 주셔서 감사합니다."),
 ]
+RETURN = [   # someone who crossed the door within wave_greet.RETURN_S comes in again: no welcome, no introduction
+    ("Good to see you again.", "다시 뵈니 반갑습니다."),                     # (owner, 2026-12-17)
+    ("Good to see you again. Please make yourself comfortable.", "다시 뵈니 반갑습니다. 편히 계십시오."),
+    ("Nice to see you again.", "다시 뵙게 되어 반갑습니다."),
+    ("Nice to see you again. Please feel at ease.", "다시 뵙게 되어 반갑습니다. 편하게 계십시오."),
+]
 CHAT_WELCOME = [("Welcome.", "어서 오십시오.")]   # someone comes in while Lumi talks with someone else: between its
                                                 # sentences, nothing more (owner review, 2026-12-11)
 NEUTRAL_BYE = [
@@ -421,7 +427,7 @@ def _group(lines, more, n):
 # here are those the count is unsure of and the staff's
 _COMBOS = {"neutral": greeting(NEUTRAL_GREET, HELP, WELCOME_SYLLABLES),
            "neutral_quiet": greeting(NEUTRAL_GREET, HELP_QUIET_DOOR, WELCOME_SYLLABLES),
-           "neutral_short": _all(NEUTRAL_SHORT), "neutral_bye": _all(NEUTRAL_BYE),
+           "return": _all(RETURN), "neutral_short": _all(NEUTRAL_SHORT), "neutral_bye": _all(NEUTRAL_BYE),
            **{f"staff_{k}": [c for c in _all(v) if not c[0][1].rstrip().endswith("?")] for k, v in STAFF.items()}}
 # a staff line may ask "다녀오셨습니까?" first, but never ends on a question (owner, 2026-12-17)
 NEUTRAL_WELCOME = list(dict.fromkeys(l for l, _ in _COMBOS["neutral"] + _COMBOS["neutral_quiet"]))
@@ -523,6 +529,15 @@ def staff_case(kind, back, now=None):
     if kind == "in":
         return "back" if back else "hello"
     return "done" if _hour(now) >= STAFF_DONE_FROM else "out"
+
+
+def return_line(rng=random):
+    """The short word for someone (or a group) back through the door within wave_greet.RETURN_S: no 환영, no
+    introduction, no address (owner, 2026-12-17). Never the same twice running (a small bank)."""
+    last = _recent["return"][-1] if _recent["return"] else None
+    line = rng.choice([c[0] for c in _COMBOS["return"] if c[0] != last])
+    _recent["return"].append(line)
+    return line
 
 
 def staff_line(case, rng=random):

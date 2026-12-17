@@ -146,8 +146,10 @@ def test_staff_on_the_event_day(door):
     assert _cross("out", t + 600) is None               # ... leaves after a visit: the guest goodbye
     assert _cross("in", t + 1800) is None               # back 20 min later: a guest again (was "back")
     assert _cross("out", t + 1900) is None              # 4 crossings, but never out and back within minutes
-    assert _cross("in", t + 1960) == "back"             # back within a minute: clearly staff
-    assert _cross("out", t + 2000) in ("out", "done")   # real come-and-go: the staff's goodbye
+    assert _cross("in", t + 1960) is None               # back within a minute once: a guest who stepped out (owner,
+    assert _cross("out", t + 2000) is None              # 2026-12-17: the return word, test_door_return.py)
+    assert _cross("in", t + 2050) == "back"             # again within minutes: clearly staff
+    assert _cross("out", t + 2100) in ("out", "done")   # real come-and-go: the staff's goodbye
     assert _cross("in", t + 3000, look=B) is None       # someone else: a guest
 
 
