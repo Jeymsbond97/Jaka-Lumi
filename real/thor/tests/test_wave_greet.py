@@ -1434,6 +1434,11 @@ wave_on = [3.0 * (-1) ** i for i in range(30)]                  # a real wave: 3
 r = _waving(120, wave_on)
 first = r.index(True) if True in r else None                    # found once it went on SUSTAIN_S, then all along
 assert first is not None and waving.SUSTAIN_S * 10 <= first <= (waving.SUSTAIN_S + 0.5) * 10 and all(r[first:]), r
+real_person = _person                                           # someone right by the camera, the raised hand
+_person = lambda px: {**real_person(px), "kp": real_person(px)["kp"] - [0, 190, 0]}   # above the frame (live,
+assert not any(_waving(120, wave_on)), "a palm out of the frame is no wave"           # 2026-12-17): their body moves
+_person = real_person
+
 # the detector on the recordings: every wave found, nothing else ever counts as waving
 DATA = Path(__file__).parent / "data" / "waves"
 if DATA.exists():

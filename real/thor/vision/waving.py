@@ -132,6 +132,8 @@ class Watcher:
             tr["at"], tr["seen"] = at, t
             shoulders = np.hypot(ls[0] - rs[0], ls[1] - rs[1])
             hand = _hand(p["kp"]) if shoulders >= MIN_SHOULDER_PX else None
+            if hand and not (0 <= hand[0][0] < gray.shape[1] and 0 <= hand[0][1] < gray.shape[0]):
+                hand = None          # the palm out of the frame (someone right by the camera): its box is their body
             swing_px = max(FLOW_MIN_PX, FLOW_PX * min(1.0, shoulders / FLOW_SHOULDER_PX))
             f = _flow_x(self.prev, gray, hand, swing_px) if hand and self.prev is not None else 0.0
             tr["flows"] = [(ft, v) for ft, v in tr["flows"] if t - ft <= WINDOW_S] + [(t, f)]
