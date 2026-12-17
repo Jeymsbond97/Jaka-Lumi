@@ -1050,6 +1050,8 @@ done.clear()
 # the head rests toward the door on the charger (owner, 2026-12-11): its yaw at the door's middle (+ left), its pitch at
 # the faces there; after a hello at the door it goes straight back there once the hello and its swings end (owner,
 # 2026-12-11: never linger on them, they pass Lumi's side or go behind it); after a waver, with the waist; switched off, with the waist. DOOR None or off the charger: as before
+real_door0, real_rest_deg0 = g.DOOR, g.DOOR_REST_DEG   # these checks on the 2026-12-09 door and a rest toward its
+g.DOOR, g.DOOR_REST_DEG = ((0.84, 3.63), (1.94, 1.61)), -27.9   # middle (the charger's old place); the real one below
 assert g.door_head() == (-27.9, 4.2), g.door_head()
 assert g.door_head(10.0) == (-37.9, 4.2)            # the waist 10 deg left: the head that much more to the right
 assert g.rest_head(False) == (0.0, head.HEAD_REST_PITCH) and g.rest_head(True) == (-27.9, 4.2)
@@ -1255,6 +1257,57 @@ g.DOOR, g._at_dock = real_door, real_dock
 g._home, g._new_passer, g._mark_passed, g._idle = real_home3, real_new3, real_mark3, real_idle3
 g._door_events.clear()
 arm["at"] = "look"
+fresh()
+g._st.update(up=False, held=False, head_out=0.0)
+g.DOOR, g.DOOR_REST_DEG = real_door0, real_rest_deg0
+
+# the charger moved (2026-12-17): the waist rests where the owner turned it, toward the door (DOOR_REST_DEG), the head
+# the rest of the way to its middle. That rest is the right-hand limit of every turn to people there; to the left the
+# waist turns as far as they need (WAIST_LEFT_DEG); off the charger within WAIST_MAX_DEG of the front as before. After
+# a waver it goes straight back (HOME_HOLD_S, not HOLD_S)
+assert g.door_waist() == g.DOOR_REST_DEG == -60.8 and abs(g.door_bearing() - g.DOOR_REST_DEG) < 12.0
+assert g.door_head(g.DOOR_REST_DEG) == (-9.4, 4.5), g.door_head(g.DOOR_REST_DEG)
+real_rest4, real_wto4, real_wturn4 = g._rest, fetch._waist_to, fetch._waist_turn
+waist = {"at": -60.8}
+
+
+def waist_to4(rel, in_place=False, look=None):
+    done.append(f"waist {rel:+.1f} look {look}")
+    waist["at"] = rel
+    return True
+
+
+fetch._waist_to, fetch._waist_turn, g._rest = waist_to4, (lambda: waist["at"]), g.door_waist
+assert g._waist_span() == (-60.8, g.WAIST_LEFT_DEG) and g._hold_s() == g.HOME_HOLD_S < g.HOLD_S
+for start, bearing, want in ((-60.8, -30.0, ["head -30"]),             # right of the rest: the head only
+                             (-40.0, -45.0, ["waist -60.8 look -45.0"]),   # back to the rest at most, the head on
+                             (-60.8, 50.0, ["waist -10.8 look 50.0"]),     # left: as far as they need
+                             (100.0, 60.0, ["waist +120.0 look 60.0"])):   # up to WAIST_LEFT_DEG
+    done.clear()
+    waist["at"] = start
+    g._face(bearing)
+    assert done == want, (start, bearing, done)
+    assert g._waist_span()[0] <= waist["at"] <= g._waist_span()[1]
+g._rest = lambda: 0.0                                # off the charger: the front, +-WAIST_MAX_DEG, HOLD_S
+assert g._waist_span() == (-g.WAIST_MAX_DEG, g.WAIST_MAX_DEG) and g._hold_s() == g.HOLD_S
+waist["at"] = 0.0
+done.clear()
+g._face(-50.0)
+assert done == ["waist -30.0 look -50.0"], done
+g._rest = g.door_waist                               # a waver at home: straight back to the door rest after HOME_HOLD_S
+real_dock4, g._at_dock = g._at_dock, (lambda: True)
+fresh()
+waist["at"] = -60.8
+waver["w"] = W(40.0)
+run(9800.0, 9800.0)
+assert "waist -20.8 look 40.0" in done and waist["at"] == -20.8, done
+waver["w"] = None
+done.clear()
+run(9800.5, 9800.0 + g.HOME_HOLD_S - 0.5)
+assert not any(d.startswith("waist") for d in done), done   # not before HOME_HOLD_S
+run(9800.0 + g.HOME_HOLD_S + 0.5, 9800.0 + g.HOME_HOLD_S + 0.5)
+assert done[0] == "waist -60.8 look None" and waist["at"] == -60.8 and done[-1] == "head -9", done
+fetch._waist_to, fetch._waist_turn, g._rest, g._at_dock = real_wto4, real_wturn4, real_rest4, real_dock4
 fresh()
 g._st.update(up=False, held=False, head_out=0.0)
 

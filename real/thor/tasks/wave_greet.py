@@ -45,7 +45,10 @@ DEPTH_JUMP_M = 0.5           # m further than the nearest of their box that a pe
 NEAR_PCT = 10                # % of the box's depth that is nearest: the person (_near_depth; replays 2026-12-14)
 PERSON_H_M = 1.65            # m a person's box is tall, for their distance without shoulders or depth (estimate)
 HOLD_S = 15.0                # s the waist stays on the last one who waved, then back to its rest, the hand kept up and
-                             # the idle swings at once (owner: every 15 s on the charger, also among many people)
+                             # the idle swings at once (owner: every 15 s on the charger, also among many people). Off
+                             # the charger only now: there HOME_HOLD_S
+HOME_HOLD_S = 2.0            # s after the last wave (its owed swings done) that the waist and the head go back to the
+                             # door rest (owner, 2026-12-17: straight back after every greeting; estimate)
 GONE_S = 10.0                # s a greeted person may be out of both cameras' view and still be known (no new intro)
 ROOM_GONE_S = 1800.0         # s someone greeted in the room (or waved at, welcomed at the door) may be out of view and
                              # still not be greeted again (owner, 2026-12-11: 30 min, was GONE_S)
@@ -151,10 +154,11 @@ DOOR_BYE_FRESH_S = 4.0       # s a leave waits for its goodbye (a sentence still
                              # they are gone and nothing is said (estimate, to tune live)
 HEAD_CAM_H_M = 1.38          # m above the floor of the head camera, the lift down (Lumi is 1.46 m tall; estimate)
 FACE_H_M = 1.6               # m above the floor of a standing adult's face (estimate)
-ASK_HOLD_S = 5.0             # s the head stays on a guest after a line that asked them something, then back to the door
-                             # (sooner when nobody is in view any more; owner review, 2026-12-11)
+ASK_HOLD_S = 2.0             # s the head stays on a guest after a line that asked them something, then back to the door
+                             # (sooner when nobody is in view any more; owner review, 2026-12-11; 2026-12-17: straight
+                             # back after every greeting, was 5)
 HEAD_BACK_GONE_S = 3.0       # s after the head turned to someone at home before it may go back to the door because
-                             # nobody is in view any more (else after HOLD_S)
+                             # nobody is in view any more (else after _hold_s())
 FACING_LOOKS = 2             # looks in a row a person faces Lumi (nose and both eyes seen, the shoulders the right way
                              # round) before the room greeting: never someone whose back is turned (owner, 2026-12-11)
 AWAY_M = 0.3                 # m further than the nearest Lumi saw them: walking away, not greeted (estimate; the depth of a
@@ -1542,7 +1546,7 @@ def step(now):
         st["owed"] = GREET_SWINGS        # the hand up already: this many swings even if they stop sooner
     if w:
         st["last_wave"] = now
-        st["held"] = False               # facing them now: after HOLD_S the waist goes back to its rest (held again)
+        st["held"] = False               # facing them now: after _hold_s() the waist goes back to its rest (held again)
     if not st["up"]:
         if w and now > st["refused_until"]:
             st["up"] = _greet(w, st["lang"])
@@ -1599,8 +1603,8 @@ def step(now):
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
             elif st["head_out"] and (_home() or _door_ok()) and (
-                    now - st["head_out"] >= (st["head_hold"] or HOLD_S) or
-                    now - st["head_out"] >= min(HEAD_BACK_GONE_S, st["head_hold"] or HOLD_S) and _nobody_seen(now)):
+                    now - st["head_out"] >= (st["head_hold"] or _hold_s()) or
+                    now - st["head_out"] >= min(HEAD_BACK_GONE_S, st["head_hold"] or _hold_s()) and _nobody_seen(now)):
                 st["head_out"] = st["head_hold"] = 0.0   # they left, or the hold is over: the waist (when turned) and the
                 _busy.set()                      # head back toward the door
                 try:
@@ -1614,7 +1618,7 @@ def step(now):
                 log(f"keep alive at home: a wave toward {0.0 if b is None else b:+.0f} deg")
                 _held_swings(0.0 if b is None else b, _idle, now)
                 st["idle_at"] = now
-    elif now - st["last_wave"] > HOLD_S:           # nobody waves: the hand stays up (owner), the waist to its rest
+    elif now - st["last_wave"] > _hold_s():        # nobody waves: the hand stays up (owner), the waist to its rest
         _rest_waist()
         st["held"], st["idle_at"], st["held_at"] = True, now - IDLE_WAVE_EVERY_S, 0.0   # swings due at once
 
