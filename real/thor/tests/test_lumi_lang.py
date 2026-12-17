@@ -134,6 +134,20 @@ def test_english_only_on_a_sentence():
     assert "lang = self.heard_lang(rest) if rest else self.lang" in src
 
 
+def test_goodbye_heard_in_the_talks_language():
+    """A goodbye heard is answered in the talk's language: a lone "Bye." gets a Korean goodbye unless the talk is in
+    English (live, 2026-12-17: "Bye." got an English goodbye)."""
+    L = fresh()
+    stt("Bye.", prob=0.95)
+    assert L.bye_lang("Bye.") == 1
+    stt("안녕히 계세요.", "ko")
+    assert L.bye_lang("안녕히 계세요.") == 1
+    L.lang = "en"
+    stt("Bye.")
+    assert L.bye_lang("Bye.") == 0
+    assert "wave_greet.heard_bye(self.bye_lang(text))" in Path(lumi.__file__).read_text()
+
+
 def test_fallbacks_in_korean():
     src = Path(lumi.__file__).read_text()
     assert 'mouth.say("I\'m right here.")' not in src and 'mouth.say("Sorry, I can\'t get closer' not in src

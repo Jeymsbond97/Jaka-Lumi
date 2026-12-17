@@ -3351,6 +3351,12 @@ class Lumi:
         log(f"  {text!r}: not a real English sentence, the talk stays in Korean")
         return self.lang
 
+    def bye_lang(self, text):
+        """The language to answer a goodbye heard in (wave_greet.heard_bye: 0 English, 1 Korean): the talk's, as
+        heard_lang has it, so a lone "Bye." (noise is often read as English) gets a Korean goodbye (live, 2026-12-17:
+        an English goodbye to "Bye." with no English talk)."""
+        return 0 if self.heard_lang(text) == "en" else 1
+
     def _doa_sample(self, mics, true_deg, ref=None):
         try:
             c = doa.add_sample(mics, true_deg, ref)
@@ -4079,7 +4085,7 @@ class Lumi:
         talk = talk_allowed(getattr(self, "modes", None))
         if text and not during and said_goodbye(text) and not (talk and WAKE.search(text)) and ears.understood() and \
                 not mouth.own_voice(u) and not self.own_echo(text, BYE_ECHO_S) and \
-                wave_greet.heard_bye(int(bool(re.search(r"[가-힣]", text)))):
+                wave_greet.heard_bye(self.bye_lang(text)):
             log(f"  heard a goodbye {text!r}: answered (Welcome at home)")   # owner, 2026-12-09: with only Welcome on
             return True                                      # too, no wake word, no talk started; said to Lumi by
         if not talk:                                         # name with Greeter / Patrol on, it is a call as before
