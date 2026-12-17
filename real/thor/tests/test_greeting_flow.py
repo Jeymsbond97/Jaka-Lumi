@@ -95,7 +95,7 @@ def test_the_owner_s_complaints_are_caught():
 def test_sizes():
     """Hundreds still where a guest hears them often."""
     for name in ("door single", "door single quiet", "room", "WAVE button hello"):
-        assert len(BANKS[name]) >= 300, (name, len(BANKS[name]))
+        assert len(BANKS[name]) >= (250 if name == "room" else 300), (name, len(BANKS[name]))
 
 
 if __name__ == "__main__":

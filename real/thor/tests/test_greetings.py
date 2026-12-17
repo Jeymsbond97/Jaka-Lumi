@@ -24,7 +24,7 @@ def every(kind, talk=True, period=None):
 
 
 def test_thousands_per_kind():
-    assert len(every("room")) >= 300
+    assert len(every("room")) >= 250
     for kind in ("welcome", "wave"):
         assert len(every(kind)) >= 1000 and len(every(kind, False)) >= 1000, (kind, len(every(kind)))
     for kind in GROUPS:

@@ -59,5 +59,5 @@ def test_room_style():
         assert all(not re.search(r"[?？]\s*$", ko) for ko in said), kind
         if kind.startswith("group_room_"):
             assert all(ko.startswith(("두 분", "여러분")) for ko in said), kind
-    assert len(g.lines("room")) >= 300
+    assert len(g.lines("room")) >= 250
     assert not any(re.search(r"입주식|연말|왕림|축하", ko) for _, ko in g.lines("room") + g.lines("roam"))

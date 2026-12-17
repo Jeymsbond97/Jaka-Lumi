@@ -403,14 +403,12 @@ ROOM_TALK_S = (2.5, 9.5)
 HELLO_R = [("Hello.", "안녕하세요.")]
 CARE_R = [
     ("How is your day going?", "오늘 하루 잘 보내고 계십니까?"),
-    ("I hope you are having a good day.", "오늘도 좋은 하루 보내고 계시길 바랍니다."),
+    ("I hope you are having a good day.", "좋은 하루 보내고 계시길 바랍니다."),
     ("Please look around at your ease.", "편하게 둘러보십시오."),
     ("Please take your time looking around.", "천천히 둘러보십시오."),
-    ("Are you enjoying your time here?", "즐거운 시간 보내고 계십니까?"),
     ("Is everything comfortable for you?", "불편하신 점은 없으십니까?"),
     ("Are you looking for something?", "혹시 찾으시는 것이 있으십니까?"),
     ("Do you need any help?", "혹시 도움이 필요하십니까?"),
-    ("Please feel free to look around Cutshion's office.", "쿳션 사무실을 편하게 둘러보십시오."),
     ("I hope you are having a pleasant time.", "즐거운 시간 보내고 계시길 바랍니다."),
 ]
 OFFER_R = [
@@ -420,11 +418,11 @@ OFFER_R = [
     ("If you need anything, please call me.", "필요하신 것이 있으시면 불러 주십시오."),
     ("If you need help, please call me.", "혹시 도움이 필요하시면 저를 불러 주십시오."),
     ("Please tell me anything you would like to know.", "궁금하신 것은 무엇이든 말씀해 주십시오."),
-    ("If you need me, please call me any time.", "필요하시면 언제든 저를 불러 주십시오."),
+    ("If you need me, please call me any time.", "필요하시면 저를 불러 주십시오."),
     ("If you have a question, please tell me.", "혹시 궁금하신 점이 있으시면 말씀해 주십시오."),
     ("If there is anything I can do, please feel free to tell me.", "제가 도와드릴 일이 있으면 편하게 말씀해 주십시오."),
     ("If you are curious about Cutshion, I will tell you.", "쿳션에 대해 궁금하신 점이 있으시면 제가 알려 드리겠습니다."),
-    ("If you have a question, please feel free to tell me any time.", "질문이 있으시면 언제든 편하게 말씀해 주십시오."),
+    ("If you have a question, please feel free to tell me any time.", "질문이 있으시면 편하게 말씀해 주십시오."),
     ("Please feel free to ask me anything.", "무엇이든 편하게 물어봐 주십시오."),
     ("I am close by, so please call me if you need me.", "제가 가까이 있으니 필요하시면 불러 주십시오."),
     ("Just call me and I will help you.", "언제든 불러 주시면 도와드리겠습니다."),
@@ -435,7 +433,6 @@ QUIET_R = [
     ("I hope you have a pleasant time.", "즐거운 시간 보내시길 바랍니다."),
     ("I hope you enjoy the rest of your visit.", "남은 방문도 즐겁게 보내시길 바랍니다."),
     ("Have a good time here.", "좋은 시간 보내십시오."),
-    ("Please make yourself comfortable.", "편히 머무르십시오."),
     ("Have a comfortable time.", "편안한 시간 보내십시오."),
     ("I hope the rest of your day goes well.", "남은 시간도 잘 보내시길 바랍니다."),
 ]
@@ -463,7 +460,8 @@ def _room_forms(kind, talk):
         if kind == "roam":
             forms.append([[(e[7:] if e.startswith("Hello. ") else e, k) for e, k in _look_tail(LOOK_STEM, talk)]])
     if kind.startswith("group_room_"):            # the same words to a group: "두 분, 혹시 ..." / "여러분, 안녕하세요."
-        n = int(kind.rsplit("_", 1)[1])
+        n = int(kind.rsplit("_", 1)[1])          # no introduction to a group (review, 2026-12-17)
+        forms = [f for f in forms if f[0] is not INTRO_R]
         forms = [[_fill([(f"{{who}}, {e[:1].lower() + e[1:]}", f"{{who}}, {k}") for e, k in f[0]], n)] + f[1:]
                  for f in forms]
     return forms
