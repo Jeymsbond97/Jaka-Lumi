@@ -34,6 +34,10 @@ def _clips_dir():
 
 CLIPS = _clips_dir()
 LABELS = CLIPS / "labels.json"
+DOOR_1209 = ((0.84, 3.63), (1.94, 1.61))   # wave_greet.DOOR at the charger's old place (measured 2026-12-09): the
+                             # clips recorded before it moved, 2026-12-17, are replayed with it (their spots are in
+                             # that base frame)
+MOVED = "20261217"           # the first clip name (its start, YYYYMMDD_HHMMSS) at the charger's new place
 MATCH_S = 4.0                # s between an event and the labelled one it is
 MATCH_LATE_S = 6.0           # s an arrival may come after its label: a label marks them at the door (behind the glass
                              # or in the doorway), Lumi knows only DOOR_IN_M inside, 2-5 s later (replays 2026-12-14)
@@ -56,6 +60,12 @@ def _image(clip, f):
     return img, depth
 
 
+def clip_door(clip):
+    """The door the clip was recorded at: DOOR_1209 before the charger moved, else wave_greet.DOOR."""
+    from tasks import wave_greet as g
+    return DOOR_1209 if Path(clip).name < MOVED else g.DOOR
+
+
 def reset(g):
     """The door watch as at a start."""
     for c in g.CAMERAS:
@@ -71,6 +81,16 @@ def run_spots(clip, every=1):
     reset(g)
     intr = json.loads((clip / "intrinsics.json").read_text())
     watchers, out, count = {}, [], {}
+    door, g.DOOR = g.DOOR, clip_door(clip)
+    try:
+        _run_spots(g, waving, clip, intr, watchers, out, count, every)
+    finally:
+        g.DOOR = door
+    (clip / "spots.json").write_text(json.dumps(out))
+    return out
+
+
+def _run_spots(g, waving, clip, intr, watchers, out, count, every):
     for f in frames(clip):
         cam = f["cam"]
         count[cam] = count.get(cam, 0) + 1
@@ -84,8 +104,6 @@ def run_spots(clip, every=1):
         spots = g.look_frame(cam, watcher, f["t"], img, depth, intr[cam], f.get("yaw") or 0.0, waist, f["t"])
         out.append([f["t"], cam, [[b, d, list(s), cut] for b, d, s, cut, *_ in spots]])   # no looks: numbers of
         # people, kept local, are not needed for the door's events
-    (clip / "spots.json").write_text(json.dumps(out))
-    return out
 
 
 def events(clip, spots=None):
@@ -96,13 +114,14 @@ def events(clip, spots=None):
     reset(g)
     t0 = frames(clip)[0]["t"]
     log, keep, g.log, g.DOOR_KEEP_S = g.log, g.DOOR_KEEP_S, (lambda *a: None), 1e9   # every event of the clip
+    door, g.DOOR = g.DOOR, clip_door(clip)
     try:
         for t, cam, ss in spots:
             g._door_look(cam, g.door_spots([(x[0], x[1], tuple(x[2]), *x[3:]) for x in ss]), t)
         for c in g.CAMERAS:                       # the end: tracks still open end as they would
             g._door_look(c, [], spots[-1][0] + 2 * g.DOOR_TRACK_S if spots else 0.0)
     finally:
-        g.log, g.DOOR_KEEP_S = log, keep
+        g.log, g.DOOR_KEEP_S, g.DOOR = log, keep, door
     return [{"t": round(e["t"] - t0, 1), "kind": e["kind"], "bearing": round(e["bearing"]), "d": round(e["d"], 1),
              "cam": e["cam"]} for e in sorted(g._door_events, key=lambda e: e["t"])]
 

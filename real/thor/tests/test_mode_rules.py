@@ -111,7 +111,9 @@ lumi.arm_route.where = lambda now=None: pose["at"]
 fetch._at_pose = lambda name: name == pose["at"]
 lumi.arm_route.plan = lambda target, holding=False, leaf=False, now=None: [target]
 lumi.arm_route.move = lambda seq, speed=None, holding=False: moved.append((seq[-1], speed)) or pose.update(at=seq[-1])
-fetch._waist_to = lambda rel, in_place=False, look=None: True
+fetch._waist_to = lambda rel, in_place=False, look=None, vel=None: True
+lumi.wave_greet.waist_now = lambda: lumi.home_waist()   # the waist at its rest toward the door: never the body API
+lumi.head.turn = lambda *a, **k: None                   # the head toward the door from there
 assert lumi.waist_home_rest("test")
 assert moved == [(wave.START, lumi.HOME_ARM_SPEED)], moved
 moved.clear()

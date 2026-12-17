@@ -40,6 +40,14 @@ def test_score():
     assert dr.score(found, truth) == {"in": (2, 2, 1), "out": (1, 0, 1)}
 
 
+def test_clip_door():
+    """The clips recorded before the charger moved (2026-12-17) are replayed with the door measured there then; later
+    ones with wave_greet.DOOR."""
+    from tasks import wave_greet as g
+    assert dr.clip_door(dr.CLIPS / "20261211_145731") == dr.DOOR_1209 == ((0.84, 3.63), (1.94, 1.61))
+    assert dr.clip_door(dr.CLIPS / "20261217_120000") == g.DOOR != dr.DOOR_1209
+
+
 @pytest.mark.skipif(not _clips(), reason="no labelled door clips here (tests/data/door_clips, local only)")
 def test_door_replay():
     total = {"in": [0, 0, 0], "out": [0, 0, 0]}

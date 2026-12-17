@@ -82,10 +82,17 @@ KEEP_QUIET_S = 30.0          # s without a wave before keep alive (owner, 2026-1
                              # at home (Welcome) it waves every IDLE_WAVE_EVERY_S until someone comes or waves
 KEEP_ALIVE = False           # keep alive on or off, on the way and at home (owner, 2026-12-09: off for now, Lumi
                              # waves only at people it sees)
-DOOR = ((0.84, 3.63), (1.94, 1.61))   # m (right, ahead) from the base on its charger: the two ends of the glass door Lumi
-                             # faces there (hinge post, right post), from both cameras' depth 2026-12-09 (owner: Lumi
-                             # is turned to the door on purpose). Measure again when the charger moves. None: no door,
-                             # nobody is greeted by voice and people behind the glass are waved at like the others
+DOOR = ((2.42, 2.06), (2.80, -0.18))  # m (right, ahead) from the base on its charger: the two ends of the glass door Lumi
+                             # faces there (hinge post, right post), from both cameras' depth 2026-12-17 after the
+                             # charger moved (the floor at both posts, the two cameras within 0.2 m; its middle at -70
+                             # deg, 2.8 m, as the lidar matched to the 2026-12-11 clips' gives; 2026-12-09:
+                             # (0.84, 3.63) to (1.94, 1.61)). Measure again when the charger moves, with DOOR_REST_DEG.
+                             # None: no door, nobody is greeted by voice and people behind the glass are waved at like
+                             # the others
+DOOR_REST_DEG = -60.8        # deg from the front (+ left, fetch._waist_turn) the waist rests at on the charger, toward
+                             # the door: the owner turned it there by hand, 2026-12-17 (status waist -60.74), the head
+                             # aims the rest of the way at the door's middle (door_head). The right-hand limit of every
+                             # waist turn to people there (owner): it turns left from it as far as they need
 DOOR_OUT_M = 0.5             # m inside the door line at most where someone coming in is first seen (the doorway;
                              # estimate), and where they were at most DOOR_ENTER_S before they are in
 DOOR_IN_M = 0.9              # m inside the door line they reach: they came in (estimate; depth of a person +-0.2 m)
@@ -243,15 +250,37 @@ def door_head(waist=0.0):
     return (round(max(-head.YAW_LIMIT, min(head.YAW_LIMIT, yaw)), 1) + 0.0, round(max(lo, min(hi, pitch)), 1))   # no -0.0
 
 
-def door_waist():
-    """The waist's rest toward the door's middle (deg from the base's front, + left), within WAIST_MAX_DEG, so that the
-    torso camera faces the door too (owner, 2026-12-11); None without a door. assistant/lumi.py rests the waist here on
-    the charger with Welcome on (start's rest), turned like every waist turn (fetch._waist_to checks the arm's sweep)."""
+def door_bearing():
+    """The bearing of DOOR's middle from the base on its charger (deg from the base's front, + left); None without a
+    door."""
     if DOOR is None:
         return None
     (ax, ay), (bx, by) = DOOR
-    bearing = math.degrees(math.atan2(-(ax + bx) / 2, (ay + by) / 2))
-    return round(max(-WAIST_MAX_DEG, min(WAIST_MAX_DEG, bearing)), 1)
+    return round(math.degrees(math.atan2(-(ax + bx) / 2, (ay + by) / 2)), 1)
+
+
+def door_waist():
+    """The waist's rest toward the door (deg from the base's front, + left): DOOR_REST_DEG, where the owner turned it
+    by hand (2026-12-17), so that the torso camera faces the door too (owner, 2026-12-11); None without a door.
+    assistant/lumi.py rests the waist here on the charger (start's rest), turned like every waist turn (fetch._waist_to
+    checks the arm's sweep)."""
+    return None if DOOR is None else DOOR_REST_DEG
+
+
+def _waist_span():
+    """(right, left) limits (deg from the front, + left) of a waist turn to people: from the rest toward the door (the
+    right-hand limit, owner 2026-12-17) to WAIST_LEFT_DEG when it rests there, else within WAIST_MAX_DEG of the
+    front."""
+    rest = _rest()
+    if abs(rest) < 1.0:
+        return -WAIST_MAX_DEG, WAIST_MAX_DEG
+    return rest, max(rest, WAIST_LEFT_DEG)
+
+
+def _hold_s():
+    """s after the last wave before the waist and the head go back to their rest: HOME_HOLD_S when it rests toward the
+    door, else HOLD_S."""
+    return HOLD_S if abs(_rest()) < 1.0 else HOME_HOLD_S
 
 
 def waist_now():

@@ -325,18 +325,20 @@ def on_charger():
 
 
 def home_waist():
-    """The waist's rest on the charger (deg from the front, + left): toward the door with Welcome on and the door known
-    (wave_greet.door_waist: the torso camera faces it too, owner 2026-12-11), else HOME_WAIST_DEG."""
-    door = wave_greet.door_waist() if welcome_on() else None
+    """The waist's rest on the charger (deg from the front, + left): toward the door when it is known
+    (wave_greet.door_waist: the torso camera faces it too, owner 2026-12-11; with Welcome off too, owner 2026-12-17:
+    "it must stand like this"), else HOME_WAIST_DEG. Drives start at the front (waist_home)."""
+    door = wave_greet.door_waist()
     return HOME_WAIST_DEG if door is None else door
 
 
-def waist_home_rest(why):
+def waist_home_rest(why, slow=False):
     """On the charger with nothing to do (after a drive home, at a conversation's end): the empty arm slowly from its
-    rest (arm_route.REST) to look and the waist to HOME_WAIST_DEG (owner, 2026-11-04); every order that moves the arm
+    rest (arm_route.REST) to look and the waist to its rest (home_waist; owner, 2026-11-04); every order that moves the arm
     or the base takes it to REST first again (waist_home fold). With the wave greeting on and the hand up, the waist
     turns with the hand kept up (owner, 2026-11-07). Checked like every move. Not while a task runs, with something in
-    the hand or the arm out (a hand held out). True when both are there."""
+    the hand or the arm out (a hand held out). True when both are there. `slow`: the waist turns at
+    fetch.WAIST_SLOW_VEL (arriving at the charger, owner 2026-12-17)."""
     from tasks import fetch
     if flower_running():
         log(f"  waist / arm rest skipped ({why}): the flower hand-over runs")
@@ -629,8 +631,9 @@ COME_TIMEOUT = 60.0                # s
 MAX_MOVE_M = 3.0                   # m; "move forward N metres" is limited to this
 REACH_COME_M = 1.5                 # m; a person further than this is driven to first (come_to, COME_STOP), the hand is
                                    # never held out from afar (owner, 2026-10-28)
-HOME_WAIST_DEG = 0.0               # deg (+ left) from the front the waist rests at on the charger (owner: the front,
-                                   # the robot stands facing the people); every drive turns it back to the front first
+HOME_WAIST_DEG = 0.0               # deg (+ left) from the front the waist rests at on the charger without a door
+                                   # (wave_greet.DOOR None; with it: wave_greet.DOOR_REST_DEG, home_waist); every drive
+                                   # turns it back to the front first
 IDLE_AFTER_S = 15.0                # s without a word to Lumi on the charger before the wave greeting waves now and then
                                    # (tasks/wave_greet.py IDLE_WAVE_EVERY_S; estimate)
 PASSER_MAX_M, PASSER_EVERY_S, PASSER_DEG = 3.0, 5.0, 20.0   # on the charger, nobody talking: the head turns to the nearest

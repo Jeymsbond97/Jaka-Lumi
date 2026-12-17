@@ -312,13 +312,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (m.greeter, m.patrol, m.wave) == (True, True, False) and not hasattr(m, "drive"), vars(m)
 
 # ---------- on the charger with nothing to do: the arm slowly from rest or look up to wave_start (owner, 2026-11-16:
-# at home the hand rests up, with or without Welcome), the waist to HOME_WAIST_DEG; off
+# at home the hand rests up, with or without Welcome), the waist to its rest toward the door (home_waist, with or
+# without Welcome, owner 2026-12-17); off
 # it, with a drive running, a task, a cup or the hand out: nothing moves ----------
 turned, arm_at = [], {"now": "rest"}
 real_waist_to, real_at_pose, real_state = fetch._waist_to, fetch._at_pose, fetch.state
 real_plan, real_move, real_rest = lumi.arm_route.plan, lumi.arm_route.move, lumi.arm_route.rest_pose
 real_where, lumi.arm_route.where = lumi.arm_route.where, (lambda now=None: arm_at["now"])
-fetch._waist_to = lambda rel, in_place=False, look=None: turned.append(("waist", rel)) or True
+fetch._waist_to = lambda rel, in_place=False, look=None, vel=None: turned.append(("waist", rel)) or True
+real_waist_now, real_head_turn = lumi.wave_greet.waist_now, lumi.head.turn
+lumi.wave_greet.waist_now = lambda: lumi.home_waist()   # never the body API
+lumi.head.turn = lambda *a, **k: None
 fetch._at_pose = lambda name: name == arm_at["now"]
 lumi.arm_route.rest_pose = lambda holding=False: "rest"
 lumi.arm_route.plan = lambda target, holding=False: [target]
@@ -328,9 +332,9 @@ real_greet_on = lumi.wave_greet._on
 for greet_on in (True, False):       # the hand goes up at home only with the wave greeting on; off, the arm stays and
     lumi.wave_greet._on = lambda greet_on=greet_on: greet_on                 # only the waist turns (owner, 2026-11-19)
     for st, at, want in (({"charge_state": True, "move_status": "succeeded"}, "rest",
-                          [("arm", "wave_start", lumi.HOME_ARM_SPEED), ("waist", lumi.HOME_WAIST_DEG)]),
+                          [("arm", "wave_start", lumi.HOME_ARM_SPEED), ("waist", lumi.home_waist())]),
                          ({"charge_state": True, "move_status": "idle"}, "look",
-                          [("arm", "wave_start", lumi.HOME_ARM_SPEED), ("waist", lumi.HOME_WAIST_DEG)]),
+                          [("arm", "wave_start", lumi.HOME_ARM_SPEED), ("waist", lumi.home_waist())]),
                          ({"charge_state": True, "move_status": "running"}, "rest", []),      # leaving the charger
                          ({"charge_state": False, "move_status": "idle"}, "rest", []),       # not at home
                          ({"charge_state": True, "move_status": "idle"}, "give", [])):       # the hand held out
@@ -343,6 +347,7 @@ for task in ({"status": "running"}, {"status": "idle", "holding": True}):   # a 
     fetch.state, arm_at["now"], turned[:] = (lambda t=task: t), "rest", []
     assert not lumi.waist_home_rest("test") and turned == [], task
 fetch._waist_to, fetch._at_pose, fetch.state = real_waist_to, real_at_pose, real_state
+lumi.wave_greet.waist_now, lumi.head.turn = real_waist_now, real_head_turn
 lumi.arm_route.plan, lumi.arm_route.move, lumi.arm_route.rest_pose = real_plan, real_move, real_rest
 lumi.arm_route.where = real_where
 

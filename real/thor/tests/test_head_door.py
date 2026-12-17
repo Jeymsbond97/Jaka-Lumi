@@ -11,8 +11,10 @@ from assistant import lumi                          # noqa: E402
 from tasks import fetch, wave_greet                 # noqa: E402
 
 lumi.log = lambda *a: None
-DOOR_POSE = (-27.9, 4.2)                            # the door's middle at (1.39 right, 2.62 ahead) m: 28 deg right, the
-                                                    # faces 0.22 m above the head camera 2.97 m away
+DOOR_POSE = (-60.0, 4.5)                            # the door's middle at (2.61 right, 0.94 ahead) m: 70 deg right, the
+                                                    # head cut at its YAW_LIMIT with the waist at the front; the faces
+                                                    # 0.22 m above the head camera 2.77 m away
+REST_POSE = (-9.4, 4.5)                             # the waist at its rest toward the door: the head the rest of the way
 
 
 waist = {"at": 0.0}
@@ -45,10 +47,10 @@ def test_rest_pose():
     L = fresh(True, welcome=False)                  # Welcome off: ahead, looking down, as before
     L.head_rest()
     assert L.moves == [(0.0, lumi.head.HEAD_REST_PITCH)], L.moves
-    L = fresh(True)                                 # the waist already rests toward the door: the head straight on
-    waist["at"] = -27.9
+    L = fresh(True)                                 # the waist already rests toward the door: the head the rest
+    waist["at"] = wave_greet.DOOR_REST_DEG
     L.head_rest()
-    assert L.moves == [(0.0, 4.2)], L.moves
+    assert L.moves == [REST_POSE], L.moves
     real = wave_greet.DOOR
     wave_greet.DOOR = None                          # no door: ahead, looking down, as before
     try:
