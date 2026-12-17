@@ -474,7 +474,10 @@ def event_fact(now=None):
         return ""
     return ("\n(Today is Cutshion's move-in ceremony, 입주식: Cutshion recently bought this office and moved in, and "
             "guests have come to celebrate. Welcome and thank them warmly when it fits. You do not know the programme, "
-            "the times, the food or who is coming: never guess them; say a staff member will help.)\n")
+            "the times, the food, the floors, parking, restrooms or who is coming: never guess them. Answer what you "
+            "do know (the company, yourself, that today is the 입주식). Only when you cannot answer a question about the "
+            "event or the office (a fact you don't have), say in Korean that you don't know it exactly, then: "
+            "직원에게 문의해 주시면 안내해 드리겠습니다. Use those words, not \"물어봐 주세요\".)\n")
 
 
 OPEN_EVENT = [o for o in OPEN_DOOR if "들어오" not in o[1]]   # review: "어서 들어오십시오" orders a guest already in
