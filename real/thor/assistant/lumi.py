@@ -3249,8 +3249,9 @@ class Lumi:
             return None
         history = getattr(getattr(self, "brain", None), "history", None) or []
         last = history[-1][1] if history else ""
-        if FILLER.fullmatch(text) and not (YES_NO.fullmatch(text) and last.rstrip().endswith("?")):
-            return "a filler, not said to me"
+        if FILLER.fullmatch(text) and not (YES_NO.fullmatch(text) and (last.rstrip().endswith("?") or
+                                                                      self.invite_open())):
+            return "a filler, not said to me"            # "네" to a greeting's "도와드릴 일이 있으십니까?" is an answer
         if len(text.split()) <= SHORT_WORDS and not ears.heard_clearly() and not own_command(text, last):
             return "short and unclear"
         return None
@@ -3299,7 +3300,9 @@ class Lumi:
         return d
 
     def invited(self, u, start):
-        """Said inside the door greeting's invite window, from the invited side (or the side not known)."""
+        """Said inside the door greeting's invite window, from the invited side (or the side not known). Taken: the
+        greeting's line goes into the talk as Lumi's own words, so the answer to "도와드릴 일이 있으십니까?" is read
+        as an answer to it (owner, 2026-12-15: the guest's reply is answered at once)."""
         inv = _api("/greet/invite", timeout=0.5)
         if not isinstance(inv, dict) or not inv.get("until") or start > float(inv["until"]):
             return False
@@ -3307,7 +3310,14 @@ class Lumi:
         ok = bearing is None or at is None or abs((at - float(bearing) + 180) % 360 - 180) <= INVITE_DEG
         log(f"  in the greeting's invite window: {'taken' if ok else 'not taken'} (voice "
             f"{'not placed' if at is None else f'at {at:+.0f} deg'}, invited at {bearing})")
+        if ok and inv.get("line"):
+            greeting_in_talk(getattr(self, "brain", None), inv["line"])
         return ok
+
+    def invite_open(self):
+        """A greeting's invite window is open now (GET /greet/invite)."""
+        inv = _api("/greet/invite", timeout=0.5)
+        return isinstance(inv, dict) and float(inv.get("until") or 0.0) > time.time()
 
     def voice_bearing(self, u):
         """The voice's direction in the robot's frame (deg), or None when it is not trusted or not known."""
@@ -4947,6 +4957,17 @@ SAID_BYE = re.compile(r"\b(?:bye|goodbye|see you|take care|have a (?:good|nice|g
                       r"weekend|rest)|enjoy (?:the|your)|"
                       r"next time|come again|good luck)\b|안녕히|다음에|또 (?:봐|봬|만나|오세요|뵙)|좋은 하루|즐거운|조심히|들어가세요",
                       re.I)   # Lumi's own words take leave
+
+
+GREETED = "(손님이 오셨습니다)"   # the guest's turn before a greeting Lumi said by itself (greeting_in_talk)
+
+
+def greeting_in_talk(brain, line):
+    """A greeting Lumi said by itself (the door, the room, the WAVE button) goes into the talk as its own words, once,
+    when its invite is answered: the model then reads "네" or "화장실요" as the answer to its offer."""
+    h = getattr(brain, "history", None)
+    if h is not None and line and not (h and line in h[-1][1]):
+        h.append((GREETED, f"ACTION: none -\n{line}"))
 
 
 def keep_said(brain, text, said):

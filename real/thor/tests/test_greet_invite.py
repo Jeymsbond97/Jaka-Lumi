@@ -23,6 +23,15 @@ try:
         lumi._api = lambda path, body=None, timeout=3.0, i=invite: i if path == "/greet/invite" else None
         L.voice_bearing = lambda u, v=voice: v
         assert L.to_me("화장실 어디예요?", u).kind == want, (invite, voice)
+    # taken: the greeting's line goes into the talk once, as Lumi's own words (owner, 2026-12-15)
+    L.brain = types.SimpleNamespace(history=[])
+    line = "손님, 안녕하십니까. 저는 쿳션의 안내 로봇 루미입니다. 도와드릴 일이 있으십니까?"
+    lumi._api = lambda path, body=None, timeout=3.0: {"until": now + 5, "bearing_deg": None, "line": line}
+    assert L.to_me("화장실 어디예요?", u).kind == "followup" and L.to_me("네.", u).kind == "followup"
+    assert L.brain.history == [(lumi.GREETED, "ACTION: none -\n" + line)], L.brain.history
+    assert L.invite_open()
+    lumi._api = lambda path, body=None, timeout=3.0: {"until": 0.0, "bearing_deg": None, "line": ""}
+    assert not L.invite_open()
     lumi._api = lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked the API for a call by name"))
     assert L.to_me("루미야, 화장실 어디예요?", u).kind == "wake"
 finally:
