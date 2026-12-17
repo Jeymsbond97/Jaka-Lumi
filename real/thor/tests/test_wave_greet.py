@@ -1398,8 +1398,8 @@ assert waving._hand(kp) is not None                 # palm at (460, 160): out to
 
 # false wavers (live, 2026-12-17: Lumi greeted and swung at nobody every 10-20 s with Welcome on): the pose net's
 # "person" on the leaflet rack by the door (shoulders 2-9 px apart at 4.7 m) whose hand box only had the camera's
-# noise (+-0.1 px a frame) was "waving", since the swing threshold shrank with the shoulders. Now: never a waver that
-# narrow, never noise
+# noise (+-0.1 px a frame) was "waving", since the swing threshold shrank with the shoulders; and one short blip of
+# flips started a wave. Now: never a waver that narrow, never noise, and only a wave that goes on (SUSTAIN_S)
 def _frames(shifts, seed=7):
     """Grey half-size frames of a smooth random texture, each moved sideways by `shifts` px from the first."""
     rng = np.random.default_rng(seed)
@@ -1428,6 +1428,12 @@ def _waving(shoulder_px, shifts, fps=10.0):
 jitter = [0.12 * (-1) ** i for i in range(40)]                   # the rack: 0.12 px of noise back and forth, 4 s
 assert not any(_waving(6, jitter)), "a 6 px wide 'person' with noise only is no waver"
 assert not any(_waving(120, jitter)), "noise is no wave, however near"
+blip = [2.0 * (-1) ** i for i in range(4)] + [0.0] * 30        # 0.4 s of swings, then still
+assert not any(_waving(120, blip)), "a blip is no wave"
+wave_on = [3.0 * (-1) ** i for i in range(30)]                  # a real wave: 3 px back and forth for 3 s
+r = _waving(120, wave_on)
+first = r.index(True) if True in r else None                    # found once it went on SUSTAIN_S, then all along
+assert first is not None and waving.SUSTAIN_S * 10 <= first <= (waving.SUSTAIN_S + 0.5) * 10 and all(r[first:]), r
 # the detector on the recordings: every wave found, nothing else ever counts as waving
 DATA = Path(__file__).parent / "data" / "waves"
 if DATA.exists():

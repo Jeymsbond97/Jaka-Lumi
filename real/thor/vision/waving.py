@@ -2,7 +2,8 @@
 
 The pose keypoints have no fingers, and a wave from the wrist hardly moves the wrist keypoint (a few px), so the hand
 itself is measured: the sideways optical flow in a box over the palm (past the wrist, along the forearm), frame to
-frame. A wave is that flow changing direction MIN_FLIPS times within WINDOW_S with the hand above the shoulder, the forearm
+frame. A wave is that flow changing direction MIN_FLIPS times within WINDOW_S, going on for SUSTAIN_S (a blip or the
+camera's noise does not count), with the hand above the shoulder, the forearm
 pointing up and the palm away from the head. A hand held up still, pointing or arms swinging while walking give no flips; a scratch, a phone
 at the ear or a hand at the face move at the head (AT_HEAD) and do not count.
 
@@ -41,6 +42,9 @@ MIN_SHOULDER_PX = 14         # px (full size) between the shoulder keypoints at 
 FLOW_MIN_PX = 0.4            # px per frame (half size) of hand flow that counts as a swing at least, however small the
                              # person: below it is the camera's noise (the rack's +-0.1 px flipped "waving"; a wave at
                              # 5 m moves the hand ~3 px a frame)
+SUSTAIN_S = 0.8              # s the hand swings on (no break longer than SUSTAIN_GAP_S) before it is a wave: a real
+SUSTAIN_GAP_S = 0.5          # wave goes on, a blip does not (owner, 2026-12-17: a sustained wave, about 1 s, several
+SUSTAIN_LOOKS = 4            # frames), in at least this many frames
 TRACK_PX = 120               # px (full size); a person's shoulder centre moves less than this between frames
 LOST_S = 1.0                 # s a person may be unseen before their history is dropped
 
@@ -91,6 +95,19 @@ def _flips(flows, swing_px):
     return int((np.diff(s) != 0).sum()) if len(s) > 1 else 0
 
 
+def _sustained(flows, swing_px, t):
+    """The hand swings on now: its swings (frames of `flows` [(t, flow)] with more than `swing_px`) run without a break
+    longer than SUSTAIN_GAP_S up to `t`, for SUSTAIN_S and SUSTAIN_LOOKS frames at least (a blip of flips, or flips
+    left in the window by a wave that stopped, do not)."""
+    swings = [ft for ft, v in flows if abs(v) > swing_px]
+    if not swings or t - swings[-1] > SUSTAIN_GAP_S:
+        return False
+    k = len(swings) - 1
+    while k > 0 and swings[k] - swings[k - 1] <= SUSTAIN_GAP_S:
+        k -= 1
+    return swings[-1] - swings[k] >= SUSTAIN_S and len(swings) - k >= SUSTAIN_LOOKS
+
+
 class Watcher:
     """Feed it every frame (update); it keeps a short flow history per person."""
 
@@ -118,7 +135,8 @@ class Watcher:
             swing_px = max(FLOW_MIN_PX, FLOW_PX * min(1.0, shoulders / FLOW_SHOULDER_PX))
             f = _flow_x(self.prev, gray, hand, swing_px) if hand and self.prev is not None else 0.0
             tr["flows"] = [(ft, v) for ft, v in tr["flows"] if t - ft <= WINDOW_S] + [(t, f)]
-            out.append((p, hand is not None and _flips([v for _, v in tr["flows"]], swing_px) >= MIN_FLIPS))
+            out.append((p, hand is not None and _flips([v for _, v in tr["flows"]], swing_px) >= MIN_FLIPS and
+                        _sustained(tr["flows"], swing_px, t)))
         self.tracks = [k for k in self.tracks if t - k["seen"] <= LOST_S]
         self.prev = gray
         return out
