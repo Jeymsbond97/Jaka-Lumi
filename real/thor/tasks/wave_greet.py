@@ -107,12 +107,15 @@ DOOR_REST_DEG = -60.8        # deg from the front (+ left, fetch._waist_turn) th
                              # the door: the owner turned it there by hand, 2026-12-17 (status waist -60.74), the head
                              # aims the rest of the way at the door's middle (door_head). The right-hand limit of every
                              # waist turn to people there (owner): it turns left from it as far as they need
-DOOR_OUT_M = 0.5             # m inside the door line at most where someone coming in is first seen (the doorway;
-                             # estimate), and where they were at most DOOR_ENTER_S before they are in
+DOOR_OUT_M = 0.6             # m inside the door line at most where someone coming in is first seen (the doorway;
+                             # estimate), and where they were at most DOOR_ENTER_S before they are in (2026-12-17: 0.6,
+                             # was 0.5: the old clips' 20th arrival found, no false one more)
 DOOR_IN_M = 0.9              # m inside the door line they reach: they came in (estimate; depth of a person +-0.2 m)
 DOOR_SIDE_M = 0.3            # m past either end of the door that still counts as the door (estimate)
 DOOR_KEEP_S = 60.0           # s the door's events are kept
-DOOR_ENTER_S = 4.0           # s at most from the doorway to DOOR_IN_M (someone who stays in the doorway is not in yet)
+DOOR_ENTER_S = 10.0          # s at most from the doorway to DOOR_IN_M (someone who stays in the doorway is not in yet);
+                             # owner, 2026-12-17: seen on the door line, then nearer, is coming in, also slowly (was 4 s;
+                             # the old clips score the same)
 DOOR_TRACK_M = 0.9           # m a person moves at most between two looks of one camera (the same person; estimate)
 DOOR_TRACK_S = 1.5           # s a person may be missed by a camera and still be the same one (estimate)
 DOOR_WALK_MPS = 2.5          # m/s a fast walker moves at most: their track's gate grows with the time between looks

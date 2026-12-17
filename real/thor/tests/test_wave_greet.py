@@ -446,7 +446,7 @@ t = walk([(-0.2, 2.0), (0.2, 2.0), (0.6, 2.0), (1.0, 2.0)], 5400.0)     # walkin
 assert not came_in(t)
 t = walk([0.0] * 30 + [0.4, 0.4, 0.4, 0.4] * 6 + [1.0, 1.2], 5500.0)    # stood in the doorway, then in: still in
 assert came_in(t)
-t = walk([0.2, 0.0] + [0.7] * 30 + [1.0, 1.3], 5600.0)                  # left the doorway DOOR_ENTER_S ago, never
+t = walk([0.2, 0.0] + [0.7] * 60 + [1.0, 1.3], 5600.0)                  # left the doorway DOOR_ENTER_S ago, never
 assert not came_in(t)                                                   # seen outside: late
 t = walk([-0.5, -0.5, 0.0] + [0.7] * 30 + [1.0, 1.3], 5650.0)          # seen outside, then waited inside: came in
 assert came_in(t)
@@ -483,7 +483,8 @@ for i, p in enumerate([-1.0, -0.6, -0.2, 0.2, 0.6, 1.0, 1.4]):
 assert len(g._door_tracks["head"]) == 2 and all(k["in"] for k in g._door_tracks["head"]), g._door_tracks["head"]
 assert came_in(5992.5)
 t = walk([1.5, 1.0, 0.6, -0.5, 0.6] + [0.7] * 30 + [1.0, 1.3], 5995.0)  # someone inside whose depth once read 0.5 m
-assert not came_in(t)                                                   # behind the door: not outside, no hello
+assert came_in(t)                                                       # behind the door: that counted as a leave
+# (always did), so walking in from the door again is a hello (owner, 2026-12-17: from the door line, nearer, is in)
 g._door_events.clear()
 g._door_note("in", 5999.0, 10.0, 3.0, door_spot(1.0), "head", {"t": 5998.0})   # the camera lost someone and found
 g._door_note("in", 5999.5, 40.0, 3.0, door_spot(1.2), "head", {"t": 5999.5, "born": 5998.5})   # them again: one

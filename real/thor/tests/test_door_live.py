@@ -61,6 +61,15 @@ def test_door_line_where_the_owner_stood(door):
     assert s > -g.DOOR_CROSS_M, s
 
 
+def test_slow_arrival_from_the_door_line(door):
+    """Seen on the door line, then nearer, stopping a while 0.7 m inside (6 s) before going on: they came in (owner,
+    2026-12-17: seen at the door line, then nearer, is coming in)."""
+    path = [0.0, 0.0, 0.1] + [0.7] * 27 + [0.8, 1.0, 1.1]
+    for i, p in enumerate(path):
+        g._door_look("torso", [(0.0, 3.0, _spot(p))], 1000.0 + i * 0.22)
+    assert [e["kind"] for e in g._door_events] == ["in"], g._door_events
+
+
 def test_goodbye_after_the_sentence_it_waited_for(door):
     """A leave while Lumi says a welcome is seen off once the sentence ends, a little late (live: dropped 4 s after
     the leave); never DOOR_BYE_MAX_S after it."""
