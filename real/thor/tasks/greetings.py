@@ -135,7 +135,7 @@ OFFER_IF = [   # a request with a condition: may end the FUSED sentence; every o
     ("If you need help, please just call me.", "도움이 필요하시면 편하게 불러 주십시오."),
     ("If you have a question, just say 'Lumi' any time.", "궁금하신 점이 있으시면 언제든 '루미야' 하고 불러 주십시오."),
     ("Please ask me anything you are curious about.", "궁금하신 것은 무엇이든 물어보십시오."),
-    ("If there is anything I can do for you, please call me.", "제가 도와드릴 일이 있으면 불러 주십시오."),
+    ("If there is anything I can do for you, please call me any time.", "도와드릴 일이 있으면 언제든 불러 주십시오."),
     ("If you need me, please call me any time.", "필요하시면 언제든 불러 주십시오."),
 ]
 OFFER_SHORT = [   # short requests, alone in their sentence

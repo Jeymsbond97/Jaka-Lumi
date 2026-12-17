@@ -700,7 +700,7 @@ def _greeting(w):
         if _known(w[2], w[3], now):
             return wave_lines.GREET
         _met.add(w[2], w[3], now)
-    return wave_lines.INTRO
+    return [wave_lines.intro_line(talk=_talk())]   # composed, never one of the last said (owner, 2026-12-15)
 
 
 def _waver():
@@ -843,7 +843,7 @@ def _bye(lang, now, door=True, n=1, events=()):
     if now - _bye_said["t"] <= DOOR_BYE_SAME_S:
         return False
     _bye_said["t"] = _bye_said["heard"] = now
-    _say(wave_lines.BYE, lang, True)
+    _say([wave_lines.bye_line()], lang, True)
     return True
 
 

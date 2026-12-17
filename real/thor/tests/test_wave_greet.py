@@ -723,7 +723,7 @@ assert done == [] and said == [], (done, said)
 # a goodbye someone says (assistant/lumi.py check_wake -> heard_bye) is answered in their language, only with someone in
 # view; then they walk out: no second goodbye, no swings; and none by voice right after the door's
 real_any2, g._nearest_any = g._nearest_any, (lambda now=None: 10.0)
-assert g.heard_bye(1, 6100.0) and said == [g.wave_lines.BYE[0][1]], said
+assert g.heard_bye(1, 6100.0) and said[0] in {ko for _, ko in g.wave_lines.BYE} and len(said) == 1, said
 arrive("out", 6102.0, -25.0, 3.0)
 run(6102.5, 6104.0)
 assert len(said) == 1 and done == [], (said, done)
@@ -731,7 +731,7 @@ arrive("out", 6120.0, -25.0, 3.0)
 run(6120.5, 6122.0)
 assert len(said) == 2 and done.count("swing") == g.IDLE_SWINGS, (said, done)
 assert not g.heard_bye(0, 6123.0) and len(said) == 2, said
-assert g.heard_bye(0, 6120.5 + g.DOOR_BYE_SAME_S + 0.1) and said[2] == g.wave_lines.BYE[0][0], said
+assert g.heard_bye(0, 6120.5 + g.DOOR_BYE_SAME_S + 0.1) and said[2] in {en for en, _ in g.wave_lines.BYE}, said
 g._nearest_any = lambda now=None: None                                  # nobody in view: not answered
 assert not g.heard_bye(0, 6200.0) and len(said) == 3, said
 g._nearest_any = lambda now=None: 10.0

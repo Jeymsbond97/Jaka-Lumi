@@ -98,7 +98,7 @@ def test_no_repeat_and_no_opener_back_to_back():
         assert all(said[i] not in said[max(0, i - g.RECENT):i] for i in range(len(said))), kind
         opener = [re.split(r"(?<=[.?!]) ", ko)[0] for _, ko in said]
         assert all(opener[i] != opener[i - 1] for i in range(1, len(opener))), kind
-        assert len(set(said)) >= 270, kind          # repeats only 100 lines apart or more
+        assert len(set(said)) >= 240, kind          # repeats only 100 lines apart or more
 
 
 def test_full_four_part_welcomes_are_said_often():

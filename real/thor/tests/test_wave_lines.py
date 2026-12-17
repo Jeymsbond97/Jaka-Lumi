@@ -67,7 +67,7 @@ def test_no_odd_lines():
         assert not any(x in ko for x in ("아직 계셨군요", "살이 빠진다면", "손님 팔이 더", "누가 저희를 보고",
                                          "첫걸음", "첫 방문", "고객님")), ko   # 손님 only (owner, 2026-12-11)
     assert len(w.LONG) >= 20
-    assert any(ko.endswith("제가 도와드릴 일이 있으면 불러 주십시오.") for _, ko in w.ROOM)
+    assert any(ko.endswith("도와드릴 일이 있으면 언제든 불러 주십시오.") for _, ko in w.ROOM)
 
 
 if __name__ == "__main__":

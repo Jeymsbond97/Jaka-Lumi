@@ -8,17 +8,19 @@ tasks/door_lines.py."""
 import collections
 import random
 
-from tasks import door_lines
+from tasks import door_lines, greetings
 
 RECENT = 20                        # lines said lately that are not said again yet
 # the first wave of someone new: Lumi introduces itself (once, until they leave the view): a hello, or a hello and a
 # thank-you for the wave, then what Lumi is, now and then an offer (wave_greet._say leaves the offers out with talk off)
-WAVE_OPEN = door_lines.OPEN_ROOM + [
-    ("Hello, dear guest. Thank you for waving.", "안녕하십니까, 손님. 손 흔들어 주셔서 감사합니다."),
-    ("Dear guest, thank you for the kind wave.", "손님, 반갑게 손 흔들어 주셔서 감사합니다."),
-]
-INTRO = [line for line, _ in door_lines.greeting(WAVE_OPEN, door_lines.HELP_ROOM + door_lines.HELP_QUIET, 40,
-                                                 alone=True)]
+# composed in tasks/greetings.py "waved" (owner, 2026-12-15): a hello, thanks for the wave, what Lumi is, an offer
+# (talk off: a quiet wish); intro_line picks one, never one of the last said
+INTRO = greetings.lines("waved") + greetings.lines("waved", False)
+
+
+def intro_line(rng=random, talk=True):
+    """One (English, Korean) first greeting for someone who waved at Lumi."""
+    return greetings.pick("waved", talk, None, rng)
 
 # later waves of someone Lumi has already greeted: one hello and what follows from the wave
 GREET = [
@@ -75,25 +77,28 @@ LONG = [
 # greeted once until they leave the view (wave_greet._room_person). A hello, what Lumi is and an offer that follows from
 # it, never the door's welcome ("어서 오십시오"): they are already in (owner, 2026-12-11). With talk off (only Welcome)
 # a quiet wish in place of the offer, or the intro alone (room_line)
-ROOM = [line for line, _ in door_lines.greeting(door_lines.OPEN_ROOM, door_lines.HELP_ROOM, 44)]
-ROOM_QUIET = [line for line, _ in door_lines.greeting(door_lines.OPEN_ROOM, door_lines.HELP_QUIET, 40, alone=True)]
-_room_recent = collections.deque(maxlen=RECENT)
+# composed in tasks/greetings.py "room" (owner, 2026-12-15): thousands of lines
+ROOM = greetings.lines("room")
+ROOM_QUIET = greetings.lines("room", False)
 
 
 def room_line(rng=random, talk=True):
-    """One (English, Korean) room greeting, never one of the last RECENT said. `talk` off (only Welcome): one that
-    offers and asks nothing (owner review, 2026-12-11: nobody would answer)."""
-    bank = ROOM if talk else ROOM_QUIET
-    fresh = [l for l in bank if l not in _room_recent] or bank
-    line = rng.choice(fresh)
-    _room_recent.append(line)
-    return line
+    """One (English, Korean) room greeting, never one of the last said (greetings.RECENT). `talk` off (only
+    Welcome): one that offers and asks nothing (owner review, 2026-12-11: nobody would answer)."""
+    return greetings.pick("room", talk, None, rng)
 
 
-# Welcome on the charger: someone leaves through the door, or says goodbye there (tasks/wave_greet.py _bye), said with
-# only Welcome on too
-BYE = [
-    ("Goodbye! Please visit us again.", "안녕히 가십시오. 다음에 또 찾아 주십시오."),
+# Welcome on the charger: someone says goodbye (tasks/wave_greet.py heard_bye), said with only Welcome on too: the
+# composed goodbyes (tasks/greetings.py "bye", owner 2026-12-15); OLD_BYE was the bank before
+BYE = greetings.lines("bye")
+
+
+def bye_line(rng=random):
+    """One (English, Korean) goodbye, never one of the last said."""
+    return greetings.pick("bye", True, door_lines.period(), rng)
+
+
+OLD_BYE = [
     ("Goodbye! Have a nice day.", "안녕히 가십시오. 좋은 하루 보내십시오."),
     ("Goodbye! Take care on your way.", "안녕히 가십시오. 돌아가시는 길 조심하십시오."),
     ("See you next time!", "다음에 또 뵙겠습니다. 안녕히 가십시오."),
