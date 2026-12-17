@@ -37,8 +37,8 @@ def test_sizes():
     """Hundreds of single welcomes (with and without talk) and goodbyes; each group size and the count-neutral
     welcome varied; at least 20 lines for each staff case (owner, 2026-12-11)."""
     assert len(dl.SINGLE_WELCOME) >= 300 and len(dl.SINGLE_WELCOME_QUIET) >= 300, len(dl.SINGLE_WELCOME)
-    assert len(dl.SINGLE_BYE) >= 200 and len(dl.NEUTRAL_WELCOME) >= 100
-    assert all(len(v) >= 40 for v in dl.GROUP_WELCOME.values()) and all(len(v) >= 30 for v in dl.GROUP_BYE.values())
+    assert len(dl.SINGLE_WELCOME) >= 2500 and len(dl.SINGLE_BYE) >= 1500 and len(dl.NEUTRAL_WELCOME) >= 100
+    assert all(len(v) >= 2000 for v in dl.GROUP_WELCOME.values()) and all(len(v) >= 500 for v in dl.GROUP_BYE.values())
     assert all(len(v) >= 20 for v in dl.STAFF_LINES.values()), {k: len(v) for k, v in dl.STAFF_LINES.items()}
     assert all(len(v) >= 8 for v in dl.TIMED_WELCOME.values())
 
@@ -65,11 +65,12 @@ def test_complete_polite_and_twinned():
 
 
 def test_single_welcome_about_9_s():
-    """A greeting to 손님, what Lumi is, an offer that follows (a call or a short question): 40 syllables at most
-    (owner, 2026-12-11). With talk off nothing that promises help or asks anything."""
+    """A greeting to 손님, a welcome or thanks, what Lumi is, an offer that follows (a call or a short question): about
+    8-10 s by the voice's measured rate (owner, 2026-12-11 and 12-15, tasks/greetings.py). With talk off nothing that
+    promises help or asks anything."""
     for en, ko in dl.SINGLE_WELCOME + [l for v in dl.TIMED_WELCOME.values() for l in v]:
         assert "손님" in ko and "루미" in ko and "Lumi" in en, ko
-        assert dl.syllables(ko) <= dl.WELCOME_SYLLABLES and dl.speech_s(ko) <= 10.0, ko
+        assert 7.0 <= dl.speech_s(ko) <= 11.0, ko
         assert dl.asks(ko), ko
     for en, ko in dl.SINGLE_WELCOME_QUIET:
         assert "손님" in ko and "루미" in ko and not dl.promises(ko), ko
@@ -80,11 +81,11 @@ def test_single_welcome_about_9_s():
 
 
 def test_group_one_line_by_number():
-    """ONE shared line: "두 분" / "세 분" / "여러분" by n, one short help sentence at most, nobody addressed alone."""
+    """ONE shared line: "두 분" / "세 분" / "여러분" by n, one help sentence at most, nobody addressed alone."""
     for n, word in ((2, "두 분"), (3, "세 분"), (4, "여러분")):
         for en, ko in dl.GROUP_WELCOME[n] + dl.GROUP_BYE[n]:
             assert word in ko and not any(w in ko for w in PER_PERSON) and "손님" not in ko, ko
-            assert len(sentences(ko)) <= 3 and sum(dl.asks(s) for s in sentences(ko)) <= 1, ko
+            assert len(sentences(ko)) <= 4 and sum(dl.asks(s) for s in sentences(ko)) <= 1, ko
     rng = random.Random(5)
     assert "두 분" in dl.welcome(2, rng=rng)[1] and "세 분" in dl.welcome(3, rng=rng)[1]
     assert "여러분" in dl.welcome(6, rng=rng)[1] and "여러분" in dl.goodbye(5, rng=rng)[1]

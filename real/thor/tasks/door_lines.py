@@ -6,11 +6,12 @@ Each line is an (English, Korean) pair. Korean first: formal and warm, 합쇼체
 finished. No time of day in any of them except TIMED's openers, picked by the KST clock, and the staff's evening
 goodbye. None of the last RECENT lines of a bank comes again (and no part of the last PART_RECENT).
 
-    single_welcome()   greeting(OPEN, HELP): ONE connected greeting, a greeting to the guest, what Lumi is, an offer
-                       that follows from it (a call "루미야" or a short question), WELCOME_SYLLABLES at most: about 9 s
-    group_welcome(n)   ONE shared line for n people, by n ("두 분", "세 분", "여러분"), one short help sentence at most
+    single_welcome()   tasks/greetings.py "welcome" (owner, 2026-12-15): ONE connected greeting composed of a greeting
+                       to the guest, a welcome or thanks, what Lumi is, an offer (talk off: a quiet wish), 7-11 s;
+                       thousands of lines, the time of day by the KST clock only
+    group_welcome(n)   greetings "group_n": ONE shared line for n people, by n ("두 분", "세 분", "여러분")
     neutral_welcome()  the count is unsure (two cameras, a late one of a group): no address, no number
-    single_bye()       BYE_A x BYE_B;  group_bye(n);  neutral_bye()
+    single_bye()       greetings "bye";  group_bye(n): greetings "group_bye_n";  neutral_bye()
     staff_line(case)   someone who came and went today (STAFF): no introduction, no thanks for the visit
     welcome(n, ...)    / goodbye(n, ...): what to say for n people at once
 
@@ -25,13 +26,13 @@ KST_S = 9 * 3600             # s; Korea's clock (no summer time), whatever the T
 EARLY_END = 9.5              # KST hour (9:30) before which "아침 일찍" (early morning) may be said
 LATE_FROM = 19.0             # KST hour from which "늦은 저녁" (late evening) may be said
 STAFF_DONE_FROM = 17.5       # KST hour (17:30) from which the staff leaving hear "오늘도 수고 많으셨습니다"
-TIMED_SHARE = 0.25           # how often a single welcome opens with the time of day (owner: only by the clock)
 RECENT = 20                  # lines of a bank said lately that are not said again (owner, 2026-12-11)
 PART_RECENT = 4              # parts said lately that are not used again in the next lines
 WELCOME_SYLLABLES = 40       # Korean syllables of a single welcome at most: about 9 s at SYLLABLES_PER_S (owner)
-SYLLABLES_PER_S = 4.5        # Korean syllables the voice says a second (audio/mouth.py SPEED 0.92; estimate)
+SYLLABLES_PER_S = 4.3        # Korean syllables the voice says a second (audio/mouth.py SPEED 0.92; measured
+                             # 2026-12-15 on four welcomes: 3.9-4.3, tasks/greetings.py)
 WORDS_PER_S = 2.5            # English words a second (estimate)
-PAUSE_S = 0.3                # s between two sentences (estimate)
+PAUSE_S = 0.25               # s between two sentences (measured, as above)
 
 # ---------- one connected greeting: OPEN -> INTRO -> CLOSE (owner, 2026-12-11 evening) ----------
 # Every greeting is ONE connected utterance, like a host: a greeting, then a bridge into who Lumi is (never a bare
@@ -336,8 +337,8 @@ STAFF = {   # 합쇼체 only, one greeting word (owner, 2026-12-11)
 }
 STAFF_NEVER = ("루미", "방문", "처음 뵙", "와 주셔서 감사", "환영", "손님")   # the staff never hear these (owner)
 
-ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|여쭤봐 주|말씀 걸어")
-OFFERS = re.compile(r"도와드|도움|안내해|안내를|안내 드|답해 드|무엇이든")   # "안내 로봇" (a title) is no promise
+ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어")
+OFFERS = re.compile(r"도와드|도움|안내해|안내를|안내 드|답해 드|풀어 드|알려 드|대화할 수|무엇이든")   # "안내 로봇" (a title) is no promise
 
 
 def asks(ko):
@@ -407,27 +408,30 @@ def _group(lines, more, n):
     return _all(_fill(lines, n)) + _all(_fill(lines, n), more)
 
 
-_COMBOS = {"single": greeting(OPEN, HELP, WELCOME_SYLLABLES),
-           "single_quiet": greeting(OPEN, HELP_QUIET_DOOR, WELCOME_SYLLABLES),
-           "neutral": greeting(NEUTRAL_GREET, HELP, WELCOME_SYLLABLES),
+# the single, timed and group welcomes and goodbyes are composed in tasks/greetings.py (owner, 2026-12-15); the banks
+# here are those the count is unsure of and the staff's
+_COMBOS = {"neutral": greeting(NEUTRAL_GREET, HELP, WELCOME_SYLLABLES),
            "neutral_quiet": greeting(NEUTRAL_GREET, HELP_QUIET_DOOR, WELCOME_SYLLABLES),
            "neutral_short": _all(NEUTRAL_SHORT), "neutral_bye": _all(NEUTRAL_BYE),
-           "bye": _all(BYE_A, BYE_B),
-           **{f"group_{n}": _group(GROUP_GREET, GROUP_HELP, n) for n in (2, 3, 4)},
-           **{f"group_quiet_{n}": _group(GROUP_GREET, GROUP_HELP_QUIET, n) for n in (2, 3, 4)},
-           **{f"group_bye_{n}": _group(GROUP_BYE_LINE, GROUP_BYE_MORE, n) for n in (2, 3, 4)},
-           **{f"staff_{k}": _all(v) for k, v in STAFF.items()},
-           **{f"timed_{k}": greeting(v, HELP, WELCOME_SYLLABLES) for k, v in TIMED.items()},
-           **{f"timed_quiet_{k}": greeting(v, HELP_QUIET_DOOR, WELCOME_SYLLABLES) for k, v in TIMED.items()}}
-SINGLE_WELCOME = [l for l, _ in _COMBOS["single"]]                     # the banks, whole
-SINGLE_WELCOME_QUIET = [l for l, _ in _COMBOS["single_quiet"]]
+           **{f"staff_{k}": _all(v) for k, v in STAFF.items()}}
 NEUTRAL_WELCOME = list(dict.fromkeys(l for l, _ in _COMBOS["neutral"] + _COMBOS["neutral_quiet"]))
-TIMED_WELCOME = {k: [l for l, _ in _COMBOS[f"timed_{k}"]] for k in TIMED}
-GROUP_WELCOME = {n: list(dict.fromkeys(l for l, _ in _COMBOS[f"group_{n}"] + _COMBOS[f"group_quiet_{n}"]))
-                 for n in (2, 3, 4)}
-SINGLE_BYE = [l for l, _ in _COMBOS["bye"]]
-GROUP_BYE = {n: [l for l, _ in _COMBOS[f"group_bye_{n}"]] for n in (2, 3, 4)}
 STAFF_LINES = {k: [l for l, _ in _COMBOS[f"staff_{k}"]] for k in STAFF}
+PERIODS = ("early", "morning", "lunch", "afternoon", "evening", "late")
+
+
+def __getattr__(name):
+    """The composed banks, whole (tests and tools), built when first asked for: SINGLE_WELCOME(_QUIET), TIMED_WELCOME,
+    GROUP_WELCOME, SINGLE_BYE, GROUP_BYE."""
+    from tasks import greetings as g
+    banks = {"SINGLE_WELCOME": lambda: g.lines("welcome"), "SINGLE_WELCOME_QUIET": lambda: g.lines("welcome", False),
+             "TIMED_WELCOME": lambda: {k: g.lines("welcome", True, k) for k in PERIODS},
+             "GROUP_WELCOME": lambda: {n: list(dict.fromkeys(g.lines(f"group_{n}") + g.lines(f"group_{n}", False)))
+                                       for n in (2, 3, 4)},
+             "SINGLE_BYE": lambda: g.lines("bye"), "GROUP_BYE": lambda: {n: g.lines(f"group_bye_{n}") for n in (2, 3, 4)}}
+    if name not in banks:
+        raise AttributeError(name)
+    globals()[name] = banks[name]()
+    return globals()[name]
 
 _recent = collections.defaultdict(lambda: collections.deque(maxlen=RECENT))   # whole lines said lately, per bank
 _parts = collections.deque(maxlen=PART_RECENT * 3)                    # parts of the last lines
@@ -474,15 +478,14 @@ def _line(bank, rng):
 def single_welcome(now=None, rng=random, talk=True):
     """(English, Korean) welcome for one guest, about 9 s: a greeting (now and then by the KST time of day), a short
     self-introduction, an offer to help (`talk` off: a wish that promises nothing)."""
-    q = "" if talk else "quiet_"
-    if rng.random() < TIMED_SHARE:
-        return _line(f"timed_{q}{period(now)}", rng)
-    return _line("single" if talk else "single_quiet", rng)
+    from tasks import greetings
+    return greetings.pick("welcome", talk, period(now), rng)   # the period's bank: its time-of-day parts among the rest
 
 
 def group_welcome(n, rng=random, talk=True):
     """ONE line for `n` (2 or more) people who came in together: "두 분", "세 분", "여러분" by n."""
-    return _line(f"group_{'' if talk else 'quiet_'}{min(n, 4)}", rng)
+    from tasks import greetings
+    return greetings.pick(f"group_{min(n, 4)}", talk, None, rng)
 
 
 def neutral_welcome(rng=random, talk=True, short=False):
@@ -490,12 +493,14 @@ def neutral_welcome(rng=random, talk=True, short=False):
     return _line("neutral_short" if short else "neutral" if talk else "neutral_quiet", rng)
 
 
-def single_bye(rng=random):
-    return _line("bye", rng)
+def single_bye(rng=random, now=None):
+    from tasks import greetings
+    return greetings.pick("bye", True, period(now), rng)
 
 
 def group_bye(n, rng=random):
-    return _line(f"group_bye_{min(n, 4)}", rng)
+    from tasks import greetings
+    return greetings.pick(f"group_bye_{min(n, 4)}", True, None, rng)
 
 
 def neutral_bye(rng=random):
