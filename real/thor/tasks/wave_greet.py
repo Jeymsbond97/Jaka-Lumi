@@ -842,6 +842,14 @@ def _bg(fn, *args):
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
+def _pick(lines):
+    """One of `lines`, never the one picked last when there is another (owner, 2026-12-17: someone who goes on
+    waving hears a different line each time, never the same twice in a row)."""
+    pair = random.choice([l for l in lines if l != _spoke.get("pair")] or lines)
+    _spoke["pair"] = pair
+    return pair
+
+
 def _say(lines, lang, always=False, bearing=None):
     """One line of `lines` in language 0 (English) / 1 (Korean), in the background; skipped while Lumi speaks and
     when talk is not allowed (only Wave / Welcome on: Lumi only waves, owner 2026-11-16) unless `always` (Welcome at
@@ -852,7 +860,7 @@ def _say(lines, lang, always=False, bearing=None):
     talk = _talk()
     if not talk:
         lines = [l for l in lines if not door_lines.promises(l[1])] or lines
-    pair = random.choice(lines)
+    pair = _pick(lines)
     line = pair[lang]
     asks = talk and bearing is not None and door_lines.asks(pair[1])
     _spoke["asked"] = asks
@@ -1555,7 +1563,7 @@ _st = {"up": False, "last_wave": 0.0, "lang": 1, "next_joke": 0.0, "free": False
        "waist_out": False, "follow_at": 0.0, "swing_at": 0.0,
        "swing_end": 0.0, "idle_at": 0.0, "held": False, "held_at": 0.0, "owed": 0, "people_wave": 0.0, "any_wave": 0.0,
        "raise_at": 0.0, "home_at": 0.0, "home_j": None, "home_still": 0.0, "bye": None, "hello": None,
-       "head_out": 0.0, "head_hold": 0.0}   # held: the hand kept up on the charger
+       "head_out": 0.0, "head_hold": 0.0, "engaged": 0.0}   # held: the hand kept up on the charger
                                                                           # (_idle_wave)                     # swing_end: when the swings sent so far should be done                    # waist_out: the way back to the front was blocked, tried again later
 
 
@@ -1677,7 +1685,9 @@ def step(now):
         st["held"] = False               # facing them now: after _hold_s() the waist goes back to its rest (held again)
     if not st["up"]:
         if w and now > st["refused_until"]:
+            t0 = time.time()
             st["up"] = _greet(w, st["lang"])
+            st["engaged"] = now + time.time() - t0      # the hold counts from the end of the greeting and the turn
             st["owed"] = 0               # _greet swung them
             if not st["up"]:
                 st["refused_until"] = now + REFUSED_S
@@ -1698,8 +1708,11 @@ def step(now):
             st["next_joke"] = now + JOKE_EVERY_S
         if w and abs(w[0]) > WAIST_FOLLOW_DEG and now > st["follow_at"]:
             st["follow_at"] = now + FOLLOW_EVERY_S
+            t0 = time.time()
             _settle()
             _face(w[0])                  # they moved: the waist turns to them again, between two swings
+            st["engaged"] = now + time.time() - t0      # the cameras barely see a wave while the body turns: the hold
+                                                         # counts from the turn's end (live, 2026-12-17)
         elif w:
             _head_to(w[0])
         if now > st["swing_at"]:
@@ -1751,7 +1764,9 @@ def step(now):
                 log(f"keep alive at home: a wave toward {0.0 if b is None else b:+.0f} deg")
                 _held_swings(0.0 if b is None else b, _idle, now)
                 st["idle_at"] = now
-    elif now - st["last_wave"] > _hold_s():        # nobody waves: the hand stays up (owner), the waist to its rest
+    elif now - max(st["last_wave"], st["engaged"]) > _hold_s() and not _talking() and not invite(now)["until"]:
+        # nothing more with them (no wave, no turn to them, no line being said, no reply window: owner, 2026-12-17):
+        # the hand stays up (owner), the waist to its rest
         _rest_waist()
         st["held"], st["idle_at"], st["held_at"] = True, now - IDLE_WAVE_EVERY_S, 0.0   # swings due at once
 

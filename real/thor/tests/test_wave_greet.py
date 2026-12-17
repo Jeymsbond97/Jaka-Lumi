@@ -76,6 +76,8 @@ g.arm.cmd = lambda name, **k: {"queue": queue["n"]} if name == "get_motion_state
 motion._wait = lambda *a, **k: done.append("settle")
 _tmp = Path(tempfile.mkdtemp())                     # never the robot's own arm stop and switches (/dev/shm)
 g.ARM_STOP_PATH, g.MODES_PATH = _tmp / "arm_stop", _tmp / "modes.json"
+g.INVITE_PATH = _tmp / "invite.json"
+g._roam_ok = lambda now: False                      # the gentle word to someone looking around: tests/test_roam.py
 
 
 def run(t0, t1, dt=0.5):
@@ -92,8 +94,9 @@ def fresh():
     g._door_said.update({"in": 0.0, "out": 0.0})
     g._spoke["end"] = 0.0
     arm["at"] = "look"
-    g._st.update(up=False, last_wave=0.0, next_joke=0.0, free_at=0.0, refused_until=0.0, waist_out=False, follow_at=0.0, swing_at=0.0, swing_end=0.0)
+    g._st.update(up=False, last_wave=0.0, next_joke=0.0, free_at=0.0, refused_until=0.0, waist_out=False, follow_at=0.0, swing_at=0.0, swing_end=0.0, engaged=0.0)
     g._met.known.clear()
+    g.INVITE_PATH.unlink(missing_ok=True)           # no reply window left open by a case before
     switch.update(on=True, free=True)
     plan_error["e"] = None
 
@@ -1326,6 +1329,46 @@ run(9800.5, 9800.0 + g.HOME_HOLD_S - 0.5)
 assert not any(d.startswith("waist") for d in done), done   # not before HOME_HOLD_S
 run(9800.0 + g.HOME_HOLD_S + 0.5, 9800.0 + g.HOME_HOLD_S + 0.5)
 assert done[0] == "waist -60.8 look None" and waist["at"] == -60.8 and done[-1] == "head -9", done
+
+# someone waving from the side at home goes on waving (live, 2026-12-17): the body stays on them past HOME_HOLD_S,
+# also while the cameras need a moment after the turn (a slow turn: it took 2.5 s), with a different line each time;
+# when they stop it goes back to the door rest HOME_HOLD_S later
+fresh()
+waist["at"] = -60.8
+said_fake = g._say
+g._say = lambda lines, lang, always=False, bearing=None: said.append(g._pick(lines)[lang]) or True
+
+
+def slow_waist_to(rel, in_place=False, look=None):
+    time.sleep(2.5)
+    return waist_to4(rel, in_place, look)
+
+
+fetch._waist_to = slow_waist_to
+waver["w"] = W(40.0)
+run(9900.0, 9900.0)                                 # the greeting and the turn (2.5 s)
+assert "waist -20.8 look 40.0" in done, done
+fetch._waist_to = waist_to4
+waver["w"] = None                                   # the cameras see no wave yet after the turn
+run(9900.0 + 2.5 + 0.5, 9900.0 + 2.5 + g.HOME_HOLD_S - 0.5)
+assert "waist -60.8 look None" not in done, done
+t = 9904.5
+while t < 9940.0:                                   # waving on in front of it now, seen with gaps under HOME_HOLD_S
+    waver["w"] = W(5.0) if t % 1.5 < 0.5 else None
+    g._tick(t)
+    t += 0.5
+assert "waist -60.8 look None" not in done and waist["at"] == -20.8, done   # still turned to them
+assert len(said) >= 3 and all(a != b for a, b in zip(said, said[1:])), said  # replies, never the same twice running
+last = max(x for x in [9904.5 + 0.5 * i for i in range(80)] if x < 9940.0 and x % 1.5 < 0.5)
+waver["w"] = None
+run(9940.0, last + g.HOME_HOLD_S)
+assert "waist -60.8 look None" not in done, done   # not before HOME_HOLD_S after the last wave
+run(last + g.HOME_HOLD_S + 0.5, last + g.HOME_HOLD_S + 0.5)
+assert "waist -60.8 look None" in done and waist["at"] == -60.8, done
+for _ in range(50):                                 # the line picker: never the same line twice in a row
+    a, b = g._pick(g.wave_lines.LONG), g._pick(g.wave_lines.LONG)
+    assert a != b
+g._say = said_fake
 fetch._waist_to, fetch._waist_turn, g._rest, g._at_dock = real_wto4, real_wturn4, real_rest4, real_dock4
 fresh()
 g._st.update(up=False, held=False, head_out=0.0)
