@@ -819,7 +819,7 @@ g._chat, g._task_running = (lambda: True), (lambda: False)
 arrive("in", 6280.0, -20.0, 2.5)
 g._door_note("out", 6280.2, -30.0, 3.0)
 run(6280.5, 6283.0)
-assert said == ["어서 오십시오."] and done == [], (said, done)
+assert said == [g.door_lines.CHAT_WELCOME[0][1]] and done == [], (said, done)
 said.clear()
 g._task_running = lambda: True
 arrive("in", 6285.0, -20.0, 2.5)
