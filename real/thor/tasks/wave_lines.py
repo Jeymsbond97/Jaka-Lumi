@@ -147,3 +147,96 @@ ASKED = [   # one hello and what follows from it, to whoever is there (maybe man
 ]
 
 STOPPED = [("I have stopped my arm.", "팔을 멈췄습니다.")]   # any stop or failure of the arm (wave_greet._stopped)
+
+# someone who goes on waving (wave_greet.step, owner 2026-12-17): now and then a gentle, polite word while the arm
+# swings with them; warm and kind, no jokes, no questions, no 손님, never the same line twice in a row. A thanks or
+# gladness for the wave (GENTLE_A), alone or with a wish or an easy word (GENTLE_B); the 입주식 its own (GENTLE_EVENT_*).
+# LONG (the jokes, with questions) is no longer said
+GENTLE_A = [
+    ("Thank you for waving so warmly.", "이렇게 반갑게 손 흔들어 주셔서 감사합니다."),
+    ("I am really glad to see you too.", "저도 정말 반갑습니다."),
+    ("Your wave makes me happy.", "손 흔들어 주시니 저도 기쁩니다."),
+    ("Thank you for greeting me so kindly.", "이렇게 다정하게 인사해 주셔서 감사합니다."),
+    ("I am waving back with all my heart.", "저도 진심을 담아 손 흔들어 인사드립니다."),
+    ("Your warm greeting touches my heart.", "따뜻한 인사에 마음이 훈훈해집니다."),
+    ("It is lovely to share a wave with you.", "함께 손 인사를 나누니 참 좋습니다."),
+    ("Thank you for noticing me.", "저를 알아봐 주셔서 고맙습니다."),
+    ("I am glad we can say hello like this.", "이렇게 인사를 나눌 수 있어 기쁩니다."),
+    ("Your greeting gives me energy.", "반가운 인사 덕분에 저도 힘이 납니다."),
+    ("I see your wave, and I am waving too.", "인사 잘 보고 있습니다. 저도 함께 손 흔들고 있습니다."),
+    ("Thank you for such a friendly hello.", "이렇게 친근하게 인사해 주셔서 감사합니다."),
+    ("It warms my heart to see you wave.", "손 흔드시는 모습에 마음이 따뜻해집니다."),
+    ("I am happy to wave along with you.", "함께 손 흔들 수 있어 즐겁습니다."),
+    ("Thank you for your warm heart.", "보내 주신 따뜻한 마음에 감사드립니다."),
+    ("Thank you for greeting me for so long.", "이렇게 오래 인사해 주셔서 고맙습니다."),
+    ("I am very pleased to see you.", "이렇게 뵈니 무척 기쁩니다."),
+    ("Thank you, I gladly greet you back.", "감사합니다. 저도 기쁜 마음으로 인사드립니다."),
+    ("Your greeting reached me well.", "보내 주신 인사가 잘 전해졌습니다."),
+    ("Your kind wave makes this moment special.", "다정한 손 인사 덕분에 지금이 더 특별해집니다."),
+]
+GENTLE_B = [
+    ("Please feel free to look around.", "편하게 둘러보십시오."),
+    ("Please take your time and enjoy your stay.", "천천히 머무시며 좋은 시간 보내십시오."),
+    ("If you are curious about anything, just tell me.", "궁금하신 점은 언제든 말씀해 주십시오."),
+    ("I hope you have a pleasant time here.", "이곳에서 즐거운 시간 보내시길 바랍니다."),
+    ("I wish you a day full of good things.", "오늘 하루도 좋은 일 가득하시길 바랍니다."),
+    ("If you need anything, please call me.", "필요하신 것이 있으시면 불러 주십시오."),
+    ("Please make yourself comfortable.", "편안하게 계십시오."),
+    ("I hope today is a good day for you.", "오늘이 좋은 하루가 되시길 바랍니다."),
+    ("Please enjoy a relaxing moment.", "잠시 여유로운 시간 보내십시오."),
+    ("I will be right here.", "저는 늘 이 자리에 있겠습니다."),
+    ("I will gladly help whenever you like.", "언제든 기꺼이 도와드리겠습니다."),
+    ("I hope you feel at ease here.", "이곳에서 마음 편히 지내시길 바랍니다."),
+    ("Have a warm and pleasant time.", "따뜻하고 즐거운 시간 보내십시오."),
+    ("I wish you good health and happiness.", "늘 건강하고 행복하시길 바랍니다."),
+]
+GENTLE_EVENT_A = [
+    ("I am glad you are with us today.", "오늘 함께해 주셔서 기쁩니다."),
+    ("Thank you for celebrating our move-in with us.", "저희 입주식을 함께 축하해 주셔서 감사합니다."),
+    ("Thank you sincerely for your congratulations.", "보내 주신 축하에 진심으로 감사드립니다."),
+    ("It is a joy to greet you on this special day.", "뜻깊은 날에 이렇게 인사드리게 되어 기쁩니다."),
+    ("Thank you for coming to our new office.", "새 사무실까지 와 주셔서 감사합니다."),
+    ("Your greeting makes our celebration brighter.", "반가운 인사 덕분에 입주식이 더 환해집니다."),
+    ("Thank you for sharing this happy day with us.", "기쁜 날을 함께 나눠 주셔서 감사합니다."),
+    ("I am so glad you came today.", "오늘 이렇게 와 주셔서 정말 기쁩니다."),
+]
+GENTLE_EVENT_B = [
+    ("Please enjoy the celebration.", "즐거운 입주식 되십시오."),
+    ("Please take your time and look around our new office.", "새 사무실을 천천히 둘러보십시오."),
+    ("I wish you a happy end of the year.", "연말 즐겁게 보내시길 바랍니다."),
+    ("Please stay as long as you like.", "편하게 머물다 가십시오."),
+    ("I hope you have a lovely time with us.", "저희와 함께 즐거운 시간 보내시길 바랍니다."),
+    ("I wish you a happy new year in advance.", "새해 복 많이 받으십시오."),
+]
+
+
+def _gentle_words(ko):
+    return {t for t in re.findall(r"[가-힣]{2,}", ko) if t not in ("저도", "주셔서", "있으시면")}
+
+
+def _gentle(heads, tails):
+    """Every head alone and with every tail that shares no word with it (no "즐거운 ... 즐거운") and passes the
+    greeting rules (greetings.problems: no word stem twice)."""
+    out = list(heads)
+    for ea, ka in heads:
+        for eb, kb in tails:
+            if not _gentle_words(ka) & _gentle_words(kb) and not greetings.problems(f"{ka} {kb}"):
+                out.append((f"{ea} {eb}", f"{ka} {kb}"))
+    return out
+
+
+GENTLE = _gentle(GENTLE_A, GENTLE_B)
+GENTLE_EVENT = _gentle(GENTLE_EVENT_A, GENTLE_EVENT_B + GENTLE_B) + \
+    [p for p in _gentle(GENTLE_A, GENTLE_EVENT_B) if p not in GENTLE_A]
+_gentle_last = collections.deque(maxlen=RECENT)
+
+
+def gentle_line(rng=random, talk=True):
+    """A gentle word for someone who goes on waving: from the event bank while the 입주식 is on, never one of the last
+    RECENT (so never the same twice in a row); `talk` off (only Welcome): one that offers and asks nothing."""
+    bank = GENTLE_EVENT if greetings.event_on() else GENTLE
+    if not talk:
+        bank = [p for p in bank if not door_lines.promises(p[1])]
+    pair = rng.choice([p for p in bank if p not in _gentle_last] or [p for p in bank if p != _gentle_last[-1]])
+    _gentle_last.append(pair)
+    return pair

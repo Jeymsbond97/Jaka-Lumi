@@ -10,7 +10,7 @@ from tasks import greetings as _greetings  # noqa: E402
 
 _greetings.EVENT_FORCE = False   # the everyday banks (the 입주식 event: tests/test_event.py)
 
-BANKS = ("INTRO", "GREET", "LONG", "ROOM", "ROOM_QUIET", "BYE", "ASKED", "STOPPED")
+BANKS = ("INTRO", "GREET", "LONG", "ROOM", "ROOM_QUIET", "BYE", "ASKED", "STOPPED", "GENTLE", "GENTLE_EVENT")
 POLITE_END = re.compile(r"(?:니다|니까|시오|님|여러분)$")   # 합쇼체 only (owner, 2026-12-11), or an address
 CASUAL_END = re.compile(r"(?:야|해|어|아|지|냐|니|자|라|다)$")   # 반말 and the plain 해라체 ("좋다", "했어", "가자")
 
@@ -71,6 +71,26 @@ def test_no_odd_lines():
                                          "첫걸음", "첫 방문", "고객님")), ko   # 손님 only (owner, 2026-12-11)
     assert len(w.LONG) >= 20
     assert any(ko.endswith("도움이 필요하시면 언제든 불러 주십시오.") for _, ko in w.ROOM)
+
+
+def test_gentle_lines():
+    """Someone who goes on waving (owner, 2026-12-17): a few hundred gentle, polite lines, everyday and 입주식; warm,
+    no jokes, no questions, no 손님, 합쇼체, the greeting rules; never the same line twice in a row; with talk off none
+    that offers or asks."""
+    assert len(w.GENTLE) >= 250 and len(w.GENTLE_EVENT) >= 250, (len(w.GENTLE), len(w.GENTLE_EVENT))
+    assert not set(w.GENTLE) & set(w.LONG) and not set(w.GENTLE_EVENT) & set(w.LONG)   # never the jokes
+    for en, ko in w.GENTLE + w.GENTLE_EVENT:
+        assert "?" not in ko + en and "손님" not in ko and not _greetings.problems(ko), ko
+        assert all(POLITE_END.search(s) for s in sentences(ko)), ko
+    assert not any("입주식" in ko or "새 사무실" in ko for _, ko in w.GENTLE)        # the event only in its bank
+    rng = random.Random(1)
+    for event in (False, True):
+        _greetings.EVENT_FORCE = event
+        got = [w.gentle_line(rng) for _ in range(300)]
+        assert all(a != b for a, b in zip(got, got[1:])) and set(got) <= set(w.GENTLE_EVENT if event else w.GENTLE)
+        quiet = [w.gentle_line(rng, talk=False)[1] for _ in range(100)]
+        assert not any(w.door_lines.promises(k) for k in quiet), quiet
+    _greetings.EVENT_FORCE = False
 
 
 if __name__ == "__main__":
