@@ -103,7 +103,7 @@ from assistant import seeing
 from assistant import memory
 from assistant import wake_gate
 from assistant.brain import Brain
-from tasks import wave_greet
+from tasks import greetings, wave_greet
 
 API_URL = "http://127.0.0.1:8100"  # api/server.py: the wave greeting switch is turned off there after an arm stop
 NEAR_MIN, NEAR_MAX = 0.5, 1.2      # m, greeting zone
@@ -3947,7 +3947,7 @@ class Lumi:
         if view:
             memory.note_seen()                             # a camera summary for the LLM: kept too
         gen = self.brain.respond_stream(text, self.markers, now=self.now_doing()[0] + memory.arm_line() + view +
-                                         battery.fact_for(text))
+                                         battery.fact_for(text) + greetings.event_fact())   # today's 입주식
         head_ = next(gen)
         log(f"  action {head_['action']} {head_['target']} ({time.time() - t:.1f} s)")
         if head_["action"] == "unclear" and getattr(self, "followup_turn", False):
