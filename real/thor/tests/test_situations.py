@@ -37,8 +37,8 @@ def test_each_situation_its_bank(event):
         for n in (2, 3, 5):
             assert dl.welcome(n, rng=rng)[1] in bank(kind(f"group_{min(n, 4)}", event))          # a group: plural
             assert dl.goodbye(n, rng=rng)[1] in bank(kind(f"group_bye_{min(n, 4)}", event))
-        assert hello_lines.line(rng)[1] in bank(kind("wave", event))                             # the Wave button
-        assert hello_lines.line(rng, people=3)[1] in bank(kind("group_room_3", event))
+        assert hello_lines.line(rng)[1] in bank("event_room" if event else "wave")                             # the Wave button
+        assert hello_lines.line(rng, people=3)[1] in bank("event_group_room_3" if event else "group_room_3")
         assert wave_lines.room_line(rng)[1] in bank(kind("room", event))                         # in the room
         assert wave_lines.roam_line(rng)[1] in bank(kind("roam", event))                         # looking around
         assert wave_lines.intro_line(rng)[1] in bank(kind("waved", event)) | bank(kind("waved", event), False)

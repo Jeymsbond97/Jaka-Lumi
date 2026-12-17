@@ -10,7 +10,11 @@ HELLO = greetings.lines("wave")                   # the bank, whole (tests)
 
 
 def kind(people=1):
-    """The greetings kind for `people` in view (0 or unknown: one guest)."""
+    """The greetings kind for `people` in view (0 or unknown: one guest). While the 입주식 is on the button greets a
+    guest from outside with the event's lines (owner, 2026-12-17: the button is for guests; the room's own hellos are
+    everyday)."""
+    if greetings.event_on():
+        return "event_room" if people <= 1 else f"event_group_room_{min(people, 4)}"
     return "wave" if people <= 1 else f"group_room_{min(people, 4)}"
 
 

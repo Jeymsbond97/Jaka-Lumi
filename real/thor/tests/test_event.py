@@ -99,8 +99,9 @@ def test_buttons_and_door_say_event_lines():
     try:
         g.EVENT_FORCE = True
         rng = random.Random(4)
-        assert "입주식" not in hello_lines.line(rng)[1]          # a hello in the room: everyday (owner, 2026-12-17)
-        assert "입주식" not in hello_lines.line(rng, people=3)[1]
+        # the WAVE button greets a guest from outside: the event's lines (owner, 2026-12-17)
+        assert hello_lines.line(rng)[1] in {k for _, k in g.lines("event_room")}
+        assert hello_lines.line(rng, people=3)[1] in {k for _, k in g.lines("event_group_room_3")}
         assert bye_lines.line(rng)[1] in {k for _, k in g.lines("event_bye")}
         assert door_lines.welcome(1, rng=rng)[1] in {k for _, k in g.lines("event_welcome")}
         assert door_lines.goodbye(2, rng=rng)[1] in {k for _, k in g.lines("event_group_bye_2")}
