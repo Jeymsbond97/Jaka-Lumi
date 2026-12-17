@@ -41,7 +41,7 @@ def test_each_situation_its_bank(event):
         assert hello_lines.line(rng, people=3)[1] in bank("event_group_room_3" if event else "group_room_3")
         assert wave_lines.room_line(rng)[1] in bank(kind("room", event))                         # in the room
         assert wave_lines.roam_line(rng)[1] in bank(kind("roam", event))                         # looking around
-        assert wave_lines.intro_line(rng)[1] in bank(kind("waved", event)) | bank(kind("waved", event), False)
+        ko = wave_lines.intro_line(rng)[1]; assert ko.startswith("안녕하세요") and (ko in bank(kind("waved", event)) | bank(kind("waved", event), False) or ko[len("안녕하세요. "):] in bank(kind("waved", event)) | bank(kind("waved", event), False))
         assert dl.return_line(rng)[1] in {ko for _, ko in dl.RETURN}                             # back within 30 min
         assert dl.staff_line("back", rng)[1] in {ko for _, ko in dl.STAFF_LINES["back"]}         # the staff
     if not event:

@@ -20,8 +20,12 @@ INTRO = greetings.lines("waved") + greetings.lines("waved", False)
 
 
 def intro_line(rng=random, talk=True):
-    """One (English, Korean) first greeting for someone who waved at Lumi."""
-    return greetings.pick("waved", talk, None, rng)
+    """One (English, Korean) first greeting for someone who waved at Lumi: it always opens with "안녕하세요" (owner,
+    2026-12-17: a wave is answered with a hello first, every time someone starts waving)."""
+    en, ko = greetings.pick("waved", talk, None, rng)[:2]
+    if not ko.startswith("안녕하세요"):
+        en, ko = f"Hello. {en}", f"안녕하세요. {ko}"
+    return en, ko
 
 # later waves of someone Lumi has already greeted: one hello and what follows from the wave
 GREET = [

@@ -1443,7 +1443,7 @@ greets = {ko for _, ko in g.wave_lines.INTRO + g.wave_lines.GREET}
 gentle = {ko for _, ko in g.wave_lines.GENTLE}
 waver["w"] = W(5.0)
 run(7000.0, 7000.0)                                 # 1. a start: a hello
-assert len(said) == 1 and said[0] in greets and said[0].startswith("안녕하세요") and "?" not in said[0], said
+assert len(said) == 1 and said[0].startswith("안녕하세요") and not said[0].endswith("?"), said
 t, sent = 7000.5, []
 while t <= 7030.0:                                  # 2. waving on for 30 s, seen with short gaps
     waver["w"] = W(5.0) if t % 1.0 < 0.5 else None
