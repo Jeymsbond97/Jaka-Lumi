@@ -51,7 +51,7 @@ def test_asking_line_opens_the_window():
     assert during["bearing_deg"] == -20.0 and during["until"] > time.time()   # open while it is said already
     after = g.invite()
     assert abs(after["until"] - (g._spoke["end"] + g.INVITE_S)) < 0.05, after  # INVITE_S after the line ended
-    assert g.invite(after["until"] + 0.1) == {"until": 0.0, "bearing_deg": None}
+    assert g.invite(after["until"] + 0.1) == {"until": 0.0, "bearing_deg": None, "line": ""}
     g.INVITE_PATH.unlink()
     _say([CALL], bearing=12.0)
     assert g.invite()["bearing_deg"] == 12.0
@@ -61,7 +61,7 @@ def test_plain_line_or_no_guest_opens_nothing():
     g.INVITE_PATH.unlink(missing_ok=True)
     _say([PLAIN])
     _say([ASK], bearing=None)
-    assert g.invite() == {"until": 0.0, "bearing_deg": None}
+    assert g.invite() == {"until": 0.0, "bearing_deg": None, "line": ""}
 
 
 def test_talk_off_says_nothing_that_asks():
@@ -69,7 +69,7 @@ def test_talk_off_says_nothing_that_asks():
     for _ in range(20):
         _say([ASK, CALL, PLAIN], talk=False)
         assert Mouth.said == [PLAIN[1]], Mouth.said
-    assert g.invite() == {"until": 0.0, "bearing_deg": None}
+    assert g.invite() == {"until": 0.0, "bearing_deg": None, "line": ""}
     for _ in range(30):
         assert not door_lines.promises(wave_lines.room_line(talk=False)[1])
         assert not door_lines.promises(door_lines.welcome(1, talk=False)[1])
@@ -78,6 +78,6 @@ def test_talk_off_says_nothing_that_asks():
 def test_endpoint():
     from api import server
     g.INVITE_PATH.unlink(missing_ok=True)
-    assert server.greet_invite() == {"until": 0.0, "bearing_deg": None}
+    assert server.greet_invite() == {"until": 0.0, "bearing_deg": None, "line": ""}
     _say([ASK], bearing=-5.0)
     assert server.greet_invite()["bearing_deg"] == -5.0

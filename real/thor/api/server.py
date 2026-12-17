@@ -545,11 +545,15 @@ def body_move(body: BodyBody):
 
 
 def _wave_hello(done):
-    """on_up of /arm/wave: one hello of tasks/hello_lines.py (Korean by default, owner 2026-12-11), always said, in the
-    background so the hand swings while Lumi speaks; waits a little when Lumi is already speaking. `done` is set when
-    it ends."""
-    from tasks import hello_lines
-    line = hello_lines.line()[1]
+    """on_up of /arm/wave: one hello of tasks/hello_lines.py (composed, owner 2026-12-15: a hello, a welcome or thanks,
+    what Lumi is, an offer; to a group in view one shared line by their number), always said, in the background so
+    the hand swings while Lumi speaks; waits a little when Lumi is already speaking. Its offer opens the invite window
+    (wave_greet.invite) to anyone in front: their answer needs no name until INVITE_S after the line ends. `done` is
+    set when it ends."""
+    from tasks import door_lines, hello_lines
+    people = wave_greet.people_near()
+    line = hello_lines.line(people=people)[1]
+    asks = door_lines.asks(line)
 
     def run():
         try:
@@ -558,7 +562,13 @@ def _wave_hello(done):
                 return
             try:
                 from audio import mouth
+                print(f"wave hello ({people} in view): {line}", flush=True)
+                if asks:
+                    wave_greet._invite_open(time.time() + wave_greet.SYNTH_S + door_lines.speech_s(line) +
+                                            wave_greet.INVITE_S, None, line)
                 mouth.say(line)
+                if asks:
+                    wave_greet._invite_open(time.time() + wave_greet.INVITE_S, None, line)
             except Exception as e:
                 print(f"wave hello: say failed: {e!r}", flush=True)
             finally:
@@ -572,7 +582,8 @@ def _wave_bye(done):
     """on_up of /arm/wave_bye: one goodbye of tasks/bye_lines.py (Korean for now), always said, in the background so
     the hand swings while Lumi speaks; waits a little when Lumi is already speaking. `done` is set when it ends."""
     from tasks import bye_lines
-    line = bye_lines.line()[1]
+    people = wave_greet.people_near()
+    line = bye_lines.line(people=people)[1]           # composed (owner, 2026-12-15); a group: one shared line
 
     def run():
         try:
@@ -581,6 +592,7 @@ def _wave_bye(done):
                 return
             try:
                 from audio import mouth
+                print(f"wave bye ({people} in view): {line}", flush=True)
                 mouth.say(line)
             except Exception as e:
                 print(f"wave bye: say failed: {e!r}", flush=True)

@@ -723,6 +723,20 @@ def _too_close():
     return False
 
 
+def people_near(m=4.0):
+    """How many people the cameras see within `m` metres now (the larger count of the two cameras, which may see the
+    same people); 0 when neither has a fresh detection. The WAVE and Goodbye buttons greet one guest or a group by it."""
+    most = 0
+    for cam in ("head", "torso"):
+        try:
+            d = json.loads(camview.det_path(cam).read_text())
+        except (FileNotFoundError, ValueError):
+            continue
+        if time.time() - d["time"] < CLOSE_FRESH_S:
+            most = max(most, sum(p.get("distance_m") is not None and p["distance_m"] < m for p in d["people"]))
+    return most
+
+
 def _someone_within(m):
     """A person within `m` metres in either camera's fresh detections."""
     for cam in ("head", "torso"):
@@ -764,7 +778,7 @@ def _say(lines, lang, always=False, bearing=None):
     log(f"said: {line!r}")
     _spoke["until"] = time.time() + SYNTH_S + door_lines.speech_s(line)   # when the voice should be done (the swings)
     if asks:
-        _invite_open(_spoke["until"] + INVITE_S, bearing)
+        _invite_open(_spoke["until"] + INVITE_S, bearing, pair[1])
 
     def run():
         try:
@@ -775,23 +789,26 @@ def _say(lines, lang, always=False, bearing=None):
         finally:
             _spoke["end"] = time.time()
             if asks:
-                _invite_open(_spoke["end"] + INVITE_S, bearing)
+                _invite_open(_spoke["end"] + INVITE_S, bearing, pair[1])
             _speaking.release()
     _bg(run)
     return True
 
 
-def _invite_open(until, bearing):
-    """The invite window: until `until` (epoch s) the guest at `bearing` (deg from the waist's front, + left) may
-    answer the line Lumi said without a wake word. Written for the talk in another process (INVITE_PATH)."""
-    data = json.dumps({"until": round(until, 2), "bearing_deg": round(bearing, 1)})
+def _invite_open(until, bearing, line=""):
+    """The invite window: until `until` (epoch s) the guest at `bearing` (deg from the waist's front, + left; None:
+    anyone in front, the WAVE button) may answer the line Lumi said (`line`, Korean: the talk keeps it as Lumi's own
+    words) without a wake word. Written for the talk in another process (INVITE_PATH)."""
+    data = json.dumps({"until": round(until, 2), "bearing_deg": None if bearing is None else round(bearing, 1),
+                       "line": line}, ensure_ascii=False)
     try:
         tmp = INVITE_PATH.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(data)
         os.replace(tmp, INVITE_PATH)             # atomic: a reader never sees half a file
     except OSError as e:
         log(f"invite not written: {e!r}")
-    log(f"invite open until {time.strftime('%H:%M:%S', time.localtime(until))} at {bearing:+.0f} deg")
+    log(f"invite open until {time.strftime('%H:%M:%S', time.localtime(until))} "
+        f"{'to anyone' if bearing is None else f'at {bearing:+.0f} deg'}")
 
 
 def invite(now=None):
@@ -802,10 +819,10 @@ def invite(now=None):
     try:
         d = json.loads(INVITE_PATH.read_text())
         if float(d["until"]) > now:
-            return {"until": float(d["until"]), "bearing_deg": d.get("bearing_deg")}
+            return {"until": float(d["until"]), "bearing_deg": d.get("bearing_deg"), "line": d.get("line", "")}
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    return {"until": 0.0, "bearing_deg": None}
+    return {"until": 0.0, "bearing_deg": None, "line": ""}
 
 
 def _talk_swings(now=None):

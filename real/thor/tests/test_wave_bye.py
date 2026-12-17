@@ -1,5 +1,5 @@
 """Self-check of the goodbye wave: the lines (tasks/bye_lines.py: count, no duplicates, to 손님,
-never 고객님 (owner, 2026-12-11), 2-3 polite formal sentences, no repeat of the last RECENT), the longer wave while Lumi speaks (manipulation/wave.py `until`) and
+never 고객님 (owner, 2026-12-11), composed 3-4 formal sentences (2026-12-15), no recent repeat), the longer wave while Lumi speaks (manipulation/wave.py `until`) and
 POST /arm/wave_bye (api/server.py). Fakes only, nothing moves: python tests/test_wave_bye.py"""
 import random
 import re
@@ -26,26 +26,30 @@ def sentences(ko):
 
 
 def test_lines():
-    assert len(b.BYE) >= 40, len(b.BYE)
-    assert len(set(b.BYE)) == len(b.BYE)
+    """Composed (tasks/greetings.py "bye", owner 2026-12-15): a warm farewell, thanks, a wish, to 손님 once; a group of
+    two or more in view one shared line by their number; no offer of a chat."""
+    from tasks import greetings
+    assert len(b.BYE) >= 1500, len(b.BYE)
     assert len({ko for _, ko in b.BYE}) == len(b.BYE)                     # no Korean line twice
-    assert all(len(p) == 2 and en == "" and re.search(r"[가-힣]", ko) for p in b.BYE for en, ko in [p])   # (EN, KO)
-    assert sum("쿳션" in ko for _, ko in b.BYE) >= 5
+    assert all(en and re.search(r"[가-힣]", ko) for en, ko in b.BYE)       # (EN, KO)
+    assert sum("쿳션" in ko for _, ko in b.BYE) >= 50
     for _, ko in b.BYE:
-        assert "손님" in ko and "고객님" not in ko, ko
+        assert ko.count("손님") == 1 and "고객님" not in ko and "찾아 주" not in ko, ko
+        assert not greetings.OFFERS.search(ko) and "?" not in ko, ko
         s = sentences(ko)
-        assert 2 <= len(s) <= 3, ko
+        assert 3 <= len(s) <= 4, ko
         for t in s:
             assert POLITE_END.search(t) and not (CASUAL_END.search(t) and not t.endswith("니다")), (ko, t)
         assert "당신" not in ko and not any(w in ko for w in TIME_WORDS), ko
+    assert "세 분" in b.line(people=3)[1] and "손님" in b.line(people=0)[1]
 
 
 def test_no_recent_repeat():
-    b._recent.clear()
+    from tasks import greetings
     rng = random.Random(1)
     said = [b.line(rng) for _ in range(500)]
     for i in range(len(said)):
-        assert said[i] not in said[max(0, i - b.RECENT):i], i
+        assert said[i] not in said[max(0, i - greetings.RECENT):i], i
 
 
 def test_wave_until():
@@ -103,7 +107,7 @@ def test_endpoint():
         assert until() is False                                       # the words ended: the swings stop
     try:
         wave.wave = fake_wave
-        b._recent.clear()
+        server.wave_greet.people_near = lambda m=4.0: 1                # one guest in view (no camera in the test)
         assert server.arm_wave_bye() == {"ok": True}
         assert calls == ["swing"] and len(said) == 1 and said[0] in {ko for _, ko in b.BYE}, said
         assert not server._waving.is_set()
