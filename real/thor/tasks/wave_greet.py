@@ -1355,8 +1355,8 @@ def _idle_swings(allowed=None):
     n, most = 0, _talk_swings()
     while n < IDLE_SWINGS or _talking() and n < most:              # on while a hello or goodbye is said
         n += 1
-        if _waver():
-            log("idle wave: someone waves back")
+        if w := _waver():
+            log(f"idle wave: someone waves back at {w[0]:+.0f} deg, {w[1]:.1f} m")
             _st["last_wave"] = 0.0
             return
         if not (_free() and (allowed or _idle)()):
@@ -1706,6 +1706,7 @@ def step(now):
             st["refused_until"] = now + REFUSED_S
     elif w or st["owed"] > 0 or now - st["last_wave"] <= WAVE_GAP_S:   # waving on: the swings back to back; they
         if w and new:                                                     # stopped: the swings owed still run
+            log(f"someone waves anew at {w[0]:+.0f} deg, {w[1]:.1f} m")   # who started it (live, 2026-12-17)
             _say(_greeting(w), st["lang"], _home(), w[0])                 # a new episode: "안녕하세요..." again
         elif w and now > st["next_joke"] and not _talking() and time.time() - _spoke["end"] >= GENTLE_QUIET_S:
             _say([wave_lines.gentle_line(talk=_talk())], st["lang"], _home())   # no second hello: now and then a
