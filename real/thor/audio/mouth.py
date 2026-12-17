@@ -12,6 +12,8 @@ While Lumi talks the microphone is muted (mic.speaking), so it never hears itsel
 from a visitor's by comparing the two sounds at the same time (echo()).
 """
 import collections
+import fcntl
+import os
 import pathlib
 import queue
 import re
@@ -177,6 +179,28 @@ def first_parts(sentence):
 
 
 _play_lock = threading.Lock()                # one sentence at a time (a skill's result is spoken from another thread)
+CARD_LOCK_PATH = pathlib.Path("/dev/shm/lumi_audio.lock")   # one sentence at a time across processes too (the API's
+CARD_WAIT_S = 30.0                           # WAVE hello, the assistant): DEVICE does not mix, a second aplay failed
+                                             # "Device or resource busy" and its sentence was lost (live, 2026-12-17)
+
+
+def _card(abort=None):
+    """The sound card for this process (an flock on CARD_LOCK_PATH, freed when the fd is closed), waited for while
+    another process speaks, at most CARD_WAIT_S; None when not got (played all the same, as before) or aborted."""
+    try:
+        fd = os.open(CARD_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o666)
+    except OSError:
+        return None
+    end = time.time() + CARD_WAIT_S
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if time.time() > end or abort and abort():
+                os.close(fd)
+                return None
+            time.sleep(0.05)
 
 
 def _play(wav, rate, abort=None):
@@ -184,6 +208,7 @@ def _play(wav, rate, abort=None):
     wav = np.clip(np.asarray(wav, np.float32).reshape(-1), -1, 1)
     pcm = (wav * 32767).astype(np.int16).tobytes()
     with _play_lock:
+        card = _card(abort)
         mic.speaking(True)
         now = time.time()
         entry = [now, now + len(wav) / rate, np.interp(np.arange(0, len(wav), rate / mic.RATE), np.arange(len(wav)),
@@ -198,6 +223,8 @@ def _play(wav, rate, abort=None):
             return done
         finally:
             mic.speaking(False)
+            if card is not None:
+                os.close(card)
 
 
 def _play_pcm(pcm, rate, abort):

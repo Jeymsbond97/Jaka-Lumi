@@ -5,6 +5,7 @@
 import no_robot                                     # noqa: F401  any connection to the robot fails the test
 from assistant import llm_direct
 from audio import mouth
+from pathlib import Path
 
 CUTS = [("I am 146 cm tall, but I can raise my upper body up to 186 cm.",
          ["I am 146 cm tall,", "but I can raise my upper body up to 186 cm."]),
@@ -85,4 +86,23 @@ a, _ = m.sample_noisy_latent(np.array([1.0]))
 b, _ = m.sample_noisy_latent(np.array([1.0]))
 c, _ = m.sample_noisy_latent(np.array([2.5]))
 assert np.array_equal(a, b) and np.array_equal(a, c[:, :, :a.shape[2]])   # same noise, a longer one goes on from it
+# one sentence at a time across processes (live, 2026-12-17: the API and the assistant spoke at once, "aplay: audio
+# open error: Device or resource busy"): a sentence waits while another process holds the card
+import fcntl, os, tempfile, threading, time                             # noqa: E401,E402
+mouth.CARD_LOCK_PATH = Path(tempfile.mkdtemp()) / "audio.lock"
+played, real_pcm = [], mouth._play_pcm
+mouth._play_pcm = lambda pcm, rate, abort: played.append(time.time()) or True
+other = os.open(mouth.CARD_LOCK_PATH, os.O_CREAT | os.O_RDWR)
+fcntl.flock(other, fcntl.LOCK_EX)                                        # the other process speaks
+t0 = time.time()
+th = threading.Thread(target=mouth._play, args=(np.zeros(100, np.float32), 16000))
+th.start()
+time.sleep(0.4)
+assert played == [], played                                              # waits for it
+os.close(other)
+th.join(5)
+assert len(played) == 1 and played[0] - t0 >= 0.4, played
+mouth._play(np.zeros(100, np.float32), 16000)                            # the card is free again after a sentence
+assert len(played) == 2
+mouth._play_pcm = real_pcm
 print(f"ok: {len(CUTS)} cuts, the prompt, the prefill, own voice, one voice")
