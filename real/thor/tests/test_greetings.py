@@ -22,11 +22,12 @@ def every(kind, talk=True, period=None):
 
 
 def test_thousands_per_kind():
-    for kind in WELCOMES[:3] + tuple(GROUPS):
-        assert len(every(kind)) >= 2000, (kind, len(every(kind)))
-        assert len(every(kind, False)) >= 1000, (kind, len(every(kind, False)))
-    assert len(every("waved")) >= 1500 and len(every("bye")) >= 1500
-    assert all(len(every(k)) >= 600 for k in BYES)
+    for kind in ("welcome", "room", "wave"):
+        assert len(every(kind)) >= 2000 and len(every(kind, False)) >= 2000, kind
+    for kind in GROUPS:
+        assert len(every(kind)) >= 1200 and len(every(kind, False)) >= 1000, (kind, len(every(kind, False)))
+    assert len(every("waved")) >= 1000 and len(every("waved", False)) >= 800 and len(every("bye")) >= 1500
+    assert all(len(every(k)) >= 500 for k in BYES)
 
 
 def test_rules_hold_for_every_line():
@@ -109,6 +110,16 @@ def test_full_four_part_welcomes_are_said_often():
 
 
 def test_rules_catch_bad_lines():
+    """The lines the Korean review (2026-12-17) found odd are kept out."""
+    for ko in ("손님, 반갑습니다. 이렇게 뵙게 되어 기쁩니다. 저는 쿳션의 안내 로봇 루미입니다. 도와드릴 일이 있으십니까?",
+               "손님, 안녕히 돌아가십시오. 와 주셔서 감사합니다. 돌아가시는 길 편안하시길 바랍니다.",
+               "손님, 안녕히 가십시오. 만나 뵙게 되어 반가웠습니다. 다음에 또 뵙겠습니다."):
+        assert g.problems(ko), ko
+    every_line = [ko for k in WELCOMES + tuple(GROUPS) + tuple(BYES) for _, ko in every(k) + every(k, False)]
+    for odd in ("루미이며", "제 이름은 루미이고", "쿳션 로봇", "이곳 안내", "수고", "찾으시는 분", "되십시오", "되시길",
+                "푹 쉬", "두 분, 모두", "어떻게 도와드리면"):
+        assert not any(odd in ko for ko in every_line), odd
+    assert not any("대화할 수" in ko for k in WELCOMES for _, ko in every(k, False))   # talk off promises nothing
     for ko in ("안녕하세요! 저는 루미입니다. 도와드릴 일이 있으신가요?", "손님, 반갑습니다. 만나 뵙게 되어 반갑습니다.",
                "어서 오십시오, 고객님. 저는 안내 로봇 루미입니다.", "손님, 찾아 주셔서 감사합니다. 저는 안내 로봇 루미입니다.",
                "손님, 무엇을 도와드릴까요? 저는 안내 로봇 루미입니다. 궁금하신 점이 있으십니까?"):
