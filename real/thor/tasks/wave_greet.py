@@ -1646,7 +1646,8 @@ def step(now):
         if st["up"]:
             _down(lower=False)           # owner 2026-11-19: switched off (or an API restart), the arm stays where it is
         st["up"] = st["held"] = False
-        return
+        _arm_stopped()                   # Wave and Welcome both off: an arm stop is forgotten here (live, 2026-12-17:
+        return                           # only looked at while on, it was never forgotten and no wave was answered)
     _door_voice_once(now)                # the door's words, whatever the arm does (_voice_run too, while this
                                          # step is held up by swings or a waist turn)
     if _arm_stopped():                   # after a stop of the arm: the words only

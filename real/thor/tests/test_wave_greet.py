@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 
 import no_robot                                     # noqa: F401  any connection to the robot fails the test
+import tempfile
 from manipulation import arm_route, wave
 from robot import head, motion
 from tasks import fetch, wave_greet as g
@@ -73,6 +74,8 @@ g._bg = lambda fn, *args: fn(*args)                # the background parts run at
 queue = {"n": 0}                                    # moves the fake controller has queued
 g.arm.cmd = lambda name, **k: {"queue": queue["n"]} if name == "get_motion_state" else {}
 motion._wait = lambda *a, **k: done.append("settle")
+_tmp = Path(tempfile.mkdtemp())                     # never the robot's own arm stop and switches (/dev/shm)
+g.ARM_STOP_PATH, g.MODES_PATH = _tmp / "arm_stop", _tmp / "modes.json"
 
 
 def run(t0, t1, dt=0.5):
@@ -186,10 +189,6 @@ assert done[:2] == ["waist +0 look None", "head +0 rest"] and not any(d.startswi
 
 # the arm stops (STOP, a person too close) during a swing: nothing moves after it until Wave and Welcome are both
 # switched off; the switches stay on, the door's words go on (owner review, 2026-12-11)
-import tempfile                                     # noqa: E402
-from pathlib import Path                            # noqa: E402
-_tmp = Path(tempfile.mkdtemp())
-g.ARM_STOP_PATH, g.MODES_PATH = _tmp / "arm_stop", _tmp / "modes.json"
 g.MODES_PATH.write_text('{"wave_greet": true, "welcome": true}')
 fresh()
 waver["w"] = W(0.0)
@@ -218,6 +217,21 @@ g._home = lambda: False
 g.MODES_PATH.write_text('{"wave_greet": false, "welcome": false}')   # both switched off: the stop is forgotten
 assert not g._arm_stopped() and not g.ARM_STOP_PATH.exists()
 g.MODES_PATH.write_text('{"wave_greet": true, "welcome": true}')
+
+# the same, switched off the usual way: step runs with the switch off and forgets the stop there; switched on again,
+# someone waving is answered (live, 2026-12-17: the stop was only looked at while on, no wave answered for good)
+g.ARM_STOP_PATH.write_text("1.0")
+fresh()
+switch["on"] = False
+g.MODES_PATH.write_text('{"wave_greet": false, "welcome": false}')
+run(320.0, 320.5)
+assert not g.ARM_STOP_PATH.exists()
+g.MODES_PATH.write_text('{"wave_greet": true, "welcome": true}')
+switch["on"] = True
+waver["w"] = W(30.0)
+run(321.0, 321.0)
+assert "up route" in done and "swing" in done, done
+waver["w"] = W(0.0)                                 # (as the stop above left it, for the case below)
 
 # the arm refused (off, busy, something held): nothing moves, tried again after REFUSED_S only
 fresh()
