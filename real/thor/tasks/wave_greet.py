@@ -727,6 +727,16 @@ def _door_alone(e, kind, now, cam, track):
                for c, k in [(e["cam"], e.get("track"))] + e.get("twins", []))
 
 
+def _door_coming(now):
+    """Someone is coming in through the door now: an arrival waits for its welcome, or a camera follows someone from
+    the door or outside who is in the doorway now (DOOR_OUTSIDE_M outside to DOOR_OUT_M inside), not in yet. The room's hello waits meanwhile (live, 2026-12-17: it took the voice for
+    people walking in, "someone in the room comes my way", and their door welcome came 10 s late)."""
+    if any(e["kind"] == "in" and not e["said"] for e in _door_events):
+        return True
+    return any(k.get("from_door") and not k.get("in") and now - k["t"] < DOOR_TRACK_S and
+               -DOOR_OUTSIDE_M < k.get("s", -1e9) <= DOOR_OUT_M for c in CAMERAS for k in _door_tracks[c])
+
+
 def _in_view(e, now):
     """The one who came in (event `e`) is still followed by the camera that saw them come in."""
     k = e.get("track")
@@ -1690,7 +1700,7 @@ def step(now):
                 if now - t <= DOOR_FRESH_S and not _someone_within(IDLE_CLEAR_M):
                     _held_swings(b, _door_ok, now)
                     st["people_wave"] = st["idle_at"] = now
-            elif _home() and (p := _room_person(now)) is not None:          # someone in the room comes toward
+            elif _home() and not _door_coming(now) and (p := _room_person(now)) is not None:   # someone in the room comes toward
                 log(f"Welcome: someone in the room at {p[0]:+.0f} deg, {p[1]:.1f} m comes my way: hello")   # Lumi
                 # a hello, the introduction, an offer to help: never the door's welcome (owner, 2026-12-11); the
                 # swings only with nobody by the arm

@@ -160,3 +160,14 @@ def test_staff_on_other_days(door):
     assert _cross("out", t + 1900) in ("out", "done")   # crossed twice already
 
 
+def test_room_hello_waits_for_the_door(door):
+    """The room's hello waits while someone comes in through the door (live 10:57:54: it took the voice first)."""
+    assert not g._door_coming(500.0)
+    g._door_look("torso", [(0.0, 3.0, _spot(-0.2))], 500.0)       # on the door line, from outside
+    g._door_look("torso", [(0.0, 3.0, _spot(0.2))], 500.2)
+    assert g._door_coming(500.3)
+    g._door_tracks["torso"] = []
+    g._door_note("in", 501.0, 10.0, 2.0)
+    assert g._door_coming(501.1)
+    g._door_events[0]["said"] = True
+    assert not g._door_coming(501.2)
