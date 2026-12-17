@@ -39,3 +39,10 @@ def test_drive_randomisation_off_by_default_and_scaled_when_set():
     assert term.mode == "startup" and term.params["operation"] == "scale"
     assert term.params["damping_distribution_params"] == (0.5, 1.5)
     assert term.params["stiffness_distribution_params"] == (0.8, 1.2)
+
+
+def test_held_track_replaces_only_held_tracked_readings():
+    read = torch.zeros(3, 3)
+    fresh = torch.ones(3, 3)
+    out = fe.held_track_reading(read, fresh, torch.tensor([True, False, True]))
+    assert out[:, 0].tolist() == [1.0, 0.0, 1.0]

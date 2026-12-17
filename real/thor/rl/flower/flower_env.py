@@ -55,6 +55,11 @@ def streak_reward(at, streak, hold_steps):
     return at.float() * (streak.float() / hold_steps).clamp(max=1.0)
 
 
+def held_track_reading(read, fresh, use):
+    """The held-stalk tracker: where `use` (held and the tracker saw it this step) the reading is the fresh estimate."""
+    return torch.where(use[:, None], fresh, read)
+
+
 def seg_seg(p1, q1, p2, q2, iters=3):
     """Approximate closest points between two segments (alternating projection, batched)."""
     c2, _ = seg_closest(0.5 * (p1 + q1), p2, q2)
@@ -414,6 +419,14 @@ class FlowerEnv(DirectRLEnv):
         self.pend_ok = torch.where(frame, ~lost, self.pend_ok)
         self.pend_due = torch.where(frame, delay, self.pend_due)
         self.pend_age = torch.where(frame, delay.float() * self.step_dt, self.pend_age)
+        if c.held_track[0] > 0.0:
+            # the wrist-camera tracker (ablation): fresh, undelayed ends of a held rose, no episode bias
+            use = held & (torch.rand(n, device=d) < c.held_track[0])
+            nz = c.held_track[1]
+            self.read_free = held_track_reading(self.read_free, free + nz * torch.randn(n, 3, device=d), use)
+            self.read_head = held_track_reading(self.read_head, head + nz * torch.randn(n, 3, device=d), use)
+            self.read_age = torch.where(use, torch.zeros_like(self.read_age), self.read_age)
+            self.read_inhand = torch.where(use, torch.ones_like(self.read_inhand), self.read_inhand)
 
     def _measure(self, free, head):
         """The vision estimate: the stalk's ends with this episode's bias, noise, and a direction error of up to

@@ -37,6 +37,7 @@ parser.add_argument("--task", default="Lumi-Flower-v0")
 parser.add_argument("--no-slips", action="store_true")
 parser.add_argument("--open-yaw-max", type=float, default=None, help="open-jaw yaw clamp top (rad)")
 parser.add_argument("--head-minus-x", type=int, default=None, help="1/0: force the open-jaw yaw rule (default: as trained)")
+parser.add_argument("--held-track", default=None, help="p,noise_m: the held-stalk tracker ablation (default: as trained)")
 parser.add_argument("--stress", type=float, default=1.0, help="camera noise / bias / dropout times this (student)")
 add_launcher_args(parser)
 args, _ = parser.parse_known_args()
@@ -96,6 +97,11 @@ def main():
     keep = run_setting(ckpt, "column_keep")
     if keep:
         cfg.column_keep = keep                # the column keep-out it trained with (mirrored in runner.py)
+    track = run_setting(ckpt, "held_track")
+    if track:
+        cfg.held_track = track                # the held-stalk tracker ablation it trained with
+    if args.held_track:
+        cfg.held_track = tuple(float(v) for v in args.held_track.split(","))
     guard = run_setting(ckpt, "body_guard")
     if guard:
         cfg.body_guard = guard                # the body guard it trained with (the robot has its own)

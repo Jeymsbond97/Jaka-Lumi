@@ -258,6 +258,9 @@ class FlowerEnvCfg(DirectRLEnvCfg):
     cam_dropout = 0.10
     cam_hidden_dropout = 0.5          # with the hand at the stalk the reading is lost this often
     in_hand_error = 0.05
+    # sim-only ablation of a wrist-camera stalk tracker: while the rose is held, a fresh estimate of its ends every step
+    # (no delay) with this chance, with this noise (m) and no per-episode bias; (0, 0) = off (the torso camera only)
+    held_track = (0.0, 0.0)
 
     # curriculum: stage 1 the rose lies near the start in reach, no slips; 2 everything; moves on at stage_up
     stage = 1
