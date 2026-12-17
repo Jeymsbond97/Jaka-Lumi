@@ -173,6 +173,10 @@ RAISE_WAIT_S = 10.0          # s a drive waits for someone right by the arm to s
                              # (else it drives in look); estimate
 IDLE_RETRY_S = 1.0          # s between two asks whether Lumi is idle (it asks the base whether it charges)
 CLOSE_FRESH_S = 1.5          # s a camera service detection counts for the too-close check
+ROAM_M = 4.0                 # m; someone looking around the room this near hears a gentle word (owner, 2026-12-17)
+ROAM_DWELL_S = 5.0           # s they stay in view first (not someone just passing through)
+ROAM_EVERY_S = 45.0          # s at least between two such words, to anyone: a gentle pace, never a stream of offers
+ROAM_FORGET_S = 60.0         # s out of view after which their stay starts again
 INVITE_S = 8.0               # s after a line that asks for an answer (a question, "불러 주십시오") that the guest's
                              # answer is taken without a wake word: the invite window (owner review, 2026-12-11)
 INVITE_PATH = pathlib.Path("/dev/shm/lumi_greet_invite.json")   # the window for the talk, in another process
@@ -215,6 +219,7 @@ _passed = _Memory(ROOM_GONE_S)       # people waved at or greeted in the room (e
                                      # they leave the view (a drive's passers too)
 _drive_wave = threading.Lock()       # held while a drive's swings run (passer_wave, keep_alive_wave): no new drive then
 _met_lock = threading.Lock()
+_lingering = _Memory(ROAM_FORGET_S)  # people in the room not greeted yet, and since when they are in view (_roamer)
 _busy = threading.Event()            # the arm is up or moving for a greeting
 _speaking = threading.Lock()
 _on = _free = _off = None            # set by start()
@@ -1357,6 +1362,34 @@ def _room_person(now=None):
         return next((p for p in _in_range(now) if len(p) > 5 and p[5] and _passed.recall(p[2], p[3], now) is None), None)
 
 
+def _roamer(now=None):
+    """Someone looking around the room to say a gentle word to (Welcome at home): within ROAM_M, not greeted or waved
+    at yet (each once until out of view ROOM_GONE_S, _passed), in view ROAM_DWELL_S already; the nearest, else None.
+    _room_person (facing Lumi, coming its way) goes first; this is for those who look around (owner, 2026-12-17)."""
+    now = time.time() if now is None else now
+    with _met_lock:
+        _passed.known = [k for k in _passed.known if now - k.last_seen < ROOM_GONE_S]
+        found = None
+        for p in _in_range(now):
+            if p[1] > ROAM_M or _passed.recall(p[2], p[3], now) is not None:
+                continue
+            k = _lingering.recall(p[2], p[3], now)
+            if k is None:
+                k = _lingering.add(p[2], p[3], now)
+                k.first = now
+            else:
+                k.seen(p[2], p[3], now)
+            if found is None and now - getattr(k, "first", now) >= ROAM_DWELL_S:
+                found = p
+        return found
+
+
+def _roam_ok(now):
+    """A gentle word may be said now: ROAM_EVERY_S since the last, nothing being said, no invite window open (someone
+    may be answering), and Lumi at home (Welcome, docked, nobody talking to it: _home)."""
+    return _home() and now - _st.get("roam_at", 0.0) >= ROAM_EVERY_S and not _talking() and invite(now)["until"] <= now
+
+
 def _mark_passed(now=None):
     """Everyone in range now has been waved at (they saw the wave): no stop for them again while in view."""
     now = time.time() if now is None else now
@@ -1602,6 +1635,11 @@ def step(now):
                     _held_swings(p[0], _home, now, _spoke["asked"])
                 _mark_passed()
                 st["people_wave"] = st["idle_at"] = now
+            elif _roam_ok(now) and (p := _roamer(now)) is not None:   # someone looking around: a gentle word, no
+                log(f"Welcome: someone looking around at {p[0]:+.0f} deg, {p[1]:.1f} m: a gentle word")   # swings
+                if _say([wave_lines.roam_line(talk=_talk())], _lang(), True, p[0]):
+                    st["roam_at"] = now
+                    _mark_passed()       # everyone in range heard it: each once (ROOM_GONE_S)
             elif st["head_out"] and (_home() or _door_ok()) and (
                     now - st["head_out"] >= (st["head_hold"] or _hold_s()) or
                     now - st["head_out"] >= min(HEAD_BACK_GONE_S, st["head_hold"] or _hold_s()) and _nobody_seen(now)):
