@@ -150,8 +150,10 @@ DOOR_LEAVE_M = 0.05          # m inside the door line at most where someone from
 DOOR_LEAVE_S = 4.0           # s at most from DOOR_IN_M inside to where a camera loses them for that to be a leave
                              # (estimate, to tune live)
 DOOR_BYE_SAME_S = 6.0        # s after a goodbye someone said (heard_bye) that their leaving gets no second one
-DOOR_BYE_FRESH_S = 4.0       # s a leave waits for its goodbye (a sentence still said, swings for someone else), then
-                             # they are gone and nothing is said (estimate, to tune live)
+DOOR_BYE_FRESH_S = 8.0       # s a leave waits for its goodbye after it, or after the sentence Lumi was saying then
+                             # (never cut), then they are gone and nothing is said (owner, 2026-12-17: a goodbye a little
+                             # late, 5-8 s, rather than none; was 4 s from the leave, 8 of 17 leaves dropped live)
+DOOR_BYE_MAX_S = 14.0        # s after the leave a goodbye is said at most, however long the sentence before it ran
 HEAD_CAM_H_M = 1.38          # m above the floor of the head camera, the lift down (Lumi is 1.46 m tall; estimate)
 FACE_H_M = 1.6               # m above the floor of a standing adult's face (estimate)
 ASK_HOLD_S = 2.0             # s the head stays on a guest after a line that asked them something, then back to the door
@@ -183,6 +185,7 @@ INVITE_PATH = pathlib.Path("/dev/shm/lumi_greet_invite.json")   # the window for
                              # (assistant/lumi.py) or the API's (GET /greet/invite)
 ARM_STOP_PATH = pathlib.Path("/dev/shm/lumi_wave_arm_stop")   # the arm stopped: no arm move until the switches are off
 MODES_PATH = pathlib.Path("/dev/shm/lumi_modes.json")          # the dashboard's switches (api/server.py MODES_FILE)
+VOICE_EVERY_S = 0.1          # s between two looks of _voice_run at arrivals and leaves waiting for their word
 SYNTH_S = 1.0                # s before the voice starts a line (the speech synthesis; estimate)
 LINK_RETRY_S = 3.0           # s before trying again when the arm controller or the base did not answer (the controller
                              # now and then closes the connection, the base refuses while it loads a map): not a stop
@@ -712,13 +715,14 @@ def _door_take(kind, now):
     through (DOOR_GATHER_S after the last, DOOR_GATHER_MAX_S after the first): [event], first first; [] while more
     are coming, or when there is nobody. An arrival is late DOOR_FRESH_S after it came in or after the sentence Lumi
     was saying then (they waited for it), unless they are still in view (DOOR_VIEW_MAX_S at most); a leave
-    DOOR_BYE_FRESH_S after it: dropped."""
+    DOOR_BYE_FRESH_S after it or after the sentence it waited for (DOOR_BYE_MAX_S after it at most): dropped."""
     wait = [e for e in _door_events if e["kind"] == kind and not e["said"]]
     for e in wait:
-        since = max(e["t"], _spoke["end"]) if kind == "in" else e["t"]
+        since = max(e["t"], _spoke["end"])
         if kind == "in" and _in_view(e, now) and now - e["t"] <= DOOR_VIEW_MAX_S:
             continue                             # still in view: welcomed late rather than not at all
-        if now - since > (DOOR_FRESH_S if kind == "in" else DOOR_BYE_FRESH_S):
+        if now - since > (DOOR_FRESH_S if kind == "in" else DOOR_BYE_FRESH_S) or \
+                kind == "out" and now - e["t"] > DOOR_BYE_MAX_S:
             e["said"] = True
             log(f"door: too late to {'welcome' if kind == 'in' else 'see off'} the one at {e['bearing']:+.0f} deg")
     wait = [e for e in wait if not e["said"]]
@@ -1541,6 +1545,33 @@ def _door_voice(now):
         e["said"] = True
 
 
+_voice_lock = threading.Lock()       # one _door_voice at a time: step's and _voice_run's
+
+
+def _door_voice_once(now):
+    """_door_voice unless the other thread is in it now."""
+    if not _voice_lock.acquire(blocking=False):
+        return
+    try:
+        _door_voice(now)
+    finally:
+        _voice_lock.release()
+
+
+def _voice_run(stop=None):
+    """The door's words in their own thread (live, 2026-12-17): step is held up for many seconds by the swings to
+    someone (_held_swings goes on while a line is said, IDLE_SWINGS after it) and by waist turns, and the arrivals and
+    leaves noted meanwhile came late or were dropped ("too late to see off"). Only when one waits (cheap otherwise:
+    _door_ok asks the base). `stop`: an Event that ends it (tests)."""
+    while stop is None or not stop.is_set():
+        time.sleep(VOICE_EVERY_S)
+        try:
+            if _on is not None and _on() and any(not e["said"] for e in _door_events):
+                _door_voice_once(time.time())
+        except Exception as e:           # never the arm's stop (_stopped): only words here
+            log(f"door voice: {e!r}")
+
+
 def _task_running():
     """A task has the arm now (a flower run, a fetch): the door's words would disturb it, a log line only."""
     try:
@@ -1559,7 +1590,8 @@ def step(now):
             _down(lower=False)           # owner 2026-11-19: switched off (or an API restart), the arm stays where it is
         st["up"] = st["held"] = False
         return
-    _door_voice(now)                     # the door's words, whatever the arm does
+    _door_voice_once(now)                # the door's words, whatever the arm does (_voice_run too, while this
+                                         # step is held up by swings or a waist turn)
     if _arm_stopped():                   # after a stop of the arm: the words only
         st["up"] = st["held"] = False
         return
@@ -1812,3 +1844,4 @@ def start(on, free, off, free_every=FREE_EVERY_S, rest=None, rest_arm=None, idle
     for cam in CAMERAS:
         threading.Thread(target=_watch, args=(cam,), daemon=True).start()
     threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=_voice_run, daemon=True).start()

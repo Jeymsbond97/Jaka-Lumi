@@ -1,0 +1,92 @@
+"""The door greeter after the live test of 2026-12-17 (owner, 10:57-11:02, Welcome on): leaves dropped as "too late to
+see off" while the swings held the greeter up, the door line 0.75 m too near at its hinge end, slow arrivals from the
+door line not counted, a fragment "진심으로 환영합니다." for more of a group, staff lines for guests on the 입주식 day,
+the room's hello before the door's welcome. No robot.
+
+    PYTHONPATH=$PWD:$PWD/tests .venv/bin/python -m pytest -q tests/test_door_live.py"""
+import math
+import threading
+import time
+
+import no_robot                                     # noqa: F401  any connection to the robot fails the test
+import pytest
+
+from tasks import door_lines as dl
+from tasks import greetings
+from tasks import wave_greet as g
+
+A, B = [1.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 1.0]   # clothes signatures (vision/reid.py) of two people
+
+
+@pytest.fixture
+def door(monkeypatch):
+    """The door watch empty, the live door, nothing said."""
+    said = []
+    monkeypatch.setattr(g, "DOOR", g.DOOR)
+    monkeypatch.setattr(g, "log", lambda *a: None)
+    monkeypatch.setattr(g, "_door_events", [])
+    monkeypatch.setattr(g, "_door_tracks", {c: [] for c in g.CAMERAS})
+    monkeypatch.setattr(g, "_door_lost", {c: [] for c in g.CAMERAS})
+    monkeypatch.setattr(g, "_door_said", {"in": 0.0, "out": 0.0})
+    monkeypatch.setattr(g, "_spoke", {"end": 0.0, "until": 0.0, "asked": False})
+    monkeypatch.setattr(g, "_bye_said", {"t": 0.0, "heard": 0.0})
+    monkeypatch.setattr(g, "_door_memory", g._DoorMemory())
+    monkeypatch.setattr(g, "_say", lambda lines, lang, always=False, bearing=None: said.append(lines[0][lang]) or True)
+    monkeypatch.setattr(greetings, "EVENT_FORCE", False)
+    return said
+
+
+def _middle_normal():
+    (ax, ay), (bx, by) = g.DOOR
+    mid = ((ax + bx) / 2, (ay + by) / 2)
+    n = g._door_side((mid[0] + 1e-3, mid[1]))[0] - g._door_side(mid)[0], \
+        g._door_side((mid[0], mid[1] + 1e-3))[0] - g._door_side(mid)[0]
+    k = math.hypot(*n)
+    return mid, (n[0] / k, n[1] / k)
+
+
+def _spot(inside):
+    mid, n = _middle_normal()
+    return (mid[0] + inside * n[0], mid[1] + inside * n[1])
+
+
+def test_goodbye_after_the_sentence_it_waited_for(door):
+    """A leave while Lumi says a welcome is seen off once the sentence ends, a little late (live: dropped 4 s after
+    the leave); never DOOR_BYE_MAX_S after it."""
+    g._door_note("out", 100.0, -12.0, 3.0)
+    g._spoke["end"] = 106.0                       # the welcome said from 99 to 106
+    out = g._door_take("out", 107.0)
+    assert len(out) == 1, g._door_events
+    g._door_note("out", 200.0, -12.0, 3.0)
+    assert g._door_take("out", 206.0)                                        # 6 s late, nothing said before: said
+    g._door_note("out", 300.0, -12.0, 3.0)
+    assert not g._door_take("out", 300.0 + g.DOOR_BYE_FRESH_S + 0.5)        # nobody could say it in time: dropped
+    g._door_note("out", 400.0, -12.0, 3.0)
+    g._spoke["end"] = 400.0 + g.DOOR_BYE_MAX_S - 0.5
+    assert not g._door_take("out", 400.0 + g.DOOR_BYE_MAX_S + 0.5)          # a long sentence: not that late
+
+
+def test_door_voice_while_the_greeter_is_held_up(door, monkeypatch):
+    """The goodbye comes from its own thread while step is held up by swings (live: 8 of 17 leaves dropped)."""
+    monkeypatch.setattr(g, "_on", lambda: True)
+    monkeypatch.setattr(g, "_door_home", lambda: True)
+    monkeypatch.setattr(g, "_lang", lambda: 1)
+    monkeypatch.setattr(g, "_task_running", lambda: False)
+    stop = threading.Event()
+    th = threading.Thread(target=g._voice_run, args=(stop,), daemon=True)
+    th.start()
+    try:
+        g._door_note("out", time.time(), -12.0, 3.0)
+        end = time.time() + g.DOOR_GATHER_MAX_S + 2.0
+        while not door and time.time() < end:
+            time.sleep(0.05)
+    finally:
+        stop.set()
+        th.join(2.0)
+    assert len(door) == 1 and door[0] in [ko for _, ko in dl.SINGLE_BYE], door
+
+
+def _cross(kind, t, look=A):
+    return g._door_staff([{"t": t, "cam": "torso", "track": {"look": look, "face": None}}], kind, t)
+
+
