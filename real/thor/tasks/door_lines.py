@@ -145,10 +145,10 @@ NEUTRAL_SHORT = [   # short words without address; no longer said at the door (o
     ("Welcome, thank you for coming.", "어서 오십시오, 와 주셔서 감사합니다."),
 ]
 RETURN = [   # someone who crossed the door within wave_greet.RETURN_S comes in again: no welcome, no introduction
-    ("Good to see you again.", "다시 뵈니 반갑습니다."),                     # (owner, 2026-12-17)
-    ("Good to see you again. Please make yourself comfortable.", "다시 뵈니 반갑습니다. 편히 계십시오."),
-    ("Nice to see you again.", "다시 뵙게 되어 반갑습니다."),
-    ("Nice to see you again. Please feel at ease.", "다시 뵙게 되어 반갑습니다. 편하게 계십시오."),
+    ("Welcome. Please look around at your ease.", "어서 오십시오. 편하게 둘러보십시오."),     # (owner, 2026-12-17;
+    ("Welcome. Please take your time looking around.", "어서 오십시오. 천천히 둘러보십시오."),   # review: light, no
+    ("Welcome. If you need anything, please tell me.", "어서 오십시오. 필요하신 것이 있으시면 말씀해 주십시오."),
+    ("Hello. Please take your time looking around.", "안녕하십니까. 천천히 둘러보십시오."),   # 계십시오: a goodbye)
 ]
 CHAT_WELCOME = [("Welcome.", "어서 오십시오.")]   # someone comes in while Lumi talks with someone else: between its
                                                 # sentences, nothing more (owner review, 2026-12-11)
@@ -350,7 +350,7 @@ STAFF = {   # 합쇼체 only, one greeting word (owner, 2026-12-11)
 STAFF_NEVER = ("루미", "방문", "처음 뵙", "와 주셔서 감사", "환영", "손님")   # the staff never hear these (owner)
 
 ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어|"
-                  r"도와드리겠습니다|답해 드리겠습니다|말씀만 해 주|돕겠습니다")   # as tasks/greetings.ASKS
+                  r"도와드리겠습니다|답해 드리겠습니다|알려 드리겠습니다|말씀만 해 주|돕겠습니다")   # as tasks/greetings.ASKS
 OFFERS = re.compile(r"도와드|도움|안내해|안내를|안내 드|답해 드|풀어 드|알려 드|대화할 수|무엇이든")   # "안내 로봇" (a title) is no promise
 
 

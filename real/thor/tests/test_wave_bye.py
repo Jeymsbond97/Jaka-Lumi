@@ -32,7 +32,7 @@ def test_lines():
     """Composed (tasks/greetings.py "bye", owner 2026-12-15): a warm farewell, thanks, a wish, to 손님 once; a group of
     two or more in view one shared line by their number; no offer of a chat."""
     from tasks import greetings
-    assert len(b.BYE) >= 1500, len(b.BYE)
+    assert len(b.BYE) >= 1200, len(b.BYE)
     assert len({ko for _, ko in b.BYE}) == len(b.BYE)                     # no Korean line twice
     assert all(en and re.search(r"[가-힣]", ko) for en, ko in b.BYE)       # (EN, KO)
     assert sum("쿳션" in ko for _, ko in b.BYE) >= 50

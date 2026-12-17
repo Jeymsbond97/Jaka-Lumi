@@ -28,7 +28,7 @@ def test_thousands_per_kind():
         assert len(every(kind)) >= 2000 and len(every(kind, False)) >= 2000, kind
     for kind in GROUPS:
         assert len(every(kind)) >= 1200 and len(every(kind, False)) >= 1000, (kind, len(every(kind, False)))
-    assert len(every("waved")) >= 1000 and len(every("waved", False)) >= 800 and len(every("bye")) >= 1500
+    assert len(every("waved")) >= 1000 and len(every("waved", False)) >= 800 and len(every("bye")) >= 1200
     assert all(len(every(k)) >= 500 for k in BYES)
 
 

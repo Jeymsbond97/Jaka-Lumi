@@ -119,7 +119,8 @@ WHO = [   # what Lumi is: "저는 {who} 루미입니다."
 ]
 INTRO = [(f"I'm Lumi, {we}.", f"저는 {wk} 루미입니다.") for we, wk in WHO] + \
         [(f"My name is Lumi, {we}.", f"저는 {wk} 루미라고 합니다.") for we, wk in WHO] + \
-        [(f"I'm {we}, Lumi.", f"저는 {wk}, 루미입니다.") for we, wk in WHO[:6]]
+        [(f"I am Lumi, and I am {we}.", f"저는 {wk}인 루미입니다.") for we, wk in WHO if wk.endswith("로봇")]
+# no "저는 ... 로봇, 루미입니다.": the comma put an odd pause before the name (review, 2026-12-17)
 INTRO_ABLE = [   # what Lumi does: a promise, never said with talk off
     ("I'm Lumi, and I tell you what you would like to know about Cutshion.",
      "저는 쿳션에 대해 궁금하신 점을 알려 드리는 로봇 루미입니다."),
@@ -139,7 +140,7 @@ OFFER_IF = [   # a request with a condition: may end the FUSED sentence; every o
     ("If you need help, please call me any time.", "도움이 필요하시면 언제든 불러 주십시오."),
 ]
 OFFER_SHORT = [   # short requests, alone in their sentence
-    ("Please feel free to talk to me.", "편하게 말씀해 주십시오."),
+    ("Please feel free to tell me what you would like to know.", "궁금하신 점은 편하게 말씀해 주십시오."),
     ("Please ask me anything.", "무엇이든 편하게 질문해 주십시오."),
     ("Please call me any time.", "언제든 불러 주십시오."),
     ("Please ask me whatever you are curious about.", "궁금하신 점은 편하게 물어봐 주십시오."),
@@ -148,7 +149,7 @@ OFFER_ASK = [   # a plain offer, never a question (owner, 2026-12-17): still an 
     ("If you have any questions, please feel free to ask me.", "궁금하신 점이 있으시면 편하게 물어봐 주십시오."),
     ("If you are curious about anything, please ask me any time.", "궁금하신 것이 있으시면 언제든 물어봐 주십시오."),
     ("If you need anything, please feel free to tell me.", "필요하신 것이 있으시면 편하게 말씀해 주십시오."),
-    ("If you are looking for something, I will help you.", "찾으시는 것이 있으시면 제가 도와드리겠습니다."),
+    ("If you have any questions, I will tell you.", "궁금하신 점이 있으시면 제가 알려 드리겠습니다."),
     ("If you are looking for something, please tell me.", "찾으시는 것이 있으시면 말씀해 주십시오."),
     ("If you need help, please tell me.", "도움이 필요하시면 말씀해 주십시오."),
     ("Please tell me anything you would like to know.", "궁금하신 점은 무엇이든 말씀해 주십시오."),
@@ -216,7 +217,7 @@ LOOK_TAIL = [
     ("and if you are looking for something, please tell me.", "찾으시는 것이 있으시면 말씀해 주십시오."),
     ("and please call me any time.", "언제든 불러 주십시오."),
     ("and tell me anything you would like to know.", "궁금하신 점은 무엇이든 말씀해 주십시오."),
-    ("and if you are looking for something, I will help you.", "찾으시는 것이 있으시면 제가 도와드리겠습니다."),
+    ("and if you have a question, I will tell you.", "궁금하신 점이 있으시면 제가 알려 드리겠습니다."),
 ]
 LOOK_QUIET = [
     ("and have a pleasant time.", "즐거운 시간 보내십시오."),
@@ -236,11 +237,9 @@ QUIET_DOOR = [("Please come in and look around at your ease.", "들어오셔서 
 WHO_GROUP = {2: ("both of you", "두 분"), 3: ("all three of you", "세 분"), 4: ("everyone", "여러분")}
 OPEN_GROUP = [
     ("{who}, welcome.", "{who}, 어서 오십시오."),
-    ("Welcome, {who}.", "어서 오십시오, {who}."),
     ("{who}, hello.", "{who}, 안녕하십니까."),
     ("Hello, {who}.", "안녕하십니까, {who}."),
     ("{who}, it is nice to see you.", "{who}, 반갑습니다."),
-    ("It is nice to see {who}.", "반갑습니다, {who}."),
     ("It is a pleasure to meet {who}.", "{who}, 만나 뵙게 되어 반갑습니다."),
 ]
 THANKS_GROUP = [
@@ -259,12 +258,10 @@ THANKS_GROUP_ROOM = [t for t in THANKS_GROUP if "환영" not in t[1]] + [
 FAREWELL = [
     ("Goodbye, dear guest.", "안녕히 가십시오, 손님."),
     ("Dear guest, goodbye.", "손님, 안녕히 가십시오."),
-    ("Dear guest, please take care on your way.", "손님, 조심히 들어가십시오."),
     ("Please go safely, dear guest.", "살펴 가십시오, 손님."),
-    ("Dear guest, have a safe trip back.", "손님, 안녕히 돌아가십시오."),
     ("Dear guest, please go safely.", "손님, 살펴 가십시오."),
-    ("Please take care on your way, dear guest.", "조심히 들어가십시오, 손님."),
-]
+]   # 조심히 들어가십시오 / 안녕히 돌아가십시오 only at the end (FAREWELL_END): said first, the talk went on after the
+    # send-off (review, 2026-12-17)
 FAREWELL_END = [("Goodbye.", "안녕히 가십시오."), ("Please take care on your way.", "조심히 들어가십시오."),
                 ("Please go safely.", "살펴 가십시오.")]
 THANKS_BYE = [
@@ -334,7 +331,7 @@ GREETING_WORDS = re.compile(r"안녕하십니까|어서 (?:들어)?오십시오|
 HAPSYO = re.compile(r"(?:니다|니까|시오)(?:, (?:손님|두 분|세 분|여러분))?[.?!]$")   # the address may follow
 NEVER = ("고객님", "찾아 주", "먼 길", "처음 뵙겠습니다", "길 안내", "장소", "당신")
 ASKS = re.compile(r"[?？]\s*$|말씀해 주|말씀하세요|불러 주|물어봐 주|물어보십시오|질문해 주|여쭤봐 주|말씀 걸어|"
-                  r"도와드리겠습니다|답해 드리겠습니다|말씀만 해 주|돕겠습니다")   # a plain offer invites an answer too
+                  r"도와드리겠습니다|답해 드리겠습니다|알려 드리겠습니다|말씀만 해 주|돕겠습니다")   # a plain offer invites too
 OFFERS = re.compile(r"도와드|도움|안내해|안내를|안내 드|답해 드|풀어 드|알려 드|대화할 수|무엇이든")
 
 
