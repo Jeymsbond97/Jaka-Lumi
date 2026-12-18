@@ -604,6 +604,31 @@ def _wave_bye(done):
     _bg(run)
 
 
+def _wave_chat(done):
+    """on_up of /arm/wave_chat (the app's small HELLO button next to STOP, owner 2026-12-18): one formal Korean hello of
+    tasks/chat_lines.py (안녕하세요, how they are, who Lumi is, friendly words, an offer of help), always said, in the
+    background so the hand swings until it ends; waits a little when Lumi is already speaking."""
+    from tasks import chat_lines
+    line = chat_lines.line()
+
+    def run():
+        try:
+            if not _voice_lock.acquire(timeout=10):
+                print("wave chat: Lumi kept speaking, hello skipped", flush=True)
+                return
+            try:
+                from audio import mouth
+                print(f"wave chat: {line}", flush=True)
+                mouth.say(line)
+            except Exception as e:
+                print(f"wave chat: say failed: {e!r}", flush=True)
+            finally:
+                _voice_lock.release()
+        finally:
+            done.set()
+    _bg(run)
+
+
 def _wave(**kw):
     """manipulation/wave.py wave(**kw) for the endpoints: 409 when busy, refused or stopped."""
     robot_free(manual=True)
@@ -632,6 +657,14 @@ def arm_wave():
 def arm_wave_bye():
     said = threading.Event()
     return _wave(on_up=lambda: _wave_bye(said), until=lambda: not said.is_set())
+
+
+@app.post("/arm/wave_chat", tags=["arm"], summary="Hello wave with a chat line: the checked wave of /arm/wave, and "
+                                                 "Lumi says a formal Korean hello, who it is and an offer of help, the "
+                                                 "hand swinging until the words end")
+def arm_wave_chat():
+    said = threading.Event()
+    return _wave(on_up=lambda: _wave_chat(said), until=lambda: not said.is_set())
 
 
 @app.post("/arm/stop", tags=["arm"], summary="Stop the running arm program, motion or skill")
