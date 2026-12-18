@@ -14,7 +14,8 @@ a drive or an order for the arm brings it down.
 
 Any stop or failure of the arm (STOP, a person too close while the arm goes up, a refused move) stops the greeting's
 arm, waist and swings: they never move again by itself after a stop, until Wave and Welcome are both switched off
-(and on again). The door's words go on meanwhile (owner review, 2026-12-11: the voice greeting re-arms by itself).
+(and on again). One exception (owner, 2026-12-17): a stop only because a person came too close is forgotten by itself
+once nobody has been within IDLE_CLEAR_M for ARM_STOP_CLEAR_S; a STOP or a failure still needs the switches. The door's words go on meanwhile (owner review, 2026-12-11: the voice greeting re-arms by itself).
 """
 import itertools
 import json
@@ -211,6 +212,7 @@ INVITE_TAIL_S = 0.7          # s after the line has played before an answer coun
                              # 2026-12-17: the tail of its line, heard by the mic, was taken as the guest's reply)
 INVITE_PATH = pathlib.Path("/dev/shm/lumi_greet_invite.json")   # the window for the talk, in another process
                              # (assistant/lumi.py) or the API's (GET /greet/invite)
+ARM_STOP_CLEAR_S = 10.0      # s nobody near after a too-close stop: the arm may wave again (owner, 2026-12-17)
 ARM_STOP_PATH = pathlib.Path("/dev/shm/lumi_wave_arm_stop")   # the arm stopped: no arm move until the switches are off
 MODES_PATH = pathlib.Path("/dev/shm/lumi_modes.json")          # the dashboard's switches (api/server.py MODES_FILE)
 VOICE_EVERY_S = 0.1          # s between two looks of _voice_run at arrivals and leaves waiting for their word
@@ -1105,6 +1107,7 @@ def _up(route):
         while not done.wait(0.1):
             if _too_close():
                 log("a person is too close - STOP arm")
+                _st["close_stop"] = time.time()   # _stopped marks this stop as one that clears by itself
                 motion.stop()
                 return
     threading.Thread(target=guard, daemon=True).start()
@@ -1817,8 +1820,9 @@ def _stopped(e):
     log(f"stopped ({e!r}) - no more arm moves until Wave and Welcome are switched off and on; the voice goes on")
     _busy.clear()
     _st["up"] = _st["held"] = False
+    close = time.time() - _st.get("close_stop", 0) < 3   # stopped because a person came too close
     try:
-        ARM_STOP_PATH.write_text(f"{time.time():.1f}")
+        ARM_STOP_PATH.write_text(f"{time.time():.1f}" + (" close" if close else ""))
     except OSError as e2:
         log(f"arm stop not written ({e2!r}): switched off instead")
         _off()
@@ -1838,6 +1842,29 @@ def _arm_stopped():
         ARM_STOP_PATH.unlink(missing_ok=True)
         log("Wave and Welcome were switched off: the arm may wave again")
         return False
+    return not _close_stop_over()
+
+
+_near = {"at": 0.0}                      # when a person was last seen within IDLE_CLEAR_M after a too-close stop
+
+
+def _close_stop_over(now=None):
+    """A too-close stop (ARM_STOP_PATH says "close") with nobody within IDLE_CLEAR_M for ARM_STOP_CLEAR_S since: the
+    stop is forgotten (the file removed). Any other stop stays until the switches."""
+    now = time.time() if now is None else now
+    try:
+        parts = ARM_STOP_PATH.read_text().split()
+        since, close = float(parts[0]), "close" in parts[1:]
+    except (OSError, ValueError, IndexError):
+        return False
+    if not close:
+        return False
+    if _someone_within(IDLE_CLEAR_M):
+        _near["at"] = now
+    if now - max(since, _near["at"]) < ARM_STOP_CLEAR_S:
+        return False
+    ARM_STOP_PATH.unlink(missing_ok=True)
+    log(f"nobody near for {ARM_STOP_CLEAR_S:.0f} s after a too-close stop: the arm may wave again")
     return True
 
 
