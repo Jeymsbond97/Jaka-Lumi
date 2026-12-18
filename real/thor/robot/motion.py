@@ -59,16 +59,24 @@ SAVED_NAME_MAX = 24
 
 _stopped = threading.Event()                         # set by stop(): a waiting move gives up
 _speed = None                                        # cached SPEED_FILE
+_speed_mtime = None                                  # its mtime when read: another process (the API) changed it -> read again
 
 
 def speed_percent():
-    """The owner's arm speed, % of JOINT_SPEED / LINEAR_SPEED (100: as tuned)."""
-    global _speed
-    if _speed is None:
+    """The owner's arm speed, % of JOINT_SPEED / LINEAR_SPEED (100: as tuned). Read again whenever SPEED_FILE changes
+    (live, 2026-12-18: the assistant kept the speed it read at start, its waves ran at the old % after the app's slider
+    had changed it through the API)."""
+    global _speed, _speed_mtime
+    try:
+        mtime = SPEED_FILE.stat().st_mtime
+    except OSError:
+        mtime = None
+    if _speed is None or mtime != _speed_mtime:
         try:
             _speed = float(json.loads(SPEED_FILE.read_text())["percent"])
         except (OSError, ValueError, KeyError, TypeError):
             _speed = 100.0
+        _speed_mtime = mtime
     return _speed
 
 
