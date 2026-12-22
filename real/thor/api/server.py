@@ -43,6 +43,7 @@ from robot import rosbridge
 from manipulation import skills
 from manipulation import wave
 from tasks import wave_greet
+from tasks import home_hand
 from api.control import jogger
 
 PORT = 8100
@@ -437,6 +438,9 @@ def go(body: GoBody):
         return {"ok": True, "marker": body.marker, "by": "assistant"}
     held_to_look()
     part(fetch_head_ahead)
+    if home_hand.is_home(body.marker):           # home: the hand up first (tasks/home_hand.py), in the route runner
+        _route.start([body.marker], 0.0)
+        return {"ok": True, "marker": body.marker}
     ok, msg = agv.go(body.marker)
     if not ok:
         raise HTTPException(502, f"AGV refused: {msg}")
@@ -473,6 +477,17 @@ class RouteRunner:
             if stop.is_set():
                 break
             self.state.update(index=i, status=f"driving to {m}")
+            if i == len(markers) - 1 and home_hand.is_home(m):   # the last stop is home: the hand up for the way
+                ms = home_hand.drive_home(lambda: agv.go(m), stop)   # (tasks/home_hand.py); earlier stops in look
+                if ms.startswith("refused"):
+                    self.state["status"] = f"{m}: AGV {ms}"
+                    return
+                if stop.is_set():
+                    break
+                if ms != "succeeded":
+                    self.state["status"] = f"{m}: {ms}"
+                    return
+                continue
             ok, msg = agv.go(m)
             if not ok:
                 self.state["status"] = f"{m}: AGV refused ({msg})"
@@ -605,11 +620,12 @@ def _wave_bye(done):
 
 
 def _wave_chat(done):
-    """on_up of /arm/wave_chat (the app's small HELLO button next to STOP, owner 2026-12-18): one formal Korean hello of
-    tasks/chat_lines.py (안녕하세요, how they are, who Lumi is, friendly words, an offer of help), always said, in the
-    background so the hand swings until it ends; waits a little when Lumi is already speaking."""
+    """on_up of /arm/wave_chat (the app's small HELLO button next to STOP, owner 2026-12-18): the visit greeting of
+    tasks/chat_lines.py (안녕하세요, thanks for the visit, who Lumi is, a wish; owner's pattern of 2026-12-18), to a group
+    in view one shared line, always said, in the background so the hand swings until it ends; waits a little when Lumi
+    is already speaking."""
     from tasks import chat_lines
-    line = chat_lines.line()
+    line = chat_lines.line(people=wave_greet.people_near())
 
     def run():
         try:
@@ -2239,6 +2255,48 @@ def task_fetch(body: TaskBody):
         raise HTTPException(400, "; ".join(problems))
     _switches(any(task.get(k) not in (None, "here") for k in ("source", "dest")))   # from / to a place drives
     return _fetch_call("start", "fetch", task, task=task)
+
+
+# ---------- shop orders from the app's kiosk (tasks/shop.py, vision/products.py) ----------
+class ShopOrderBody(BaseModel):
+    product: str = Field(examples=["vitaCan"], description="vitaCan, soymilk or vitaBottle")
+
+
+@app.post("/shop/order", tags=["shop"], summary="Order a product: drive to the shelf, find it, bring it to the "
+          "counter; returns at once, watch /shop/state")
+def shop_order(body: ShopOrderBody):
+    """`time`: when the order was given (this machine's clock): a /shop/state with an older `since` is still the last
+    order's (the assistant may refuse a new one, then the state never changes)."""
+    from tasks import fetch, shop
+    from vision import products
+    problems = shop.problems(body.product, agv.markers(), products.taught()["products"])
+    if problems:
+        raise HTTPException(400, " ".join(problems))
+    _switches(True)                                  # it drives: Patrol on
+    now = time.time()
+    if assistant_pids():
+        send_to_assistant("shop", product=body.product)
+        return {"ok": True, "by": "assistant", "time": now}
+    try:
+        shop.start(body.product)
+    except fetch.FetchError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True, "by": "api", "time": now}
+
+
+@app.get("/shop/state", tags=["shop"], summary="The last order as the kiosk shows it: product, step 0-4, state")
+def shop_state():
+    from tasks import shop
+    return shop.kiosk_state()
+
+
+@app.get("/shop/products", tags=["shop"], summary="Which products are taught, and the shelf they were taught at")
+def shop_products():
+    from tasks import shop
+    from vision import products
+    t = products.taught()
+    return {"products": [{"id": pid, "taught": pid in t["products"]} for pid in shop.PRODUCTS],
+            "shelf": t["shelf"], "config": shop.config()}
 
 
 @app.post("/tasks/give", tags=["tasks"], summary="Hand the held object to the person in front")
