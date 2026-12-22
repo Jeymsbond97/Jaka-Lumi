@@ -73,6 +73,8 @@ SPEED = "route"                      # motion.JOINT_SPEED of the moves along the
 HOLD_SPEED = "slow"                  # ... with something in the hand
 AT_POSE_DEG = 3.0                    # deg; the arm is at a pose when every joint is this close (where, programs)
 EXACT_DEG = 1.0                      # deg; further than this from the nearest pose a route first goes to it
+SAVED_VIA = {"shop_look": HOME}     # an app pose entered and left through this graph pose: shop_look from look (owner
+                                     # 12-22: leaving it by ready, 109 deg in one move, was rough)
 JOIN_DEG = 20.0                      # deg; an arm at no pose this close to one (every joint) joins it at the route speed
 UP_MM = (100.0, 200.0)               # mm straight up tried before a join when no direct join passes
 FLIP_STEPS = 4                       # joint moves turning a turned-over wrist back (flip): 45 deg of J4 / J6 each.
@@ -370,6 +372,18 @@ def flip(now):
     return None
 
 
+def _saved_via(now):
+    """The graph pose an arm standing at an app pose of SAVED_VIA leaves by, else None."""
+    try:
+        saved = motion.saved_poses()
+    except Exception:
+        return None
+    for name, via in SAVED_VIA.items():
+        if name in saved and _deg(now, saved[name]) <= JOIN_DEG:
+            return via
+    return None
+
+
 def join(now, target, holding=False, skip=()):
     """[(pose, joints)] of a checked way from an arm at no pose of the graph to `target`: one joint move to a graph
     pose (the nearest first), then along the graph; else first straight up by UP_MM; else, with the wrist turned over
@@ -391,7 +405,9 @@ def join(now, target, holding=False, skip=()):
         if first and first[-1][1] is None:
             continue
         here = first[-1][1] if first else now
-        for n in sorted(nodes, key=lambda n: (_deg(here, nodes[n]), n != HOME)):   # the nearest pose first, then on
+        via = _saved_via(here)
+        for n in sorted(nodes, key=lambda n: (n != via, _deg(here, nodes[n]), n != HOME)):   # an app pose's own way
+                                                     # out (SAVED_VIA) first, then the nearest pose first, then on
             try:
                 way = first + [(x, nodes[x]) for x in route(n, target, nodes, holding)]
                 return list(zip([x for x, _ in way], check_moves(now, [j for _, j in way], holding)))
@@ -474,7 +490,7 @@ def goto_saved(name, holding=False):
     if _deg(now, target) <= EXACT_DEG:
         return []
     nodes = graph(holding)
-    anchor = min(nodes, key=lambda n: _deg(target, nodes[n]))
+    anchor = SAVED_VIA.get(name) if SAVED_VIA.get(name) in nodes else min(nodes, key=lambda n: _deg(target, nodes[n]))
     seq = plan(anchor, holding, now=now)
     seq = seq + [(name, check_moves(seq[-1][1] if seq else now, [target], holding)[0])]
     log(f"arm route to {name} (saved, from {anchor}): {' -> '.join(n for n, _ in seq)}, checked")
