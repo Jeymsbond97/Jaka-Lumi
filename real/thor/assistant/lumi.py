@@ -104,7 +104,7 @@ from assistant import seeing
 from assistant import memory
 from assistant import wake_gate
 from assistant.brain import Brain
-from tasks import greetings, wave_greet
+from tasks import greetings, home_hand, wave_greet
 
 API_URL = "http://127.0.0.1:8100"  # api/server.py: the wave greeting switch is turned off there after an arm stop
 NEAR_MIN, NEAR_MAX = 0.5, 1.2      # m, greeting zone
@@ -380,7 +380,7 @@ def waist_home_rest(why, slow=False):
     return False
 
 
-def waist_home(why, fold=False):
+def waist_home(why, fold=False, home=False):
     """The waist back to the front: at a conversation's end, before every drive or base turn, when someone else takes
     over the talk. In place (the base stays), so with Greeter only too; fetch._waist_to checks the arm's sweep and the
     limits. Not while a task runs (it turns the waist itself) or the arm is out of its rest (a hand held out): logged,
@@ -388,7 +388,8 @@ def waist_home(why, fold=False):
     is (fetch.drive_ready: straight checked lines, holding speed), an empty arm to its rest (arm_route.REST, owner
     2026-11-04; look for a drive, fetch.drive_arm, owner 2026-11-07) along the checked pose graph; with the wave
     greeting on, the empty arm drives with the hand up (wave_greet.raise_for_drive, owner 2026-11-07). True when the
-    waist is at the front (and the arm at its rest or up for the drive)."""
+    waist is at the front (and the arm at its rest or up for the drive). `home`: the drive's last stop is home, the
+    empty hand goes up for it with its way checked (tasks/home_hand.py)."""
     if flower_running():
         log(f"  waist home skipped ({why}): the flower hand-over runs")
         return False
@@ -399,6 +400,14 @@ def waist_home(why, fold=False):
             empty = fold and not holding and not running
             if fold and holding:
                 fetch.drive_ready()                   # a drive with the cup held out in carry / give: never
+            if empty and abs(fetch._waist_turn()) >= 1.0 and on_charger() and \
+                    arm_route.where() in arm_route.WAVE_POSES:   # on the charger the hand never comes down (it hits
+                wave_greet._quiet(10.0)                          # the floor or the wall, owner 2026-12-21): the
+                fetch._stop.clear()                              # waist slowly to the front with the hand up
+                if not fetch._waist_to(0.0, in_place=True, vel=fetch.WAIST_SLOW_VEL):
+                    log(f"  waist stays turned ({why}): its turn to the front with the hand up was refused")
+                    return False
+                log(f"  waist to the front with the hand up on the charger ({why})")
             if empty and abs(fetch._waist_turn()) >= 1.0 and wave_greet.front_hand_up():
                 log(f"  waist to the front with the hand up ({why})")
             if empty and abs(fetch._waist_turn()) >= 1.0:   # turned (the rest at home): the waist comes round with
@@ -419,19 +428,56 @@ def waist_home(why, fold=False):
                     return False
                 log(f"  waist to the front ({why})")
             if empty:
-                _drive_arm(why)
+                _drive_arm(why, home)
             return True
         except Exception as e:
             log(f"  waist stays turned ({why}): {e!r}")
         return False
 
 
-def _drive_arm(why):
+UNDOCK_M = 0.30                    # m the base drives straight ahead off the charger before the hand comes down (owner,
+UNDOCK_WAIT_S = 20.0               # 2026-12-21: on the charger it would hit the floor); s at most for it
+
+
+def undock(why):
+    """On the charger with the hand up: the base UNDOCK_M straight ahead (its heading kept) and waits for it. True when
+    it is off the charger (or was not on it)."""
+    if not on_charger() or arm_route.where() not in arm_route.WAVE_POSES:
+        return True
+    x, y, th = agv.pose()
+    log(f"  off the charger {UNDOCK_M:.2f} m straight ahead with the hand up ({why})")
+    ok, msg = agv.go_point(x + UNDOCK_M * math.cos(th), y + UNDOCK_M * math.sin(th), th)
+    if not ok:
+        log(f"  off the charger refused ({why}): {msg}")
+        return False
+    end = time.time() + UNDOCK_WAIT_S
+    time.sleep(1.0)
+    while time.time() < end:
+        st = safe(agv.status, default={}) or {}
+        if st.get("move_status") != "running":
+            return st.get("move_status") == "succeeded" or not st.get("charge_state")
+        time.sleep(0.3)
+    safe(agv.cancel)
+    log(f"  off the charger took too long ({why}): cancelled")
+    return False
+
+
+def _drive_arm(why, home=False):
     """The empty arm for a drive, the waist at the front: the hand up with the wave greeting on (wave_greet.
-    raise_for_drive), else look (fetch.drive_arm; its rest with a bag on the hooks)."""
+    raise_for_drive), else look (fetch.drive_arm; its rest with a bag on the hooks). `home` (the last stop is home):
+    the hand up whatever the switches, its way checked around the arm first (home_hand.prepare, owner 2026-12-21);
+    not clear, look (the Patrol raises it on the way where it is clear)."""
     from tasks import fetch
+    if not undock(why):                               # never the hand down on the charger
+        raise RuntimeError("could not drive off the charger with the hand up")
+    if home:
+        try:
+            if home_hand.prepare() == "up":
+                return
+        except Exception as e:
+            log(f"  hand not up for home ({why}): {e!r}")
     try:
-        if wave_greet.raise_for_drive():
+        if not home and wave_greet.raise_for_drive():
             return
     except wave_mod.WaveError as e:                   # the way up refused: the drive goes in look
         log(f"  hand not up for the drive ({why}): {e.args[0]}")
@@ -1040,6 +1086,7 @@ class Patrol:
         self.hand_up = False             # this leg drives with the hand up (waist_home): it stops to wave at people
                                          # (PASSER_MARKERS)
         self.dock_leg = False            # this leg goes to the dock: a stop near it undid the docking (dock_far)
+        self.home_watch = None           # the last leg goes home in look, the way up blocked: home_hand.Watch
         self.waving = None               # the thread swinging for people passing (wave_greet.passer_wave)
         self.wave_after = 0.0            # no wave for passers before this (PASSER_WAVE_EVERY_S)
         wave_greet.note_quiet_start()    # keep alive counts from the start of this trip
@@ -1080,7 +1127,7 @@ class Patrol:
         if self.mode == "patrol" and battery < LOW_BATTERY and now >= self.wait_until:
             log(f"battery {battery} % - going home to charge")
             self.pause()
-            if not waist_home("going home", fold=True):          # every drive starts with the waist at the front
+            if not waist_home("going home", fold=True, home=True):   # the waist at the front, the hand up
                 self.wait_until = now + 5
                 return
             ok, msg = safe(agv.go, "home", default=(False, "error"))
@@ -1088,6 +1135,16 @@ class Patrol:
             return
 
         if self.moving:
+            if ms == "running" and self.home_watch is not None:   # home in look: stop where the way up is clear
+                pose = st.get("current_pose") or {}
+                if self.home_watch.due(pose.get("x", 0.0), pose.get("y", 0.0)) and \
+                        safe(self.home_watch.clear, default=False):
+                    log("way home: the way up is clear here - stopping to raise the hand")
+                    self.pause()                         # the next tick drives on to home, the hand up
+                    self.home_watch = None
+                    self.waving = threading.Thread(target=self.home_raise, daemon=True)
+                    self.waving.start()
+                    return
             if ms == "running" and now >= self.waver_after and wave_greet_on():
                 alone = wave_only()                      # Wave alone: waves at people passing (each once), keep alive;
                 waver = bool(wave_greet._waver()) and (not self.dock_leg or self.dock_far(st))   # with Greeter /
@@ -1149,7 +1206,9 @@ class Patrol:
         if wave_greet.drive_wave_busy():                # an earlier trip's swings still run: the arm must be still
             return
         target = self.route[self.i]
-        if not waist_home("driving", fold=True):                   # every drive starts with the waist at the front
+        home_leg = self.once and self.i == len(self.route) - 1 and \
+            safe(home_hand.is_home, target, default=target == "home")   # the hand up for it (home_hand)
+        if not waist_home("driving", fold=True, home=home_leg):    # every drive starts with the waist at the front
             if self.once:                               # said by say_stuck
                 self.stuck, self.stuck_why, self.mode = target, WAIST_BACK_SAY, "done"
             else:
@@ -1163,11 +1222,23 @@ class Patrol:
             self.moving = True
             self.hand_up = safe(arm_route.where, default=None) in arm_route.WAVE_POSES   # every drive (owner)
             self.dock_leg = target in ("home", safe(agv.dock_marker, default=None))
-            log(f"patrol -> {target}")
+            from tasks import fetch
+            self.home_watch = home_hand.Watch() if home_leg and not self.hand_up and \
+                not (safe(fetch.state, default={}) or {}).get("holding") else None
+            log(f"patrol -> {target}" + (" (hand down: raised where the way up is clear)" if self.home_watch else ""))
         else:
             log(f"patrol cannot go to {self.route[self.i]}: {msg}")
             self.wait_until = now + 5
 
+
+    def home_raise(self):
+        """The base stopped on the way home where the lidar showed the way up clear: the full check and the hand up
+        (home_hand.prepare); not clear after all, the next leg start drives on in look and watches again."""
+        try:
+            if base_stopped():
+                log(f"way home: hand {home_hand.prepare()}")
+        except Exception as e:
+            log(f"way home: the hand stays down ({e!r})")
 
     def dock_far(self, st):
         """On the way to the dock, still further than DOCK_QUIET_M from it: a stop for someone waving is allowed."""
@@ -1605,10 +1676,11 @@ class Lumi:
             self.look_toward(angle)
             return 0.0
         w = waist_turned()
-        right = -LOOK_WAIST_MAX                            # on the charger never right of the door rest (owner,
-        if on_charger() and wave_greet.door_waist() is not None:   # 2026-12-17): the head looks on from there
-            right = max(right, home_waist())
-        want = max(right, min(LOOK_WAIST_MAX, w + angle))
+        right, left = -LOOK_WAIST_MAX, LOOK_WAIST_MAX      # on the charger never right of the door rest (owner,
+        if on_charger() and wave_greet.door_waist() is not None:   # 2026-12-17) nor left of WAIST_LEFT_DEG (the
+            right = max(right, home_waist())                     # wall, owner 2026-12-21): the head looks on
+            left = min(left, wave_greet.WAIST_LEFT_DEG)
+        want = max(right, min(left, w + angle))
         log(f"  look me: {angle:+.0f} deg is past the head: waist to {want:+.0f} deg")
         try:
             fetch._waist_to(want, in_place=True, look=angle)
@@ -2903,6 +2975,13 @@ class Lumi:
                     self.fetch_say(str(e), "죄송해요, 지금은 할 수 없어요.")
             else:
                 self.fetch_finish(cmd[6:], d.get("on"), voice=False)
+        elif cmd == "shop":                              # an order from the app's kiosk (tasks/shop.py)
+            from tasks import fetch, shop
+            self.stay()
+            try:
+                shop.start(d["product"], say=self.fetch_say)
+            except fetch.FetchError as e:
+                log(f"  shop order refused: {e}")
         elif cmd == "calibrate":
             self.calib_until = time.time() + CALIB_S if d.get("on", True) else 0.0
             self.calib_n = 0
