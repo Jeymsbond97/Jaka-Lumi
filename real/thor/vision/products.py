@@ -512,6 +512,7 @@ HAND_MIN_AREA_PX = 1200      # a thing covers at least this many pixels (a can 3
 HAND_TOP_PX = 4              # a thin thing touching the top of the looked-at region goes on higher: a post
 HAND_POST_MM = 80.0          # ... narrower than this (posts 24-38 mm, the tilted view of a frame post 55; products don't reach that high)
 HAND_LIP_PX = 35             # a thing's lowest pixel this near the lip's line in the hand picture: it stands on the tray
+HAND_BEHIND_FINGER = 0.3     # ... or a finger right under this share of its columns: it stands behind the finger
 HAND_GAP_PX = 12             # ... or this near side by side (products stand >= 50 px apart in it)
 HAND_SAME_COLUMN = 0.5       # pieces sharing this much of the narrower one's columns are one thing
 HAND_PICTURE = ROOT / "logs" / "shop_hand.jpg"
@@ -669,7 +670,8 @@ def hand_things(img, flange, sup, calib=None):
     if not region.any():
         return []
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    fg = ~((hsv[..., 1] < HAND_BG_SAT) & (hsv[..., 2] > HAND_BG_VAL)) & region & ~finger_mask(img)
+    fingers = finger_mask(img)
+    fg = ~((hsv[..., 1] < HAND_BG_SAT) & (hsv[..., 2] > HAND_BG_VAL)) & region & ~fingers
     k = np.ones((HAND_OPEN_PX, HAND_OPEN_PX), np.uint8)
     fg = cv2.morphologyEx(cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, k), cv2.MORPH_CLOSE, k)
     rows = np.flatnonzero(region.any(axis=1))
@@ -681,7 +683,11 @@ def hand_things(img, flange, sup, calib=None):
     def reaches(i):                                      # down to the lip: standing on the tray (a post or the room
         x, bw = stats[i][0], stats[i][2]                 # behind, seen above the tray, ends higher up)
         b = [bottom_of[u] for u in range(x, x + bw) if u in bottom_of]
-        return bool(b) and stats[i][1] + stats[i][3] >= float(np.median(b)) - HAND_LIP_PX
+        low = stats[i][1] + stats[i][3]
+        if bool(b) and low >= float(np.median(b)) - HAND_LIP_PX:
+            return True
+        below = fingers[low:low + HAND_LIP_PX, x:x + bw]   # its lower part behind a finger (12-23: the soymilk
+        return bool(below.any(axis=0).mean() > HAND_BEHIND_FINGER) # behind the left one, dropped)
     groups = []                                          # pieces one above the other are one thing (a white carton
     for i in sorted(set(range(1, n)) - posts, key=lambda i: stats[i][0]):   # shows as its print: logo, circle, text)
         x, bw = stats[i][0], stats[i][2]
@@ -787,6 +793,18 @@ def pair(hand, torso, flange, sup, calib=None):
     return hand
 
 
+def _size_off(seen, ref):
+    """The larger share by which width or height of `seen` differ from `ref`."""
+    return max(abs(seen["width_mm"] - ref["width_mm"]) / ref["width_mm"],
+               abs(seen["height_mm"] - ref["height_mm"]) / max(ref["height_mm"], 1.0))
+
+
+def _depth_fits(depth, product):
+    """True when the torso camera's depth of a thing has the product's taught size: else it is only part of it or
+    run together with something beside it, and the hand camera's look counts instead."""
+    return product.get("width_mm") is not None and _size_off(depth, product) <= SIZE_TOL
+
+
 def hand_cost(thing, product):
     """How unlike `product` (taught) a hand camera thing is: its colour against the taught hand look; its size and
     shape from the torso camera's depth when both have it (true wherever it stands: the hand camera sees a product
@@ -795,12 +813,11 @@ def hand_cost(thing, product):
     t = thing.get("torso")
     if t is not None and t["height_mm"] < PARTIAL_DEPTH * thing["height_mm"]:
         t = None                                         # only part of it has depth (a brown bottle's label)
-    if t is not None and "width_mm" in product:
+    if t is not None and _depth_fits(t, product):
         ref, seen, shape = product, t, SHAPE_COST if t["round"] != product["round"] else 0.0
-    else:
-        ref, seen, shape = product["hand"], thing, 0.0
-    size = max(abs(seen["width_mm"] - ref["width_mm"]) / ref["width_mm"],
-               abs(seen["height_mm"] - ref["height_mm"]) / max(ref["height_mm"], 1.0))
+    else:                                                # no depth, or depth of it run together with something
+        ref, seen, shape = product["hand"], thing, 0.0   # beside it (12-23: the soymilk 85 mm wide, a post with it)
+    size = _size_off(seen, ref)
     place = float(abs(thing["along_mm"] - product["hand"].get("along_mm", thing["along_mm"]))) / PLACE_MM
     return (colour + SIZE_WEIGHT * size + shape + PLACE_WEIGHT * place,
             colour <= HAND_COLOUR_MAX and size <= SIZE_TOL)
@@ -927,7 +944,7 @@ def find_by_hand(pid, hand_seen):
     if hit is None:
         return None
     depth = hit.get("torso")
-    if depth is not None:
+    if depth is not None and _depth_fits(depth, p):
         return {**hit, **{k: depth[k] for k in ("centre_mm", "front_mm", "round") if k in depth},
                 **({"grasp_mm": depth["grasp_mm"]} if "grasp_mm" in depth else {}), "by": "hand + torso"}
     return {**placed(hit, p), "by": "hand"}
