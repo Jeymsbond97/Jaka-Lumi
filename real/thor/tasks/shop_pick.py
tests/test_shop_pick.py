@@ -1,0 +1,570 @@
+"""Taking a shop product off the shelf and putting it down on the counter table (owner 12-23).
+
+The grasp is taught once, by the owner's hand: the hand open around a product on the shelf, the cameras having
+found the product first. Every pick then puts the hand the same way around the product where the cameras find it,
+turned about the vertical with the shelf:
+
+    shop_look --joint--> before it (fingertips OUT_CLEAR_MM in front of the lip, at the grasp height)
+              --the hand camera centres it, up to CENTRE_TRIES small moves sideways--> straight in (IN_MM_S)
+              --close--> straight up LIFT_CLEAR_MM --> straight back out_mm (no turn, no raise, nothing sideways:
+              products stand 3-4 deep, the hand goes deeper for each next one) --the base backs slowly to where
+              it stood at the store marker--> --joint, slow--> shop_carry
+
+    shop_carry --joint, slow--> over the spot --down--> open --straight back--> up --> look -> wave_start
+
+The fingers hold the product as it stood, so it stays upright in shop_carry (the cup checks of manipulation/
+arm_route.py use a cup's axis and would refuse these moves: the product's own axis is checked here, LEAN_DEG).
+The new gripper tells nothing about its fingers (robot/gripper.py FITTED False): the torso camera checks that the
+product left the shelf.
+
+    python tasks/shop_pick.py mark soymilk    # the torso camera finds the product (or: mark soymilk 0, its thing)
+    python tasks/shop_pick.py teach           # the hand is now open around it (owner): the grasp kept
+    python tasks/shop_pick.py bias            # from the taught grasp straight back, the hand camera's centre kept
+    python tasks/shop_pick.py reach -213      # where a level hand holds a product at that grasp height
+    python tasks/shop_pick.py show            # what is taught
+"""
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+from manipulation import arm_route, skills
+from robot import gripper, motion
+from tasks import fetch
+from vision import calib, products
+
+ROOT = Path(__file__).resolve().parents[1]      # the project folder
+TEACH_FILE = ROOT / "data" / "shop_grasp_teach.json"
+MARK_FILE = ROOT / "data" / "shop_grasp_mark.json"
+CARRY_POSE = "shop_carry"    # the app pose a held product drives in (owner 12-23: look with the wrist turned, the
+                             # product stands upright there; from shop_look one joint move, 19 deg at most on the way)
+UP_POSE = "wave_start"       # the empty arm after the product is down (tasks/shop.py drives in it)
+IN_MM_S = 20.0               # mm/s the open hand goes in around the product (slow: 4.5 mm of room each side)
+MOVE_SPEED = "slow"          # every other move of a pick or a put down, joint and straight
+LEAN_DEG = 25.0              # deg the held product's axis may lean on a move (sealed cans and cartons; a cup: 15)
+LINE_STEPS = 10              # points a straight move is checked at (IK, joint jumps, lean, head)
+LINE_STEP_DEG = 25.0         # ... no joint turning more than this between two
+CENTRE_TRIES = 3             # hand camera looks (and moves sideways) at most before going in
+CENTRE_TOL_MM = 2.0          # sideways off by this little: in
+CENTRE_MAX_MM = 20.0         # sideways off by more than this: the camera found something else; no pick
+BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held product's bottom below the grasp point
+                             # (it stands on the tray, the lip's height under the lip's top edge)
+PLACE_EXTRA_MM = 3.0         # put down this much above the table seen
+PLACE_ABOVE_MM = 60.0        # the hand comes over the spot this high, then straight down
+SETTLE_S = 1.0               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
+PLACE_GOAL_MM = (-100.0, 540.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
+                             # this low only near it (offline, a 230 mm grasp offset: x -140 yes, -160 no; fetch's
+                             # PLACE_GOAL for cups, (-160, 670), is out of reach). Check again once taught: reach
+LEAVE_UP_MM = 50.0           # after letting go and backing off: straight up this much before the way home
+
+NOT_TAUGHT = ("I haven't learned how to hold the shop products yet.", "아직 상품 잡는 법을 배우지 못했어요.")
+UNSAFE = ("I can't move my arm there safely.", "팔을 거기로 안전하게 움직일 수 없어요.")
+LOST = ("I can't see the {en} well enough with my hand camera to take it.",
+        "손 카메라로 {ko}가 잘 보이지 않아서 집을 수 없어요.")
+MISSED = ("I didn't get hold of the {en}.", "{ko}를 잡지 못했어요.")
+NO_TABLE = ("I can't find a free spot on the table.", "테이블에 놓을 자리를 찾을 수 없어요.")
+
+
+def log(*a):
+    fetch.log(*a)
+
+
+# ---------- what is taught ----------
+def taught():
+    """{"flange", "joints", "grasp_mm", "dir", "offset_mm", "yaw_deg", "bias_px"?, "product", "time"} or None."""
+    try:
+        return json.loads(TEACH_FILE.read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _need():
+    t = taught()
+    if t is None:
+        raise fetch.FetchError(*NOT_TAUGHT)
+    return t
+
+
+def _dir(sup):
+    d = np.array(sup["dir"][:2], float)
+    return d / np.linalg.norm(d)
+
+
+def _yaw(d):
+    return math.degrees(math.atan2(d[1], d[0]))
+
+
+def _rz(deg):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def grasp_offset(flange, grasp):
+    """The grasp point in the flange frame (mm) for a hand at `flange` [x, y, z, rx, ry, rz] around `grasp` [x, y, z]."""
+    R = calib.rpy_matrix(*flange[3:])
+    return R.T @ (np.asarray(grasp, float) - np.asarray(flange[:3], float))
+
+
+def hand_rotation(d, t=None):
+    """The flange rotation of the taught grasp turned about the vertical from the taught shelf's direction to `d`."""
+    t = t or _need()
+    return _rz(_yaw(d) - t["yaw_deg"]) @ calib.rpy_matrix(*t["flange"][3:])
+
+
+def flange_at(g, d, t=None):
+    """The flange pose [x, y, z, rx, ry, rz] holding a product's grasp point `g` the taught way, facing along `d`."""
+    t = t or _need()
+    R = hand_rotation(d, t)
+    f = np.asarray(g, float) - R @ np.asarray(t["offset_mm"], float)
+    return [float(v) for v in f] + [float(v) for v in skills.rpy_of(R)]
+
+
+def product_axis(t=None):
+    """A held product's upright axis in the flange frame (the taught grasp holds it standing)."""
+    t = t or _need()
+    return calib.rpy_matrix(*t["flange"][3:]).T @ np.array([0.0, 0.0, 1.0])
+
+
+def tips(flange, t=None):
+    """Where the fingertips are (mm, arm frame) with the flange at `flange`: TIP_BEYOND_GRASP_MM past the taught
+    grasp point along the fingers (the flange's z axis)."""
+    t = t or _need()
+    R = calib.rpy_matrix(*flange[3:])
+    return np.asarray(flange[:3], float) + R @ (np.asarray(t["offset_mm"], float)
+                                                 + [0.0, 0.0, products.TIP_BEYOND_GRASP_MM])
+
+
+SHELF_FRONT_MM = 10.0        # on every arm move by the shelf the fingertips and the grasp point stay this far in front
+SHELF_OVER_MM = 90.0         # of the lip's front, or this high over its top (over the products: the can's and the
+                             # carton's tops ~20 mm over it, the bottle's ~70; shop_look holds the fingers ~115 over it)
+TIPS_OVER_LIP_MM = 30.0      # at shop_look the fingertips reach at most this far past the lip's front (owner 12-23:
+                             # lowered near the shelf the hand touched it and the cans)
+
+
+def shelf_problem(js, sup, t=None):
+    """None when along the joint moves js[0] -> js[1] -> ... (J1 / J4 / J6 nearest, 21 points each) the fingertips
+    and the grasp point stay SHELF_FRONT_MM in front of the lip `sup` or SHELF_OVER_MM over it; else why not."""
+    t = t or _need()
+    d, off = _dir(sup), np.asarray(t["offset_mm"], float)
+    for a, b in zip(js, js[1:]):
+        a = np.array(a, float)
+        b = np.array(motion.nearest(list(b), list(a)), float)
+        for k in range(21):
+            f = _fk(a + (b - a) * k / 20)
+            grasp = np.asarray(f[:3], float) + calib.rpy_matrix(*f[3:]) @ off
+            for name, pt in (("fingertips", tips(f, t)), ("hand", grasp)):
+                past = float(pt[:2] @ d - sup["near_mm"])
+                if past > -SHELF_FRONT_MM and pt[2] < sup["z_mm"] + SHELF_OVER_MM:
+                    return f"the {name} {past:+.0f} mm past the lip's front, {pt[2] - sup['z_mm']:.0f} mm over it"
+    return None
+
+
+def look_problem(seq, now, sup):
+    """Why the way `seq` (arm_route.plan_saved to shop_look, from the joints `now`) must not run by the shelf
+    `sup`, None when it may (no taught grasp: nothing checked)."""
+    t = taught()
+    if t is None or not seq:
+        return None
+    clear = look_clearance(sup, t)
+    if clear is not None and clear < -TIPS_OVER_LIP_MM:
+        return f"at shop_look the fingertips would reach {-clear:.0f} mm past the lip's front"
+    return shelf_problem([now] + [j for _, j in seq], sup, t)
+
+
+def look_clearance(sup, t=None):
+    """mm the fingertips stay in front of the lip's front (along the shelf) with the arm at shop_look from here;
+    None when nothing is taught."""
+    t = t or taught()
+    if t is None or sup.get("kind") != "lip":
+        return None
+    look = _fk(motion.saved_poses()[products.HAND_POSE])
+    return float(sup["near_mm"] - tips(look, t)[:2] @ _dir(sup))
+
+
+def can_pick(g, sup, start):
+    """True when the pick's moves for the grasp point `g` pass from the joints `start` (nothing moves)."""
+    try:
+        pick_plan(g, sup, start)
+        return True
+    except fetch.FetchError:
+        return False
+
+
+def grasp_point(hit, sup):
+    """Where the hand holds the product (mm, arm frame): its middle, GRASP_ABOVE_LIP_MM above the lip. A place seen
+    by the hand camera alone is its front: half its width further in."""
+    xy = np.array(hit["centre_mm"][:2], float)
+    if hit.get("by") == "hand":
+        xy = xy + _dir(sup) * products.TRUE_WIDTH_MM.get(hit.get("id"), hit.get("width_mm", 50.0)) / 2
+    return np.array([*xy, sup["z_mm"] + products.GRASP_ABOVE_LIP_MM])
+
+
+# ---------- checks (nothing moves) ----------
+def _fk(j):
+    return skills._ask("kine_forward", jointPosition=[float(v) for v in j])["cartPosition"]
+
+
+def _lean(R, axis):
+    return math.degrees(math.acos(float(np.clip((R @ axis)[2], -1.0, 1.0))))
+
+
+def joint_move(j0, j1, holding=False):
+    """The joint target of the move j0 -> j1 (J1 / J4 / J6 nearest), checked: head, dip, travel (arm_route), and
+    with a product held its lean at every point. fetch.FetchError when it must not run."""
+    try:
+        j1 = arm_route.check_moves(j0, [j1])[0]
+    except arm_route.RouteError as e:
+        raise fetch.FetchError(*e.args) from e
+    if holding:
+        axis, a, b = product_axis(), np.array(j0, float), np.array(j1, float)
+        worst = max(_lean(calib.rpy_matrix(*_fk(a + (b - a) * k / 20)[3:]), axis) for k in range(21))
+        if worst > LEAN_DEG:
+            log(f"shop pick: the joint move would lean the product {worst:.0f} deg")
+            raise fetch.FetchError(*UNSAFE)
+    return j1
+
+
+def line(c0, j0, c1, holding=False, label="line"):
+    """Joints along the straight flange move c0 (joints j0) -> c1 at LINE_STEPS points, checked: IK, joint jumps,
+    the head, and with a product held its lean. fetch.FetchError when it must not run."""
+    c0, c1 = np.array(c0, float), np.array(c1, float)
+    dc = c1 - c0
+    dc[3:] = (dc[3:] + 180.0) % 360.0 - 180.0
+    rows = skills.ik_chain([(f"{label} {k}", [float(v) for v in c0 + dc * k / LINE_STEPS])
+                            for k in range(1, LINE_STEPS + 1)], j0)
+    if rows[-1][3]:
+        log(f"shop pick: straight move {label} refused at {rows[-1][0]}: {rows[-1][3]}")
+        raise fetch.FetchError(*UNSAFE)
+    js = [list(j0)] + [r[2] for r in rows]
+    jump = max(abs(b - a) for p, q in zip(js, js[1:]) for a, b in zip(p, q))
+    if jump > LINE_STEP_DEG:
+        log(f"shop pick: straight move {label}: a joint jumps {jump:.0f} deg")
+        raise fetch.FetchError(*UNSAFE)
+    centre = arm_route.head_cam.head_centre()
+    if centre is None or min(arm_route.flange_clearance(r[1], centre) for r in rows) < arm_route.HEAD_CLEAR_MM:
+        log(f"shop pick: straight move {label}: too near the head (or its place not measured)")
+        raise fetch.FetchError(*UNSAFE)
+    if holding:
+        axis = product_axis()
+        worst = max(_lean(calib.rpy_matrix(*r[1][3:]), axis) for r in rows)
+        if worst > LEAN_DEG:
+            log(f"shop pick: straight move {label} would lean the product {worst:.0f} deg")
+            raise fetch.FetchError(*UNSAFE)
+    return js[-1]
+
+
+def solve(pose, near):
+    """Joints putting the flange at `pose`, the answer nearest `near` (joint limits checked): IK from `near` first,
+    else from a grid of arm shapes around it (one seed alone misses: shop_look's J2 stands at -119.8 by its limit).
+    None when out of reach."""
+    from robot import kinematics
+    r = skills.ik_chain([("to", pose)], near)[-1]
+    if not r[3]:
+        return r[2]
+    best = None
+    bases = [near] + [j for j in ((taught() or {}).get("joints"), motion.saved_poses().get(products.HAND_POSE)) if j]
+    seeds = [[b[0] + dj1, j2, j3, *b[3:]] for b in bases for dj1 in (0.0, -20.0, 20.0)   # the wrist of the taught
+             for j2 in (-40.0, -60.0, -80.0, -100.0, -115.0) for j3 in (-20.0, -50.0, -80.0, -110.0, -140.0)]   # grasp too
+    for seed in seeds:
+        j = kinematics.ik(pose, seed)
+        if j is None:
+            continue
+        j = motion.nearest(j, near)
+        try:
+            motion.check(j)
+        except motion.MotionError:
+            continue
+        if best is None or max(abs(a - b) for a, b in zip(j, near)) < max(abs(a - b) for a, b in zip(best, near)):
+            best = j
+    return best
+
+
+def pick_plan(g, sup, start):
+    """The pick's poses and joints for the grasp point `g` from the joints `start` (shop_look), all checked:
+    {"dir", "out_mm", "poses": {before, grasp, up, back}, "joints": {same + carry}}. fetch.FetchError when one
+    move must not run (nothing has moved)."""
+    t = _need()
+    d = _dir(sup)
+    out = products.out_mm(float(np.asarray(g[:2]) @ d), sup)
+    back2 = np.array([*(-d * out), 0.0])
+    pts = {"before": g + back2, "grasp": np.array(g, float), "up": g + [0.0, 0.0, products.LIFT_CLEAR_MM]}
+    pts["back"] = pts["up"] + back2
+    poses = {k: flange_at(v, d, t) for k, v in pts.items()}
+    seed = solve(poses["before"], start)
+    if seed is None:
+        log("shop pick: no way to before the product (out of reach)")
+        raise fetch.FetchError(*UNSAFE)
+    j = {"before": joint_move(start, seed)}
+    why = shelf_problem([start, j["before"]], sup, t)
+    if why:
+        log(f"shop pick: the way down before the product: {why}")
+        raise fetch.FetchError(*UNSAFE)
+    j["grasp"] = line(poses["before"], j["before"], poses["grasp"], label="in")
+    j["up"] = line(poses["grasp"], j["grasp"], poses["up"], holding=True, label="up")
+    j["back"] = line(poses["up"], j["up"], poses["back"], holding=True, label="back")
+    j["carry"] = joint_move(j["back"], motion.saved_poses()[CARRY_POSE], holding=True)
+    return {"dir": d, "out_mm": out, "poses": poses, "joints": j}
+
+
+def place_plan(spot, table_z, start):
+    """The put down's poses and joints for a table spot (x, y mm, arm frame) with its top at `table_z`, from the
+    joints `start` (shop_carry), checked: {"poses": {over, down, off, leave}, "joints": same}. The hand faces the
+    taught way (the fingers level, pointing as at the taught shelf): turned towards the spot it can't reach a table
+    this low (offline: a level hand turned 17 deg had no answer at any height, the taught way down to -220 mm)."""
+    t = _need()
+    s = np.array(spot[:2], float)
+    d = _dir(t["shelf"])
+    g = np.array([*s, table_z + BOTTOM_MM + PLACE_EXTRA_MM])
+    off = g + [*(-d * (products.TIP_BEYOND_GRASP_MM + products.OUT_CLEAR_MM)), 0.0]
+    pts = {"over": g + [0.0, 0.0, PLACE_ABOVE_MM], "down": g, "off": off, "leave": off + [0.0, 0.0, LEAVE_UP_MM]}
+    poses = {k: flange_at(v, d, t) for k, v in pts.items()}
+    seed = solve(poses["over"], start)
+    if seed is None:
+        log("shop pick: no way over the table spot (out of reach)")
+        raise fetch.FetchError(*UNSAFE)
+    j = {"over": joint_move(start, seed, holding=True)}
+    j["down"] = line(poses["over"], j["over"], poses["down"], holding=True, label="down")
+    j["off"] = line(poses["down"], j["down"], poses["off"], label="off")
+    j["leave"] = line(poses["off"], j["off"], poses["leave"], label="leave")
+    return {"poses": poses, "joints": j}
+
+
+# ---------- the hand camera centres the product ----------
+CLOSE_OPEN_PX = 7            # product_column: specks this small dropped ...
+CLOSE_JOIN_PX = 25           # ... and gaps this small closed (a white carton shows as its print: circle, text)
+CLOSE_MIN_AREA_PX = 3000     # a product this close covers far more (the soymilk's print ~26 000, 12-23)
+
+
+def product_column(img, near_u):
+    """(left, right) pixel columns of the product nearest column `near_u` in a hand picture taken just before it
+    (the fingers in view at the bottom): what is neither the white wall and lip nor a finger, above the fingers'
+    tips, not running up out of the picture (a shelf post). None when nothing is there. products.hand_things looks
+    from shop_look: its lip region does not fit this close (12-23)."""
+    import cv2
+    h, w = img.shape[:2]
+    fingers = products.finger_mask(img)
+    rows = np.flatnonzero(fingers.any(axis=1))
+    top = int(rows[0]) if len(rows) else h
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    fg = ~((hsv[..., 1] < products.HAND_BG_SAT) & (hsv[..., 2] > products.HAND_BG_VAL)) & ~fingers
+    fg[top:] = False
+    fg = cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((CLOSE_OPEN_PX,) * 2, np.uint8))
+    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, np.ones((CLOSE_JOIN_PX,) * 2, np.uint8))
+    n, _, st, _ = cv2.connectedComponentsWithStats(fg)
+    keep = [i for i in range(1, n) if st[i][4] >= CLOSE_MIN_AREA_PX and st[i][1] > 0]
+    if not keep:
+        return None
+    i = min(keep, key=lambda i: abs(st[i][0] + st[i][2] / 2 - near_u))
+    return int(st[i][0]), int(st[i][0] + st[i][2])
+
+
+def centre_error(img, flange, g, sup, calib_=None, bias_px=0.0):
+    """mm the product stands to the right (+, looking into the shelf) of where the hand would hold it, from the hand
+    camera's picture `img` at flange pose `flange` (the hand before it); None when no product is near there."""
+    from vision import wrist_cam
+    calib_ = calib_ or products.hand_calib()
+    d = _dir(sup)
+    right = np.array([d[1], -d[0], 0.0])
+    u0, u1 = wrist_cam.table_to_pixel([list(g), list(np.asarray(g, float) + right * 10.0)], flange, calib_)[:, 0]
+    px_mm = (u1 - u0) / 10.0
+    if not (np.isfinite(u0) and np.isfinite(px_mm)) or abs(px_mm) < 1e-6:
+        return None
+    want = u0 + bias_px                          # bias_px: the calibration's turn, measured by bias()
+    cols = product_column(img, want)
+    if cols is None:
+        return None
+    err = ((cols[0] + cols[1]) / 2 - want) / px_mm
+    return None if abs(err) > CENTRE_MAX_MM else float(err)
+
+
+def _hand_picture():
+    from vision import wrist_cam
+    flange = list(motion.tcp())
+    with wrist_cam.WristCam(products.HAND_FOCUS) as cam:
+        img = None
+        for _ in range(3):                       # the newest after the lens settled
+            img = cam.read()
+    return img, flange
+
+
+def _centre(g, sup, en, ko):
+    """The grasp point moved sideways until the hand camera sees the product in the middle of the fingers (the
+    arm moves sideways at the before pose each time). Returns the grasp point."""
+    t = _need()
+    right = np.array([_dir(sup)[1], -_dir(sup)[0], 0.0])
+    for i in range(CENTRE_TRIES):
+        time.sleep(SETTLE_S)                     # the arm still and its pose read anew before the picture
+        img, flange = _hand_picture()
+        err = centre_error(img, flange, g, sup, bias_px=t.get("bias_px", 0.0))
+        if err is None:
+            raise fetch.FetchError(LOST[0].format(en=en), LOST[1].format(ko=ko))
+        log(f"shop pick: the {en} is {err:+.1f} mm to the right of the fingers' middle ({i + 1}/{CENTRE_TRIES})")
+        if abs(err) <= CENTRE_TOL_MM:
+            return g
+        g = g + right * err
+        before = flange_at(g + [*(-_dir(sup) * products.out_mm(float(g[:2] @ _dir(sup)), sup)), 0.0], _dir(sup), t)
+        line(motion.tcp(), skills._joints(), before, label="sideways")
+        fetch._go_on()
+        motion.move_linear(target=before, speed=MOVE_SPEED, path_checked=True)
+    return g
+
+
+# ---------- the moves ----------
+def pick(product, hit, sup, en, ko, step_back=None):
+    """Take `product` (found at `hit` on the shelf `sup`, within reach) and bring the arm to shop_carry with it.
+    `step_back`: called once the hand is out of the shelf, before the arm goes up to shop_carry (the base backs
+    away from the shelf first, owner 12-23). Before the hand goes in, a refusal brings the arm back to shop_look;
+    once it is in, the arm stays where it stopped (the owner takes over). The task state says holding when it
+    returns."""
+    _need()
+    gripper.open_()
+    fetch._go_on()
+    arm_route.goto_saved(products.HAND_POSE, speed=MOVE_SPEED)   # there already after the order's look
+    g = grasp_point(dict(hit, id=product), sup)
+    plan = pick_plan(g, sup, skills._joints())
+    log(f"shop pick: grasp at {[round(float(v)) for v in g]}, straight back {plan['out_mm']:.0f} mm after the lift")
+    fetch._go_on()
+    motion.move_joints(plan["joints"]["before"], MOVE_SPEED)
+    try:
+        g2 = _centre(g, sup, en, ko)
+        if not np.allclose(g2, g):
+            plan = pick_plan(g2, sup, skills._joints())   # the before pose is where the arm is now
+        fetch._go_on()
+    except fetch.FetchError:
+        motion.move_joints(arm_route.check_moves(skills._joints(), [motion.saved_poses()[products.HAND_POSE]])[0],
+                           MOVE_SPEED)
+        raise
+    p = plan["poses"]
+    log(f"shop pick: in around the {en}")
+    motion.move_linear(target=p["grasp"], mm_s=IN_MM_S, path_checked=True)
+    gripper.close()
+    fetch._set(holding=True, held_object=product)
+    for k in ("up", "back"):
+        fetch._go_on()
+        motion.move_linear(target=p[k], speed=MOVE_SPEED, path_checked=True)
+    world = fetch.map_xy({"x": float(g[0]), "y": float(g[1])})   # where it stood, kept on the map: the base moves
+    if step_back is not None:
+        fetch._go_on()
+        step_back()
+    log(f"shop pick: out of the shelf, to {CARRY_POSE}")
+    fetch._go_on()
+    motion.move_joints(plan["joints"]["carry"], MOVE_SPEED)
+    if still_there(g if world is None else fetch.arm_frame(world)):   # None: the arm's yaw not measured yet
+        gripper.open_()
+        fetch._set(holding=False, held_object=None)
+        raise fetch.FetchError(MISSED[0].format(en=en), MISSED[1].format(ko=ko))
+    log(f"shop pick: the {en} is in my hand")
+
+
+def still_there(g):
+    """True when the torso camera still sees a thing where the product stood (it was not taken)."""
+    seen, _, _ = products.capture(after=time.time() + products.FRAME_LAG_S, prior=products.taught()["shelf"])
+    return any(math.hypot(t["centre_mm"][0] - g[0], t["centre_mm"][1] - g[1]) < products.SAME_MM for t in seen)
+
+
+def put_down(spot, table_z, en):
+    """From shop_carry: over the spot, down, open, back off, up, then the empty arm to UP_POSE."""
+    plan = place_plan(spot, table_z, skills._joints())
+    p, j = plan["poses"], plan["joints"]
+    log(f"shop pick: putting the {en} down at ({spot[0]:.0f}, {spot[1]:.0f}), the table at {table_z:.0f}")
+    fetch._go_on()
+    motion.move_joints(j["over"], MOVE_SPEED)
+    fetch._go_on()
+    motion.move_linear(target=p["down"], speed=MOVE_SPEED, path_checked=True)
+    gripper.open_()
+    fetch._set(holding=False, held_object=None)
+    for k in ("off", "leave"):
+        fetch._go_on()
+        motion.move_linear(target=p[k], speed=MOVE_SPEED, path_checked=True)
+    arm_route.goto(UP_POSE)
+
+
+def at_carry():
+    target = motion.saved_poses().get(CARRY_POSE)
+    return target is not None and arm_route._deg(skills._joints(), target) <= arm_route.AT_POSE_DEG
+
+
+# ---------- teaching ----------
+def mark(product, index=None):
+    """The torso camera finds `product` on the shelf (the arm out of its view): kept for teach(). `index`: its
+    thing (left to right) when the camera does not tell it by itself (a carton's depth run together with the post
+    beside it, 12-23). Its error sideways does not matter: bias() measures the hand camera's middle from the same
+    point, and the pick centres the product by both."""
+    seen, shelf, _ = products.capture(after=time.time() + products.FRAME_LAG_S, prior=products.taught()["shelf"])
+    for i, t in enumerate(seen):
+        print(f"{i}: {t.get('colour')} {t['width_mm']} x {t['height_mm']} at {t['centre_mm']}")
+    hit = products.find(product, seen) if index is None else dict(seen[index], by="torso")
+    if hit is None or shelf.get("kind") != "lip":
+        raise SystemExit(f"not found: {product} (shelf {shelf.get('kind')})")
+    g = grasp_point(dict(hit, id=product), shelf)
+    MARK_FILE.write_text(json.dumps({"product": product, "grasp_mm": [round(float(v), 1) for v in g],
+                                     "shelf": shelf, "time": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
+    print(f"{product}: grasp point {[round(float(v)) for v in g]}, lip z {shelf['z_mm']}, front {shelf['near_mm']}")
+
+
+def teach():
+    """The hand is open around the marked product (owner): the flange pose around its grasp point is kept."""
+    m = json.loads(MARK_FILE.read_text())
+    flange, joints = [float(v) for v in motion.tcp()], [float(v) for v in skills._joints()]
+    off = grasp_offset(flange, m["grasp_mm"])
+    t = {"product": m["product"], "flange": flange, "joints": joints, "grasp_mm": m["grasp_mm"],
+         "dir": m["shelf"]["dir"], "yaw_deg": _yaw(_dir(m["shelf"])), "shelf": m["shelf"],
+         "offset_mm": [round(float(v), 1) for v in off], "time": time.strftime("%Y-%m-%d %H:%M")}
+    TEACH_FILE.write_text(json.dumps(t, indent=1))
+    print(f"taught: grasp point at {t['offset_mm']} mm in the flange frame")
+
+
+def bias():
+    """From the taught grasp (the arm there, the hand open around the product) straight back to the before pose;
+    the hand camera's product column there is the middle of the fingers (bias_px against the calibration)."""
+    t = _need()
+    sup, g = t["shelf"], np.array(t["grasp_mm"], float)
+    d = _dir(sup)
+    before = flange_at(g + [*(-d * products.out_mm(float(g[:2] @ d), sup)), 0.0], d, t)
+    if np.linalg.norm(np.array(motion.tcp()[:3]) - before[:3]) > 2.0:   # not there yet
+        line(motion.tcp(), skills._joints(), before, label="back")
+        motion.move_linear(target=before, speed=MOVE_SPEED, path_checked=True)
+    time.sleep(SETTLE_S)
+    img, flange = _hand_picture()
+    t["bias_px"] = 0.0
+    from vision import wrist_cam
+    u0 = float(wrist_cam.table_to_pixel([list(g)], flange, products.hand_calib())[0, 0])
+    cols = product_column(img, u0)
+    if cols is None:
+        raise SystemExit("the hand camera found no product in front of the fingers")
+    t["bias_px"] = round((cols[0] + cols[1]) / 2 - u0, 1)
+    TEACH_FILE.write_text(json.dumps(t, indent=1))
+    import cv2
+    cv2.imwrite(str(ROOT / "logs" / "shop_bias.jpg"), img)
+    print(f"bias {t['bias_px']} px: the product's middle at column {(cols[0] + cols[1]) / 2:.0f}, its grasp point "
+          f"projected at {u0:.0f}")
+
+
+def reach_map(z_mm):
+    """Rows of "o" (a level hand holds a product there, the taught way) and "." for grasp heights `z_mm` over x
+    -250..50, y 400..750 (arm frame). Nothing moves."""
+    start = motion.saved_poses()[CARRY_POSE]
+    d = _dir(_need()["shelf"])
+    rows = []
+    for z in z_mm:
+        for y in range(400, 751, 50):
+            rows.append(f"z {z:5.0f} y {y}: " + " ".join("o" if solve(flange_at([x, y, z], d), start) else "."
+                                                       for x in range(-250, 51, 50)))
+    return rows
+
+
+if __name__ == "__main__":
+    what = sys.argv[1] if len(sys.argv) > 1 else "show"
+    if what == "mark":                           # python tasks/shop_pick.py mark soymilk [its thing's number]
+        mark(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else None)
+    elif what == "teach":
+        teach()
+    elif what == "bias":
+        bias()
+    elif what == "reach":                        # python tasks/shop_pick.py reach -213 (the grasp height)
+        print("\n".join(reach_map([float(v) for v in sys.argv[2:]] or [-213.0])))
+    else:
+        print(json.dumps(taught(), indent=1))
