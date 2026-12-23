@@ -73,8 +73,14 @@ SPEED = "route"                      # motion.JOINT_SPEED of the moves along the
 HOLD_SPEED = "slow"                  # ... with something in the hand
 AT_POSE_DEG = 3.0                    # deg; the arm is at a pose when every joint is this close (where, programs)
 EXACT_DEG = 1.0                      # deg; further than this from the nearest pose a route first goes to it
-SAVED_VIA = {"shop_look": HOME}     # an app pose entered and left through this graph pose: shop_look from look (owner
-                                     # 12-22: leaving it by ready, 109 deg in one move, was rough)
+SAVED_OUT = {"shop_look": "shop_carry"}   # an app pose left first by a joint move to this app pose (owner 12-23: out
+                                     # of shop_look by ready or look the hand swung forward into what stood in front;
+                                     # shop_carry lifts it straight up over the base)
+SAVED_VIA = {"shop_look": HOME,      # an app pose entered and left through this graph pose: shop_look from look (owner
+             "shop_carry": HOME}     # 12-22: leaving it by ready, 109 deg in one move, was rough); shop_carry is look
+                                     # with the wrist turned (owner 12-23: by the shelf never down to rest or ready)
+SAVED_IN = {"shop_look": "shop_carry"}   # an app pose entered last from this app pose: down to shop_look by shop_carry,
+                                     # as it leaves (owner 12-23)
 JOIN_DEG = 20.0                      # deg; an arm at no pose this close to one (every joint) joins it at the route speed
 UP_MM = (100.0, 200.0)               # mm straight up tried before a join when no direct join passes
 FLIP_STEPS = 4                       # joint moves turning a turned-over wrist back (flip): 45 deg of J4 / J6 each.
@@ -384,6 +390,18 @@ def _saved_via(now):
     return None
 
 
+def _saved_out(now):
+    """(name, joints) of the app pose an arm standing at an app pose of SAVED_OUT leaves to first, else None."""
+    try:
+        saved = motion.saved_poses()
+    except Exception:
+        return None
+    for name, out in SAVED_OUT.items():
+        if name in saved and out in saved and _deg(now, saved[name]) <= JOIN_DEG:
+            return out, saved[out]
+    return None
+
+
 def join(now, target, holding=False, skip=()):
     """[(pose, joints)] of a checked way from an arm at no pose of the graph to `target`: one joint move to a graph
     pose (the nearest first), then along the graph; else first straight up by UP_MM; else, with the wrist turned over
@@ -395,6 +413,9 @@ def join(now, target, holding=False, skip=()):
     near = lambda j: min(_deg(j, p) for p in nodes.values())
 
     def firsts():                                    # asked only when the one before found no way
+        out = _saved_out(now)
+        if out is not None:
+            yield [out]                              # an app pose's own way out (SAVED_OUT) before all else
         yield []
         for mm in UP_MM:
             yield [("up", _up(now, mm))]
@@ -482,19 +503,33 @@ def goto(target, holding=False, leaf=False, speed=None):
     return [n for n, _ in seq]
 
 
-def goto_saved(name, holding=False):
-    """To a pose saved from the app (motion.saved_poses): along the graph to the graph pose nearest it, then one
-    checked joint move into it (an arm away from the graph joins it first, as goto). Returns the poses passed."""
-    target = motion.saved_poses()[name]
-    now = skills._joints()
+def plan_saved(name, holding=False, now=None):
+    """[(pose, joints)] of the checked way to the app pose `name` (motion.saved_poses): along the graph to its
+    SAVED_VIA pose (else the graph pose nearest it), then one joint move into it; [] when it is there."""
+    saved = motion.saved_poses()
+    target = saved[name]
+    now = skills._joints() if now is None else now
     if _deg(now, target) <= EXACT_DEG:
         return []
+    first = SAVED_IN.get(name)
+    if first in saved and _deg(now, saved[name]) > JOIN_DEG:   # not already by it: through its SAVED_IN pose
+        seq = plan_saved(first, holding, now)
+        return seq + [(name, check_moves(seq[-1][1] if seq else now, [target], holding)[0])]
     nodes = graph(holding)
     anchor = SAVED_VIA.get(name) if SAVED_VIA.get(name) in nodes else min(nodes, key=lambda n: _deg(target, nodes[n]))
     seq = plan(anchor, holding, now=now)
-    seq = seq + [(name, check_moves(seq[-1][1] if seq else now, [target], holding)[0])]
-    log(f"arm route to {name} (saved, from {anchor}): {' -> '.join(n for n, _ in seq)}, checked")
-    move(seq, None, holding)
+    return seq + [(name, check_moves(seq[-1][1] if seq else now, [target], holding)[0])]
+
+
+def goto_saved(name, holding=False, speed=None, seq=None):
+    """To a pose saved from the app (motion.saved_poses): along the graph to the graph pose nearest it, then one
+    checked joint move into it (an arm away from the graph joins it first, as goto); `seq`: a plan_saved() made
+    already. Returns the poses passed."""
+    seq = plan_saved(name, holding) if seq is None else seq
+    if not seq:
+        return []
+    log(f"arm route to {name} (saved): {' -> '.join(n for n, _ in seq)}, checked")
+    move(seq, speed, holding)
     return [n for n, _ in seq]
 
 
