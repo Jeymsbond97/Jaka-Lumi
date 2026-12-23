@@ -719,6 +719,7 @@ def ask(body: AskBody):
 # ---------- assistant (lumi.py) ----------
 @app.post("/assistant/start", tags=["assistant"], summary="Start lumi.py (greeter + conversation, optional patrol)")
 def assistant_start(body: StartBody):
+    _stop_hold["until"] = 0.0                        # started on purpose: the STOP hold is over
     if assistant_pids():
         raise HTTPException(409, "already running")
     args = [str(VENV_PY), str(ROOT / "assistant" / "lumi.py")]
@@ -746,6 +747,7 @@ def assistant_stop(arm_too=True):
     for pid in assistant_pids():
         os.kill(pid, signal.SIGKILL)
     part(agv.cancel)                                 # a patrol drive would otherwise go on to its marker
+    _clear_busy()
     if arm_too:
         part(arm.stop)
     return {"stopped": pids}
@@ -942,8 +944,24 @@ STOP_ARM_WAIT_S = 2.0
 _stop_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stop")
 
 
+STOP_HOLD_S = 20.0           # after STOP the supervisor waits this long before it starts lumi.py again (owner 12-23:
+_stop_hold = {"until": 0.0}  # STOP went home, lumi.py came back at once, and the joystick said busy; a second STOP)
+
+
+def _clear_busy():
+    """The busy file of a lumi.py that was killed says what it did then ("drive"); a new lumi.py reads it as busy
+    until it writes its own: emptied at its stop."""
+    try:
+        tmp = BUSY_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"busy": None, "time": time.time()}))
+        os.replace(tmp, BUSY_FILE)
+    except OSError:
+        pass
+
+
 @app.post("/stop", tags=["status"], summary="STOP everything: base drive, arm program and the assistant")
 def stop_all():
+    _stop_hold["until"] = time.time() + STOP_HOLD_S   # first: the supervisor does not bring lumi.py back meanwhile
     part(agv.cancel)                                 # the base first, at once
     _waving_off()                                    # first: the supervisor must not bring lumi.py back to wave
     jogger.stop()
@@ -2507,7 +2525,8 @@ def _supervise():
         time.sleep(5.0)
         try:
             m = read_modes()
-            if not any_on(m) or assistant_pids() or time.time() - last_start < wait:
+            if (not any_on(m) or assistant_pids() or time.time() - last_start < wait
+                    or time.time() < _stop_hold["until"]):      # just stopped: not at once again
                 if assistant_pids() and time.time() - last_start > 120:
                     wait = 5.0                                   # it has been running fine: reset the back-off
                 continue

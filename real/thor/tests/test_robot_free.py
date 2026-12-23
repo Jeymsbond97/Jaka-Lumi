@@ -113,4 +113,12 @@ t0 = time.time()
 r = server.stop_all()
 assert time.time() - t0 < server.STOP_ARM_WAIT_S + 1.5, time.time() - t0
 assert order[0] == "agv" and "error" in r["arm"], (order, r)
+
+# STOP holds the supervisor off for STOP_HOLD_S and empties the busy file a killed lumi.py left (owner 12-23: after
+# STOP lumi.py came back at once and the joystick said busy until a second STOP)
+assert server._stop_hold["until"] > time.time() + server.STOP_HOLD_S - 10
+server.BUSY_FILE.write_text(json.dumps({"busy": "drive"}))
+server._clear_busy()
+assert json.loads(server.BUSY_FILE.read_text())["busy"] is None
+server._stop_hold["until"] = 0.0
 print("robot_free: ok")
