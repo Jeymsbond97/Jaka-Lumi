@@ -113,12 +113,56 @@ is found again by its height only, since the base stands elsewhere at every look
 
 ## Picking
 
-Picking is off (`data/shop.json` `"pick": false`): the order goes on to the counter with an empty hand. The shop
-fingers' sizes are in `vision/products.py` `FINGERS` (inner gap 59 mm open, 46 mm closed, 20 mm thick, 20 mm tall,
-about 155 mm long); the can and the soymilk are both 50 mm wide (`TRUE_WIDTH_MM`). `FINGER_ROOM_MM` (30 mm) must be
-free on each side of the product, else the order stops; `LIFT_CLEAR_MM` (60 mm) is how far a grasped product goes up
-before it comes back out over the 50 mm lip; the fingers' lower edge passes 10 mm over the lip (`GRASP_ABOVE_LIP_MM`
-is the fingers' middle).
+With `"pick": true` in `data/shop.json` the hand takes the product (`tasks/shop_pick.py`); with `false` the order
+goes on to the counter with an empty hand. The shop fingers' sizes are in `vision/products.py` `FINGERS` (inner gap
+59 mm open, 46 mm closed, 20 mm thick, 20 mm tall, about 155 mm long); the can and the soymilk are both 50 mm wide
+(`TRUE_WIDTH_MM`), so the open fingers have 4.5 mm on each side. `FINGER_ROOM_MM` (30 mm) must be free on each
+side of the product, else the order stops.
+
+The grasp is taught once by the owner's hand:
+
+    python tasks/shop_pick.py mark soymilk    # the torso camera finds it (the arm out of its view)
+    # the owner puts the open hand around it, fingers level, their lower edge 10 mm over the lip
+    python tasks/shop_pick.py teach           # the flange pose around its grasp point is kept
+    python tasks/shop_pick.py bias            # the arm goes straight back; the hand camera's middle is kept
+
+Every pick puts the hand the same way around the product where the cameras find it, turned about the vertical with
+the shelf:
+
+The base's own drive stops within its goal tolerance (24 cm short once), so the order then drives straight onto the
+store marker (`_onto_marker`). At the store marker the hand is up. When the lip stands more than `ALIGN_DEG` from its direction at teaching
+time, the base first turns on the spot to bring it there (`shop_look` looks where the shelf stood then). Then the hand comes down slowly to `shop_look` once, its whole way checked against the
+lip (the fingertips and the grasp point `SHELF_FRONT_MM` in front of it or `SHELF_OVER_MM` over it, and at
+`shop_look` the tips at most `TIPS_OVER_LIP_MM` past it); too near, the base backs 5 cm first with the hand still
+up. When the product is out of reach from there, the base comes straight in with the arm down, just far enough
+(`_close_in`), and the hand camera looks again. Only when no straight step brings it into reach does the hand go up,
+the base bring the product to `_pick_goal` (the lip 600 mm out, the product a little to the arm's right: a level
+hand reaches a narrow band) and the hand come down for a new look.
+
+1. From `shop_look` one joint move to before the product, checked against the lip like the way down: the fingertips `OUT_CLEAR_MM` (50 mm) in front of the
+   lip, at the grasp height (the fingers' middle `GRASP_ABOVE_LIP_MM` over the lip). The tips are taken
+   `TIP_BEYOND_GRASP_MM` (60 mm, an estimate until measured) past the grasp point: the owner held the product in
+   the fingers' middle.
+2. The hand camera centres it: the product's column against where the grasp point is seen, up to 3 small moves
+   sideways, until it is within 2 mm.
+3. Straight in at 20 mm/s, close.
+4. Straight up `LIFT_CLEAR_MM` (60 mm), over the 50 mm lip.
+5. Straight back, without turning, rising or moving sideways, until the fingertips are 50 mm in front of the lip
+   (`out_mm`). Products stand in rows 3-4 deep: every next one stands further in and the hand comes back further.
+6. The base backs slowly (5 cm/s, straight, no turn) to where it stood at the store marker, the hand still low in
+   front of the shelf (owner 12-23).
+7. One slow joint move to `shop_carry`. The torso camera then checks that the product left the shelf: the new
+   gripper tells nothing about its fingers (`robot/gripper.py` `FITTED` false).
+
+Every move is checked before the first one starts (reach, joint jumps, the head, and with the product held its lean,
+at most 25 degrees: the cup checks of `arm_route` use a cup's axis). A refusal before the hand goes in brings the arm
+back to `shop_look`; once the hand is in, the arm stays where it stopped.
+
+At the counter the base brings the table spot to `PLACE_GOAL_MM` (-100, 540): a level hand reaches a table this low
+only near the arm, facing the taught way. The hand comes over the spot, goes straight down until the product's
+bottom is 3 mm over the table, opens, backs off, goes up 50 mm and then by `look` to `wave_start`.
+
+    python tasks/shop_pick.py reach -213      # where a level hand holds a product at that grasp height
 
 ## Hand camera tilt
 
@@ -132,8 +176,11 @@ Once the base has stepped closer (lip nearer than `HAND_LOOK_MIN_FRONT_MM`, 700 
 
 ## Arm poses on the way
 
-Empty, the arm drives in fetch's `look` (high, over the base): from home to the store marker, while the base steps
-closer to the shelf, to the counter, and after the product is put down (home or the next order). At the store marker
-it goes to `shop_look` only for the hand camera's look and back to `look` before the base moves: held forward, the
-fingers would reach the lip while the base steps about 30 cm closer. With picking on, the held product drives to the
-counter in `shop_look` (`CARRY_POSE`).
+Empty, the arm drives with the hand up (`wave_start`): from home to the store marker, while the base steps closer
+to the shelf, and after the product is put down (home or the next order). At the store marker it goes to
+`shop_look` for the hand camera's look and back up before the base moves. Holding the product it drives in
+`shop_carry`, the owner's pose: `look` with the wrist turned, where the product stands upright (in `look` it would
+lie on its side). An order refuses to drive with the product held and the arm anywhere else. A drive from the app
+with the arm in `shop_carry` keeps it there. By the shelf the arm never goes down to `rest` or `ready`:
+up from `shop_look` it goes `shop_carry` -> `look` -> `wave` -> `wave_start` (`arm_route.SAVED_OUT`, `SAVED_VIA`), and
+down the same way back, `look` -> `shop_carry` -> `shop_look` (`SAVED_IN`).
