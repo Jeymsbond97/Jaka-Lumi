@@ -142,6 +142,20 @@ r = server.scan_cancel()
 assert r["deleted"] is False and calls == [], (r, calls)
 current["map_name"] = "office"
 
+# go on with a map that exists (owner 12-23: a wall added or taken away): its own resolution, iscontinue; a cancel
+# saves it and never deletes it
+assert refused(server.scan_start, server.NewMapBody(name="nowhere", extend=True), code=404)
+builder.update(iscontinue=False, resolution=0.02)
+assert refused(server.scan_start, server.NewMapBody(name="office", extend=True))
+builder.update(iscontinue=True, resolution=0.03)
+gets.clear()
+r = server.scan_start(server.NewMapBody(name="office", extend=True))
+assert r["extend"] and r["delta"] == 0.03, r
+assert "map-build-api/start?hotelid=office&floor=1&delta=0.03&map_type=v2&iscontinue=true" in gets, gets
+calls.clear()
+r = server.scan_cancel()
+assert r["deleted"] is False and calls == [], (r, calls)
+
 # a base that refuses the delete: the map stays, said so
 server.scan_start(server.NewMapBody(name="hall_5"))
 delete_reply = {"success": False, "message": "no"}

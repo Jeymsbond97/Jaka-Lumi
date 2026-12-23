@@ -43,10 +43,6 @@ Use Chrome.
 1. Map management → **Switch Map** → choose the map name and floor → **Apply** (the page `192.168.10.10:9001/robot-map-config.html`).
 2. Close map management and check the new map on the main page.
 
-Or through the API: `/api/map/set_current_map?map_name=<name>&floor=1` (the base service restarts, the reply is lost; it answers again after about 30 s). Docked with a dock marker on the new map, the base snaps to that marker by itself.
-
-**Current map (2026-11-13): `cutshion_708_B_block`.** Switched from `Solid` through the API with Lumi on its dock; it snapped to `Home`, 2 cm off. Then `Home` (type 11, num 1) was set to the docked pose with `/api/markers/insert_by_pose?name=Home&x=-1.222&y=0.0541&theta=-0.0435&floor=1&type=11&num=1`. Other markers unchanged (`a`, `b`, `p1`–`p10`, `PInit`, `Wp`, `exit`, `final`, docks `dock2`, `charge`). Maps on the base: `22`, `KINTEX`, `Solid` (marker `home`), `coex_*`, `cutshion_708*`, `expo1`, `factory_test`.
-
 ### 2.4 Position correction (relocalise)
 
 When the robot icon on the map is not where the robot really is (for example after switching maps, after pushing it while off, or after starting away from the dock):
@@ -352,7 +348,13 @@ page over a small HTTP API (CherryPy) plus rosbridge. Read from its scripts (`ma
 | Save | publishes `/web_operation` `{operation: "new_save"}` (only logged by `/log_manager`), then `GET :8809/map-build-api/stop`; the builder then sends `{"event": "new_save"}` on `/map_build_tool/map_event` | `POST /map/scan/save` |
 | Cancel | none: a scan ends only by saving it | `POST /map/scan/cancel`: saves, then deletes it with `/water_map_manager/map_service` `delete_map` (message `{"mapName", "floors"}` as JSON), but only a map this API started under a new name and not the map in use; else it stays (`deleted: false`) |
 
-Other calls of the page, not used: continue scan (`start ...&iscontinue=true`), auto scan (topic `/map_explore/ctrl`
+**Scanning on a map that exists** (a wall added or taken away): `POST /map/scan/start` with `extend: true` and the
+map's name. As the base page's *continue scan*: `get_info?hotelid=<map>&floor=1` must say `iscontinue` and gives
+the map's `resolution`, then `start ...&delta=<resolution>&map_type=v2&iscontinue=true`. A cancel saves it and never
+deletes it (it was a map before). In the app: MAPPING → *Scan on <map>*. Not tried live yet (2026-12-23): whether
+the markers and no-go lines stay after the save.
+
+Other calls of the page, not used: auto scan (topic `/map_explore/ctrl`
 `on`, `off`, `jump`), loop closure range (`set_loop_closure_range?value=`), view distance (topic
 `set_map_view_distance`; the page saves only at the full 150 m), `list_exist_hotels`, `list_status`, `list_all_status`.
 The 9001 page's map list comes from `/water_map_manager/map_service` `get_local_map_list`.

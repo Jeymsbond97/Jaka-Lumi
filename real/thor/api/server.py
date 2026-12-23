@@ -1352,8 +1352,11 @@ _scan_meta = {}                                  # (width, height) -> the map's 
 
 
 class NewMapBody(BaseModel):
-    name: str = Field(examples=["office_2"], description="letters, digits and _ (at most 36); not a map that exists")
-    size: str = Field("small", description="small (< 3600 m²), middle (3600 to 10000 m²) or large")
+    name: str = Field(examples=["office_2"], description="letters, digits and _ (at most 36); not a map that exists, "
+                                                         "or with extend the map to go on with")
+    size: str = Field("small", description="small (< 3600 m²), middle (3600 to 10000 m²) or large; not with extend")
+    extend: bool = Field(False, description="go on scanning a map that exists (a wall added or taken away), at its "
+                                            "own resolution: the base page's continue scan")
 
 
 def _build_get(path, timeout=5.0):
@@ -1403,7 +1406,8 @@ def _scan_meta_keep(m):
     return g
 
 
-@app.post("/map/scan/start", tags=["map"], summary="Start making a new map (the base leaves the current map)")
+@app.post("/map/scan/start", tags=["map"], summary="Start making a new map, or go on with one (extend); the base "
+                                                   "leaves the current map")
 def scan_start(body: NewMapBody):
     if not re.match(NEW_MAP_NAME, body.name or ""):
         raise HTTPException(422, "A map name has letters, digits and _ only (at most 36).")
@@ -1415,21 +1419,35 @@ def scan_start(body: NewMapBody):
     if info["mapping"]:
         raise HTTPException(409, f"A new map is being made already: {info['name']}. Save or cancel it first.")
     maps = agv.request("/api/map/list")["results"] or {}
-    if body.name in maps:
-        raise HTTPException(409, f"A map named {body.name} exists already.")
+    if body.extend:                                  # go on with a map that exists (owner 12-23: walls change)
+        if body.name not in maps:
+            raise HTTPException(404, f"There is no map named {body.name}.")
+        try:
+            d = json.loads(_build_get(f"map-build-api/get_info?hotelid={body.name}&floor=1"))
+        except Exception as e:
+            raise HTTPException(502, f"the base's map builder did not answer: {e}")
+        if not d.get("iscontinue") or not d.get("resolution"):
+            raise HTTPException(409, f"The base can't go on with the map {body.name}.")
+        delta = float(d["resolution"])               # its own resolution, as the base page's continue scan
+    else:
+        if body.name in maps:
+            raise HTTPException(409, f"A map named {body.name} exists already.")
+        try:
+            deltas = json.loads(json.loads(rosbridge.call_service("/rosapi/get_param",
+                                                                  {"name": "/map_build_tool/deltas"})["value"]))
+            delta = float(deltas[SCAN_DELTAS[body.size]])
+        except Exception:
+            delta = SCAN_DELTAS_DEFAULT[SCAN_DELTAS[body.size]]
+    SCAN_FILE.write_text(json.dumps({"name": body.name, "floor": 1, "maps": sorted(maps), "extend": body.extend,
+                                     "time": time.time()}))   # an extended map is in maps: cancel never deletes it
+    more = "&iscontinue=true" if body.extend else ""
     try:
-        deltas = json.loads(json.loads(rosbridge.call_service("/rosapi/get_param",
-                                                              {"name": "/map_build_tool/deltas"})["value"]))
-        delta = float(deltas[SCAN_DELTAS[body.size]])
-    except Exception:
-        delta = SCAN_DELTAS_DEFAULT[SCAN_DELTAS[body.size]]
-    SCAN_FILE.write_text(json.dumps({"name": body.name, "floor": 1, "maps": sorted(maps), "time": time.time()}))
-    try:
-        reply = _build_get(f"map-build-api/start?hotelid={body.name}&floor=1&delta={delta:g}&map_type=v2", 30)
+        reply = _build_get(f"map-build-api/start?hotelid={body.name}&floor=1&delta={delta:g}&map_type=v2{more}", 30)
     except Exception as e:
         SCAN_FILE.unlink(missing_ok=True)
         raise HTTPException(502, f"the base did not start the scan: {e}")
-    return {"ok": True, "name": body.name, "floor": 1, "delta": delta, "reply": reply.decode(errors="replace")[:300]}
+    return {"ok": True, "name": body.name, "floor": 1, "delta": delta, "extend": body.extend,
+            "reply": reply.decode(errors="replace")[:300]}
 
 
 @app.get("/map/scan/state", tags=["map"], summary="The new map being made: its name, Lumi's pose, optimizing progress")
