@@ -844,6 +844,22 @@ FIT_MARGIN_MM = 2.0
 LIP_HEIGHT_MM = 50.0         # the shelf's front lip stands this tall above the tray floor (owner, 12-22)
 LIFT_CLEAR_MM = LIP_HEIGHT_MM + 10.0   # lift a grasped product at least this much before pulling it back: its
                              # bottom then passes 10 mm over the lip (owner: "at least 6 cm")
+TIP_BEYOND_GRASP_MM = 25.0   # the fingertips this far beyond the grasp point, along the fingers: owner 12-23, at the
+                             # taught grasp the tips stood flush with the carton's back (in ~38 mm, its depth), so
+                             # 19 mm past its middle, + 6 mm. (12-23 the hand touched the cans lowering to shop_look
+                             # by the shelf, not from the tips: that way is checked now, shop_pick.shelf_problem)
+OUT_CLEAR_MM = 50.0          # after the lift the hand comes straight back (no turn, no raise, no sideways move) until
+                             # the fingertips are this far in front of the lip's front: products stand 3-4 deep, each
+                             # next one further in, so the hand goes deeper every time (owner 12-23)
+
+
+def out_mm(grasp_y_mm, sup):
+    """How far (mm, along the shelf's depth) the hand must come straight back from a grasp at depth `grasp_y_mm`
+    (arm frame, along sup["dir"]) before it may turn or rise: the fingertips' reach past the grasp point
+    (TIP_BEYOND_GRASP_MM), out over the lip's front, and OUT_CLEAR_MM."""
+    return max(0.0, grasp_y_mm - sup["near_mm"]) + TIP_BEYOND_GRASP_MM + OUT_CLEAR_MM
+
+
 TRUE_WIDTH_MM = {"vitaCan": 50.0, "soymilk": 50.0}   # owner measured with tape (12-22); the cameras read 48 and 59
 
 

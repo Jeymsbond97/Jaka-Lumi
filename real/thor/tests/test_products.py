@@ -209,6 +209,11 @@ got = products.identify(hand3, taught3, products.hand_cost)
 assert set(got) == {"vitaCan", "soymilk", "vitaBottle"}, got
 assert got["vitaCan"]["torso"]["centre_mm"] == torso_can["centre_mm"]
 assert got["vitaBottle"]["torso"] is None
+# the torso's depth of the carton run together with a post beside it (85 mm wide): the hand camera's look counts
+merged = [dict(t) for t in hand3]
+merged[0]["torso"] = dict(merged[0]["torso"], width_mm=85.0, centre_mm=[-60.0, 330.0])
+got = products.identify(merged, taught3, products.hand_cost)
+assert "soymilk" in got, got.keys()
 print("hand camera ok")
 # the hand camera tilted on its mount (owner 12-22): measured from the torso camera's products, then read with it
 true = {"pitch_deg": 8.0, "yaw_deg": -3.0, "roll_deg": 1.0}
@@ -237,5 +242,6 @@ assert products.room(hit, [{"centre_mm": [-80.0, 520.0], "width_mm": 60.0}, {"ce
                      sup) == (25.0, 55.0)
 assert products.room(hit, [], sup) == (None, None)
 assert products.fits(53.0) and not products.fits(45.0) and not products.fits(60.0)
+assert products.out_mm(900.0, {"near_mm": 780.0}) == 120.0 + products.TIP_BEYOND_GRASP_MM + products.OUT_CLEAR_MM
 print("room ok")
 print("all products checks passed")

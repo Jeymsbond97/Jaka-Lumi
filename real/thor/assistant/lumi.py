@@ -467,9 +467,12 @@ def _drive_arm(why, home=False):
     raise_for_drive), else look (fetch.drive_arm; its rest with a bag on the hooks). `home` (the last stop is home):
     the hand up whatever the switches, its way checked around the arm first (home_hand.prepare, owner 2026-12-21);
     not clear, look (the Patrol raises it on the way where it is clear)."""
-    from tasks import fetch
+    from tasks import fetch, shop_pick
     if not undock(why):                               # never the hand down on the charger
         raise RuntimeError("could not drive off the charger with the hand up")
+    if safe(shop_pick.at_carry, default=False):       # the shop's carry pose (the fingers level) is a drive pose too:
+        log(f"  arm stays in {shop_pick.CARRY_POSE} for the drive ({why})")   # never down to look from it, where a
+        return                                        # product held level would lie on its side (owner 12-23)
     if home:
         try:
             if home_hand.prepare() == "up":

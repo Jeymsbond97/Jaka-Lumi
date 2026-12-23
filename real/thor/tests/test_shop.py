@@ -13,6 +13,12 @@ tmp = Path(tempfile.mkdtemp())
 fetch.STATE_FILE = tmp / "lumi_task.json"           # never the real /dev/shm file
 shop.CONFIG_FILE = tmp / "shop.json"
 products.TAUGHT_FILE = tmp / "shop_products.json"
+shop.shop_pick.TEACH_FILE = tmp / "shop_grasp_teach.json"   # no taught grasp unless a check writes one
+shop._at_look = lambda: None                             # the arm's pose unread (no robot: reading it only times out)
+own_onto = shop._onto_marker
+shop._onto_marker = lambda name: None                    # the fake base stops on the marker (its own check below)
+own_align = shop._align_turn
+shop._align_turn = lambda shelf: None                    # the shelf as taught (its own check below)
 MARKERS = ["shelf", "counter", "home"]
 TAUGHT = {"vitaCan": {}, "soymilk": {}}
 
@@ -81,10 +87,11 @@ shop.start("vitaCan")
 wait_end()
 st = fetch.state()
 assert st["status"] == "done" and shop.kiosk_state(st)["step"] == shop.DELIVERED_STEP, st
-assert calls == ["arm to drive pose", "drive shelf", "lift 40", "arm to drive pose", f"lift {fetch.LIFT_DRIVE_MM:.0f}",
-                 "drive counter", "arm to drive pose"], calls
+assert calls == ["arm to drive pose", "drive shelf", "lift 40", "arm to drive pose", "arm to drive pose",
+                 f"lift {fetch.LIFT_DRIVE_MM:.0f}", "arm to drive pose", "drive counter", "arm to drive pose"], calls
 assert any("picking is off" in line for line in st["log"])
-assert set(poses_seen) == {"wave_start"}, poses_seen   # the empty arm drives the order with the hand up
+assert set(poses_seen) == {"wave_start"}, poses_seen
+assert fetch._aim_head.__name__ == "_aim_head" and fetch._straight_clear.__name__ == "_straight_clear"   # put back
 assert fetch.drive_arm.__name__ == "drive_arm", "the order's hand-up drive pose was not put back"
 assert any("the table at (-150, 700) mm, its top at -230 mm" in line for line in st["log"]), st["log"]
 print("order ok")
@@ -104,7 +111,9 @@ hand_can = {"front_mm": [-120.0, 425.0], "width_mm": 53.0, "height_mm": 60.0, "h
             "colour": "orange"}
 TAUGHT["vitaCan"] = {**TAUGHT["vitaCan"], "round": True, "hand": dict(hand_can, along_mm=-120.0)}
 shop.motion.saved_poses = lambda: {products.HAND_POSE: [0.0] * 6}
-shop.arm_route.goto_saved = lambda name, holding=False: calls.append(f"arm to {name}")
+shop.arm_route.goto_saved = lambda name, holding=False, speed=None, seq=None: calls.append(f"arm to {name}")
+shop.arm_route.plan_saved = lambda name, holding=False, now=None: [(name, [0.0] * 6)]
+shop.skills._joints = lambda: [0.0] * 6
 seen_by_hand = [dict(hand_can, front_mm=[-110.0, 426.0], centre_mm=[-110.0, 426.0], grasp_mm=[-110.0, 426.0, 10.0], box=[0, 0, 9, 9],
                      along_mm=-110.0, torso=None)]
 products.hand_look = lambda sup, torso=(), frames=3: (seen_by_hand, np.zeros((8, 8, 3), np.uint8))
@@ -146,24 +155,137 @@ seen_by_hand.clear()                                     # the hand camera sees 
 shop.start("vitaCan")
 wait_end()
 assert shop.kiosk_state()["state"] == "failed" and shop.kiosk_state()["step"] == 1
-calls.clear()                                            # the shelf already near (after a step closer): never shop_look,
-near_lip = dict(LIP, near_mm=shop.HAND_LOOK_MIN_FRONT_MM - 150.0)   # the fingers would pass at the lip (owner 12-22)
-products.capture = lambda frames=6, after=0.0, prior=None: ([near_zone, beside], near_lip, None)
+calls.clear()                                            # the way down to shop_look too near the shelf: the base
+problems = ["the fingertips +20 mm past the lip's front", "the hand +5 mm past the lip's front"]   # backs first, the
+own_problem, own_straight = shop.shop_pick.look_problem, fetch._straight_clear   # hand still up (12-23)
+shop.shop_pick.look_problem = lambda seq, now, sup: problems.pop(0) if problems else None
+fetch._straight_clear = lambda dist, speed=None, stop=True: calls.append(f"straight {dist:+.2f}") or dist
+products.capture = lambda frames=6, after=0.0, prior=None: ([near_zone, beside], LIP, None)
 shop.start("vitaCan")
 wait_end()
-assert f"arm to {products.HAND_POSE}" not in calls, calls
-assert any("too near for the hand camera" in x for x in fetch.state()["log"]), fetch.state()["log"][-5:]
+assert calls.count("straight -0.05") == 2 and calls.index("straight -0.05") < calls.index(f"arm to {products.HAND_POSE}"), calls
+assert sum("backing 0.05 m first" in x for x in fetch.state()["log"]) == 2, fetch.state()["log"][-6:]
+problems[:] = ["too near"] * 9                           # never clear: no look, failed at the shelf
+calls.clear()
+shop.start("vitaCan")
+wait_end()
+assert f"arm to {products.HAND_POSE}" not in calls and shop.kiosk_state()["state"] == "failed", calls
+shop.shop_pick.look_problem, fetch._straight_clear = (lambda seq, now, sup: None), own_straight
 shop.motion.saved_poses = lambda: {}
 print("hand camera ok")
 
-# picking on: refused at the pick until it is written for the shop fingers
+# picking on, the grasp not taught yet: refused at the pick
+products.capture = lambda frames=6, after=0.0, prior=None: ([], LIP, None)   # nothing beside the can
+shop.shop_pick.TEACH_FILE = tmp / "shop_grasp_teach.json"
 shop.CONFIG_FILE.write_text('{"pick": true}')
 shop.start("vitaCan")
 wait_end()
 k = shop.kiosk_state()
-assert k["state"] == "failed" and k["step"] == 2, k
+assert k["state"] == "failed" and k["step"] == 2 and "learned" in k["reason"], k
+
+# picking on: picked, driven in shop_carry, put down at the table; the empty arm up again
+own_pick, own_put, own_carry, own_grip = shop.shop_pick.pick, shop._put_down, shop.shop_pick.at_carry, fetch._grip_holds
+at_carry = [True]
+base_at = [(0.0, 0.0, 0.0)]                              # the base 0.25 m closer to the shelf after stepping in
+shop.agv.pose = lambda: base_at[0]
+own_straight = fetch._straight_clear
+fetch._straight_clear = lambda dist, speed=None, stop=True: calls.append(f"straight {dist:+.2f}") or dist
+
+
+def fake_pick(product, hit, sup, en, ko, step_back=None):
+    calls.append("pick")
+    fetch._set(holding=True, held_object=product)
+    base_at[0] = (0.25, 0.0, 0.0)
+    step_back()
+    calls.append("arm to shop_carry")
+
+
+shop.shop_pick.pick = fake_pick
+shop.shop_pick.at_carry = lambda: at_carry[0]
+grip_seen = []
+shop._put_down = lambda en: calls.append("put down") or grip_seen.append(fetch._grip_holds()) or fetch._set(
+    holding=False, held_object=None)
+fetch._grip_holds = lambda: False                        # the new gripper reads open whatever it holds
+calls.clear()
+shop.start("vitaCan")
+wait_end()
+k = shop.kiosk_state()
+assert k["state"] == "done", (k, fetch.state()["log"][-5:])
+assert calls.index("pick") < calls.index("drive counter") < calls.index("put down"), calls
+assert calls.index("straight -0.25") < calls.index("arm to shop_carry"), calls   # back from the shelf, then the arm up
+assert calls[-1] == "arm to drive pose" and grip_seen == [True], (calls, grip_seen)   # held: no drop read from it
+assert fetch._grip_holds() is False                      # put back after the order
+# in reach from shop_look: no step closer, the arm never up between the look and the pick (owner 12-23)
+own_taught, own_can = shop.shop_pick.taught, shop.shop_pick.can_pick
+shop._at_look = lambda: True
+shop.shop_pick.taught = lambda: {"offset_mm": [0, 0, 178]}
+shop.shop_pick.can_pick = lambda g, sup, start: True
+own_clear, own_fwd = shop.shop_pick.look_clearance, shop._forward
+shop.shop_pick.look_clearance = lambda sup, t=None: 100.0
+shop._forward = lambda: np.array([0.0, 1.0])
+shop.motion.saved_poses = lambda: {products.HAND_POSE: [0.0] * 6}
+seen_by_hand[:] = [dict(hand_can, front_mm=[-110.0, 426.0], centre_mm=[-110.0, 426.0], grasp_mm=[-110.0, 426.0, 10.0],
+                        box=[0, 0, 9, 9], along_mm=-110.0, torso=None)]
+calls.clear()
+shop.start("vitaCan")
+wait_end()
+assert shop.kiosk_state()["state"] == "done", fetch.state()["log"][-5:]
+assert "base closer" not in calls and calls[3:5] == [f"arm to {products.HAND_POSE}", "pick"], calls
+assert any("in reach from shop_look" in x for x in fetch.state()["log"])
+shop.shop_pick.can_pick = lambda g, sup, start: False   # out of reach: hand up, closer, a new look (_at_look False)
+look_seq = iter([True, False])
+shop._at_look = lambda: next(look_seq, None)
+own_frame = fetch.arm_frame
+fetch.arm_frame = lambda w: shop._pick_goal(LIP) if moved else (w[0] * 1000.0, w[1] * 1000.0)   # brought to the
+moved.clear()                                                                                 # pick goal
+calls.clear()
+shop.start("vitaCan")
+wait_end()
+i = calls.index("base closer")
+assert calls[i - 1] == "arm to drive pose" and f"arm to {products.HAND_POSE}" in calls[i:], calls
+assert calls.count("base closer") == 1, calls
+fetch.arm_frame = own_frame
+shop._at_look, shop.shop_pick.taught, shop.shop_pick.can_pick = (lambda: None), own_taught, own_can
+shop.shop_pick.look_clearance, shop._forward = own_clear, own_fwd
+shop.shop_pick.look_problem = own_problem
+shop.motion.saved_poses = lambda: {}
+at_carry[0] = False                                      # holding with the arm away from shop_carry: no drive
+calls.clear()
+shop.start("vitaCan")
+wait_end()
+k = shop.kiosk_state()
+assert k["state"] == "failed" and "drive counter" not in calls, (k, calls)
+fetch._set(holding=False, held_object=None)
+shop.shop_pick.pick, shop._put_down, shop.shop_pick.at_carry, fetch._grip_holds = own_pick, own_put, own_carry, own_grip
+fetch._straight_clear = own_straight
 shop.CONFIG_FILE.unlink()
 print("pick on ok")
+
+# ---------- the base turns to face the shelf as the grasp was taught ----------
+own_taught = shop.shop_pick.taught
+shop.shop_pick.taught = lambda: {"shelf": {"dir": [-0.285, 0.959]}}
+assert own_align({"dir": [-0.285, 0.959]}) is None                         # as taught: no turn
+assert abs(own_align({"dir": [0.0, 1.0]}) + 16.6) < 0.5                     # 12-23 at the new store: 16.6 right
+assert abs(own_align({"dir": [-0.5, 0.866]}) - 13.4) < 0.5                  # the other way: left
+shop.shop_pick.taught = lambda: None
+assert own_align({"dir": [0.0, 1.0]}) is None                              # nothing taught: no turn
+shop.shop_pick.taught = own_taught
+print("align ok")
+
+# ---------- onto the store marker when the base stopped short ----------
+own_mxy, own_pose, own_straight2 = shop.agv.marker_xy, shop.agv.pose, fetch._straight_clear
+shop.agv.marker_xy = lambda name: (5.3318, -1.5646)
+shop.agv.pose = lambda: (5.2889, -1.2738, 1.5586)        # 12-23: 29 cm short along +y, facing +y
+went = []
+fetch._straight_clear = lambda dist, speed=None, stop=True: went.append(round(dist, 2)) or dist
+own_onto("store")
+assert went == [-0.29], went
+shop.agv.pose = lambda: (5.33, -1.55, 1.5586)            # on it: no move
+went.clear()
+own_onto("store")
+assert went == [], went
+shop.agv.marker_xy, shop.agv.pose, fetch._straight_clear = own_mxy, own_pose, own_straight2
+print("onto marker ok")
 
 # STOP during the drive to the counter
 def slow_drive(place, say, watch_holding=False):

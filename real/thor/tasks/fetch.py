@@ -452,6 +452,10 @@ def drive_ready():
     (lumi.waist_home). Not while a task runs (it moves the arm itself): FetchError then, and when the arm can't go."""
     if not state().get("holding"):
         return
+    from tasks import shop_pick                  # here: it imports this module
+    if shop_pick.at_carry():                     # a shop product held level drives in shop_carry (owner 12-23)
+        log(f"holding in {shop_pick.CARRY_POSE}: the arm stays for the drive")
+        return
     if _busy():
         raise FetchError("I'm busy with another task.", "지금 다른 일을 하고 있어요.")
     _stop.clear()                                # an old stop must not end this one; a new one does
@@ -838,11 +842,12 @@ def turn_hits(deg, pts=None, pose=None):
     return None
 
 
-def _sweep_blocked(deg, what, pts=None):
+def _sweep_blocked(deg, what, pts=None, lidar=True):
     """True (and logged) when the arm would hit something while it swings by `deg` about the base centre: a base turn
-    on the spot and a waist turn sweep the same circles (turn_hits, depth_hits, head_hits). `pts`: as depth_hits."""
+    on the spot and a waist turn sweep the same circles (turn_hits, depth_hits, head_hits). `pts`: as depth_hits.
+    `lidar` False: the depth cameras only (_dock_span)."""
     kw = {} if pts is None else {"pts": pts}
-    hit = turn_hits(deg, **kw)
+    hit = turn_hits(deg, **kw) if lidar else None
     if hit is not None:
         log(f"not {what} {deg:+.0f} deg: my arm would hit something at ({hit[0]:.2f}, {hit[1]:.2f})")
         return True
@@ -853,6 +858,21 @@ def _sweep_blocked(deg, what, pts=None):
                 f"{seen[1]:.0f}, {seen[2]:.0f}) mm")
             return True
     return False
+
+
+def _dock_span(rel):
+    """True when the waist turns from where it is to `rel` on the charger with the hand up (a wave pose), both inside
+    the span the owner turned it through by hand there (wave_greet.DOOR_REST_DEG to WAIST_LEFT_DEG, new office
+    2026-12-21). The lidar / map check (turn_hits) is left out then: it sees the low charger behind the base under the
+    hand 1.5 m up and refused every such turn; the depth cameras still check it."""
+    from tasks import wave_greet
+    if wave_greet.DOOR is None or arm_route.where() not in arm_route.WAVE_POSES:
+        return False
+    lo, hi = wave_greet.DOOR_REST_DEG - 1.0, wave_greet.WAIST_LEFT_DEG + 1.0
+    if not (lo <= _waist_turn() <= hi and lo <= rel <= hi):
+        return False
+    st = agv.status() or {}
+    return bool(st.get("charge_state")) and st.get("move_status") != "running"
 
 
 def _waist_to(rel, in_place=False, look=None, vel=None):
@@ -872,7 +892,7 @@ def _waist_to(rel, in_place=False, look=None, vel=None):
         return False
     _go_on()
     yaw, pitch = head.status()[2:]               # head_hits turns the head to the side: it comes back with the waist
-    if _sweep_blocked(d, "turning my waist"):
+    if _sweep_blocked(d, "turning my waist", lidar=not _dock_span(rel)):
         return False
     lift, waist = head.status()[:2]
     if look is not None:
