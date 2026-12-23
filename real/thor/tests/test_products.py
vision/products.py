@@ -242,5 +242,6 @@ assert products.room(hit, [{"centre_mm": [-80.0, 520.0], "width_mm": 60.0}, {"ce
                      sup) == (25.0, 55.0)
 assert products.room(hit, [], sup) == (None, None)
 assert products.fits(53.0) and not products.fits(45.0) and not products.fits(60.0)
+assert products.out_mm(900.0, {"near_mm": 780.0}) == 120.0 + products.TIP_BEYOND_GRASP_MM + products.OUT_CLEAR_MM
 print("room ok")
 print("all products checks passed")
