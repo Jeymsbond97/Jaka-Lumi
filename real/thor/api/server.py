@@ -1187,11 +1187,12 @@ def map_info():
                for n, m in marks.items() if m.get("floor", 1) == cur["floor"]]
     times = _marker_times()
     when = lambda n: times.get(f"{cur['map_name']}/{cur['floor']}/{n}", 0)
-    markers.sort(key=lambda m: -when(m["name"]))               # the newest first; undated ones keep the base's order
-    dates = _map_dates()
+    dock = agv.dock_marker()
+    markers.sort(key=lambda m: (m["name"] != dock, -when(m["name"])))   # the charger first always (owner 12-23), then
+    dates = _map_dates()                                       # the newest first; undated ones keep the base's order
     return {"map_name": cur["map_name"], "floor": cur["floor"], **cur.get("info", {}), "markers": markers,
             "lines": _forbidden_lines(cur["floor"]),
-            "main_dock": agv.dock_marker(),          # "home"; further docks (dock2) keep their names
+            "main_dock": dock,                       # "home"; further docks (dock2) keep their names
             "maps": [{"name": n, "floors": f}            # the newest first (folder date), then by name
                      for n, f in sorted(sorted(maps.items()), key=lambda nf: dates.get(nf[0], ""), reverse=True)]}
 

@@ -55,7 +55,7 @@ assert agv.known_markers() == ["home"]                              # and within
 server.MARKER_TIMES.write_text(json.dumps({"office/1/p13": 200, "office/1/z9": 100}))
 MARKS.update({n: {"key": 0, "floor": 1, "pose": {"position": {"x": 0, "y": 0}, "orientation": {"z": 0, "w": 1}}}
               for n in ("p13", "z9", "a1")})
-assert names(server.map_info()) == ["p13", "z9", "home_dock", "a1"], names(server.map_info())
+assert names(server.map_info()) == ["home_dock", "p13", "z9", "a1"], names(server.map_info())   # the charger first
 server._map_dates = lambda: {"old": "2026-01-01 00:00", "office": "2026-11-17 09:00"}
 real_request = agv.request
 agv.request = server.agv.request = lambda cmd, timeout=3.0: ({"results": {"office": [1], "old": [1], "nodate": [1]}}
