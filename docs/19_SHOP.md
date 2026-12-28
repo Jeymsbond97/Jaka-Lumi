@@ -120,15 +120,15 @@ straight drive checked against the map, navigation round when the way is blocked
 of the pick zone. The step chosen is the one that brings the product nearest the sweet spot, not just
 into reach. When the hand camera finds nothing it looks once more before the earlier place is used. After every step the product is found again: the torso camera's thing where it was on the map, else
 a new look with both cameras. Before the pick, the free room on both sides of it along the shelf is measured; with
-picking on, a neighbour nearer than 20 mm to either side stops the order (the fingers would touch it). The taught lip
+picking on, a neighbour nearer than `FINGER_ROOM_MM` (27 mm) to either side stops the order (the fingers would touch it). The taught lip
 is found again by its height only, since the base stands elsewhere at every look.
 
 ## Picking
 
 With `"pick": true` in `data/shop.json` the hand takes the product (`tasks/shop_pick.py`); with `false` the order
 goes on to the counter with an empty hand. The shop fingers' sizes are in `vision/products.py` `FINGERS` (inner gap
-59 mm open, 46 mm closed, 20 mm thick, 20 mm tall, about 155 mm long); the can and the soymilk are both 50 mm wide
-(`TRUE_WIDTH_MM`), so the open fingers have 4.5 mm on each side. `FINGER_ROOM_MM` (30 mm) must be free on each
+66 mm open, 0 closed, 17 mm thick, 30 mm tall, 74 mm long, tips 245 mm from the flange, measured 2026-12-28); the can and the soymilk are both 50 mm wide
+(`TRUE_WIDTH_MM`), so the open fingers have 8 mm on each side. `FINGER_ROOM_MM` (27 mm) must be free on each
 side of the product, else the order stops.
 
 The grasp is taught once by the owner's hand:

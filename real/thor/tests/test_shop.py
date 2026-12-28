@@ -144,8 +144,9 @@ moved.clear()
 products.capture = lambda frames=6, after=0.0, prior=None: ([], LIP, None)
 line = next(x for x in st["log"] if "Vita Power at" in x)
 assert "[-110.0, 452.5]" in line, line                   # round: its centre is half its width behind its front
-shop.CONFIG_FILE.write_text('{"pick": true}')            # picking on: the neighbour 29 mm away stops it (30 needed)
+shop.CONFIG_FILE.write_text('{"pick": true}')            # picking on: a neighbour 25 mm away stops it (27 needed)
 moved.clear()
+beside["centre_mm"] = [zone[0] - 66, zone[1]]
 products.capture = lambda frames=6, after=0.0, prior=None: (([near_zone, beside] if moved else []), LIP, None)
 shop.start("vitaCan")
 wait_end()

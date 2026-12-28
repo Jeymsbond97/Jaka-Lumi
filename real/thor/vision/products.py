@@ -65,7 +65,7 @@ LIP_Z_MM = (-450.0, 450.0)   # ... and its top between these heights (lower: the
 SHELF_DEEP_MM = 100.0        # ... and the wall at least this far behind its front (a wall's own ledge: less)
 LIP_MIN_THINGS = 2           # ... and at least this many things behind it (the shop shelf holds three)
 FINGER_CLEAR_MM = 10.0       # the fingers' lower edge passes this far above the lip's top (owner, 2026-12-22)
-FINGER_HEIGHT_MM = 20.0      # the shop fingers are this tall with the hand level (owner measured, 12-22)
+FINGER_HEIGHT_MM = 30.0      # the fingers are this tall with the hand level (owner measured, 2026-12-28)
 GRASP_ABOVE_LIP_MM = FINGER_CLEAR_MM + FINGER_HEIGHT_MM / 2   # the fingers' middle: where the hand grasps
 SHELF_MIN_DEPTH_MM = 60.0    # things are looked for at least this far behind the lip's front
 SHELF_MAX_DEPTH_MM = 500.0   # ... and at most this far (no wall seen behind them)
@@ -835,11 +835,13 @@ def placed(hit, product):
     return hit
 
 
-FINGERS = {"open_mm": 59.0, "closed_mm": 46.0, "thick_mm": 20.0, "height_mm": FINGER_HEIGHT_MM,
-           "length_mm": 155.0, "pad_mm": 45.0}   # the shop fingers (owner measured, 12-22): inner gap open / closed,
+FINGERS = {"open_mm": 66.0, "closed_mm": 0.0, "thick_mm": 17.0, "height_mm": FINGER_HEIGHT_MM,
+           "length_mm": 74.0, "pad_mm": 45.0}   # the DH gripper's printed fingers (owner measured, 12-28; 100 mm outside
+                             # when open at 75 %, 34 closed; the tips 245 mm from the flange; the pad still the old
+                             # fingers'): inner gap open / closed,
                              # each finger's thickness across, height, length from the jaw, the pad at its tip
 FINGER_ROOM_MM = FINGERS["thick_mm"] + 10.0   # free mm each side of a product: a finger and a margin (open, the
-                             # fingers stand only ~3 mm off a can)
+                             # fingers stand ~8 mm off a product)
 FIT_MARGIN_MM = 2.0
 LIP_HEIGHT_MM = 50.0         # the shelf's front lip stands this tall above the tray floor (owner, 12-22)
 LIFT_CLEAR_MM = LIP_HEIGHT_MM + 10.0   # lift a grasped product at least this much before pulling it back: its
