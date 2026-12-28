@@ -11,7 +11,14 @@
 > | DO_2 → In2 | second pair of positions (80 % / 20 %): not used, always off |
 > | Force (DO_1) | closing 30 %, opening 30 %, stored in the gripper; lower is also slower. Read or set over USB: `tools/dh_force.py` |
 > | Cobo π → Settings → Payload | slot `dh_gripper`, active: **1.2 kg**, centre X 0, Y 0, Z 80 mm (gripper 1.0 kg by the maker; camera, plate and centre are estimates) |
+> | Fingers | 3D-printed, measured 2026-12-28: 74 mm long, 30 mm tall, 17 mm thick each |
+> | Gap | 66 mm open (75 %), 0 closed; outside 100 mm open, 34 mm closed |
+> | Reach | fingertips 245 mm from the arm flange, on the flange axis |
 > | Finger position | not reported: the software cannot tell whether something is held |
+>
+> The shop uses these sizes (`vision/products.py` `FINGERS`). The grasp point and the fingertips of the route checks and
+> of the cup tasks (`data/grasp_teach.json`), and the taught shop grasp (`data/shop_grasp_teach.json`, 178 mm from the
+> flange), are still those of the gripper before: they do not match this one until they are taught again.
 >
 > DO_1 off means closed, also when the output drops by itself: keep hands away from the fingers.
 
