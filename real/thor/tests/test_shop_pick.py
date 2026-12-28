@@ -135,4 +135,14 @@ for x0 in (250, 870):                                # the fingers (dark grey), 
 cols = shop_pick.product_column(img, 700.0)
 assert cols is not None and abs((cols[0] + cols[1]) / 2 - 680) < 6, cols   # the product, not the post
 print("centring ok")
+# after the pick: the next product of the row (behind the grasp point) is no miss, one still in front is (12-23)
+_cap = shop_pick.products.capture
+
+_d = shop_pick._dir
+shop_pick._dir = lambda s: np.array([0.0, 1.0])
+shop_pick.products.capture = lambda **k: ([{"centre_mm": [0.0, 625.0]}], None, None)
+assert not shop_pick.still_there(np.array([0.0, 605.0, 8.0]), None)
+shop_pick.products.capture = lambda **k: ([{"centre_mm": [5.0, 585.0]}], None, None)
+assert shop_pick.still_there(np.array([0.0, 605.0, 8.0]), None)
+shop_pick.products.capture, shop_pick._dir = _cap, _d
 print("all shop pick checks passed")

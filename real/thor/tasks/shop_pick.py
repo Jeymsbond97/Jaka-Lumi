@@ -49,7 +49,11 @@ LINE_STEPS = 10              # points a straight move is checked at (IK, joint j
 LINE_STEP_DEG = 25.0         # ... no joint turning more than this between two
 CENTRE_TRIES = 3             # hand camera looks (and moves sideways) at most before going in
 CENTRE_TOL_MM = 2.0          # sideways off by this little: in
-CENTRE_MAX_MM = 20.0         # sideways off by more than this: the camera found something else; no pick
+STILL_FRONT_MM = 5.0         # a thing's front this much before the grasp point after the pick: the product is still there
+CENTRE_SEEN_MAX_MM = 100.0   # mm; with the product's colour checked a larger error is still it (12-23: 80 mm off
+                             # after the base came closer); the hand moves sideways in front of the lip
+CENTRE_MAX_MM = 40.0         # mm; a larger error is no product seen (12-23: 20 refused a carton half behind a finger in
+                             # the look before; the hand moves sideways only in front of the lip, out_mm)
 BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held product's bottom below the grasp point
                              # (it stands on the tray, the lip's height under the lip's top edge)
 PLACE_EXTRA_MM = 3.0         # put down this much above the table seen
@@ -335,10 +339,15 @@ def place_plan(spot, table_z, start):
 # ---------- the hand camera centres the product ----------
 CLOSE_OPEN_PX = 7            # product_column: specks this small dropped ...
 CLOSE_JOIN_PX = 25           # ... and gaps this small closed (a white carton shows as its print: circle, text)
+WARM_HUE_MAX = 60            # product_column with a colour: a pale pixel of hue below this (OpenCV 0-180) is a thing
+COOL_HUE_MAX = 140           # ... above it too; pale between them is the wall or the lip
+GREY_SAT = 15                # ... and below this saturation it is grey whatever its hue
+COLUMN_COLOUR_MAX = 0.8      # ... and no part less like the product than this (a post edge, 0.97)
+POST_ROWS = 80               # ... columns filled in this many top rows are a shelf post
 CLOSE_MIN_AREA_PX = 3000     # a product this close covers far more (the soymilk's print ~26 000, 12-23)
 
 
-def product_column(img, near_u):
+def product_column(img, near_u, hist=None, others=()):
     """(left, right) pixel columns of the product nearest column `near_u` in a hand picture taken just before it
     (the fingers in view at the bottom): what is neither the white wall and lip nor a finger, above the fingers'
     tips, not running up out of the picture (a shelf post). None when nothing is there. products.hand_things looks
@@ -349,19 +358,39 @@ def product_column(img, near_u):
     rows = np.flatnonzero(fingers.any(axis=1))
     top = int(rows[0]) if len(rows) else h
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    fg = ~((hsv[..., 1] < products.HAND_BG_SAT) & (hsv[..., 2] > products.HAND_BG_VAL)) & ~fingers
+    bg = (hsv[..., 1] < products.HAND_BG_SAT) & (hsv[..., 2] > products.HAND_BG_VAL)
+    if hist is not None:                         # the wall and lip are bluish grey, a cream carton is warm (12-23:
+        hue = hsv[..., 0]                        # its print alone was too pale, the carton was not found)
+        bg = (bg & (hue >= WARM_HUE_MAX) & (hue <= COOL_HUE_MAX)) | (hsv[..., 1] < GREY_SAT)
+    fg = ~bg & ~fingers
     fg[top:] = False
+    if hist is not None:                         # a shelf post runs up the picture: its columns are left out (a
+        fg[:, fg[:POST_ROWS].mean(axis=0) > 0.5] = False   # carton beside it joined it and went with it, 12-23)
     fg = cv2.morphologyEx(fg.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((CLOSE_OPEN_PX,) * 2, np.uint8))
     fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, np.ones((CLOSE_JOIN_PX,) * 2, np.uint8))
     n, _, st, _ = cv2.connectedComponentsWithStats(fg)
     keep = [i for i in range(1, n) if st[i][4] >= CLOSE_MIN_AREA_PX and st[i][1] > 0]
+    if hist is not None:                         # only what has the product's colours (12-23: the can beside the
+        lab = cv2.connectedComponents(fg)[1]     # soymilk was taken, it stood nearer the middle)
+        def unlike(i):
+            ys, xs = np.nonzero(lab == i)
+            return products.colour_distance(products.hist_of(img[ys, xs]), hist)
+        def unlike_others(i):
+            ys, xs = np.nonzero(lab == i)
+            h = products.hist_of(img[ys, xs])
+            return min((products.colour_distance(h, o) for o in others), default=1.0)
+        cost = {i: (unlike(i), unlike_others(i)) for i in keep}
+        log("shop pick: hand picture parts " + ", ".join(
+            f"{st[i][0]}-{st[i][0] + st[i][2]} px colour {c:.2f} (others {o:.2f})" for i, (c, o) in cost.items()))
+        keep = [i for i in keep if cost[i][0] < cost[i][1] and cost[i][0] <= COLUMN_COLOUR_MAX]   # more like the product than any other product (a
+                                                              # carton's white is not in the picture's parts)
     if not keep:
         return None
     i = min(keep, key=lambda i: abs(st[i][0] + st[i][2] / 2 - near_u))
     return int(st[i][0]), int(st[i][0] + st[i][2])
 
 
-def centre_error(img, flange, g, sup, calib_=None, bias_px=0.0):
+def centre_error(img, flange, g, sup, calib_=None, bias_px=0.0, hist=None, others=()):
     """mm the product stands to the right (+, looking into the shelf) of where the hand would hold it, from the hand
     camera's picture `img` at flange pose `flange` (the hand before it); None when no product is near there."""
     from vision import wrist_cam
@@ -373,11 +402,12 @@ def centre_error(img, flange, g, sup, calib_=None, bias_px=0.0):
     if not (np.isfinite(u0) and np.isfinite(px_mm)) or abs(px_mm) < 1e-6:
         return None
     want = u0 + bias_px                          # bias_px: the calibration's turn, measured by bias()
-    cols = product_column(img, want)
+    cols = product_column(img, want, *([hist, others] if hist is not None else []))
     if cols is None:
         return None
     err = ((cols[0] + cols[1]) / 2 - want) / px_mm
-    return None if abs(err) > CENTRE_MAX_MM else float(err)
+    limit = CENTRE_SEEN_MAX_MM if hist is not None else CENTRE_MAX_MM   # its colour checked: it is the product
+    return None if abs(err) > limit else float(err)
 
 
 def _hand_picture():
@@ -390,7 +420,7 @@ def _hand_picture():
     return img, flange
 
 
-def _centre(g, sup, en, ko):
+def _centre(g, sup, en, ko, product=None):
     """The grasp point moved sideways until the hand camera sees the product in the middle of the fingers (the
     arm moves sideways at the before pose each time). Returns the grasp point."""
     t = _need()
@@ -398,8 +428,15 @@ def _centre(g, sup, en, ko):
     for i in range(CENTRE_TRIES):
         time.sleep(SETTLE_S)                     # the arm still and its pose read anew before the picture
         img, flange = _hand_picture()
-        err = centre_error(img, flange, g, sup, bias_px=t.get("bias_px", 0.0))
+        hands = {k: v["hand"]["hist"] for k, v in products.taught()["products"].items() if "hist" in v.get("hand", {})}
+        hist = hands.get(product) if product else None
+        err = centre_error(img, flange, g, sup, bias_px=t.get("bias_px", 0.0), hist=hist,
+                           others=[h for k, h in hands.items() if k != product])
         if err is None:
+            if img is not None:
+                import cv2
+                cv2.imwrite(str(ROOT / "logs" / "shop_centre.jpg"), img)
+            log("shop pick: no product in the middle of the hand picture (logs/shop_centre.jpg)")
             raise fetch.FetchError(LOST[0].format(en=en), LOST[1].format(ko=ko))
         log(f"shop pick: the {en} is {err:+.1f} mm to the right of the fingers' middle ({i + 1}/{CENTRE_TRIES})")
         if abs(err) <= CENTRE_TOL_MM:
@@ -429,7 +466,7 @@ def pick(product, hit, sup, en, ko, step_back=None):
     fetch._go_on()
     motion.move_joints(plan["joints"]["before"], MOVE_SPEED)
     try:
-        g2 = _centre(g, sup, en, ko)
+        g2 = _centre(g, sup, en, ko, product)
         if not np.allclose(g2, g):
             plan = pick_plan(g2, sup, skills._joints())   # the before pose is where the arm is now
         fetch._go_on()
@@ -445,6 +482,8 @@ def pick(product, hit, sup, en, ko, step_back=None):
     for k in ("up", "back"):
         fetch._go_on()
         motion.move_linear(target=p[k], speed=MOVE_SPEED, path_checked=True)
+    g = np.asarray(g2, float)                    # where it was taken (after the sideways centring; 12-23 the check
+                                                 # looked 34 mm aside, at the old point)
     world = fetch.map_xy({"x": float(g[0]), "y": float(g[1])})   # where it stood, kept on the map: the base moves
     if step_back is not None:
         fetch._go_on()
@@ -452,17 +491,26 @@ def pick(product, hit, sup, en, ko, step_back=None):
     log(f"shop pick: out of the shelf, to {CARRY_POSE}")
     fetch._go_on()
     motion.move_joints(plan["joints"]["carry"], MOVE_SPEED)
-    if still_there(g if world is None else fetch.arm_frame(world)):   # None: the arm's yaw not measured yet
-        gripper.open_()
-        fetch._set(holding=False, held_object=None)
+    if still_there(g if world is None else fetch.arm_frame(world), sup):   # None: the arm's yaw not measured yet
+        fetch._set(holding=False, held_object=None)   # the gripper stays shut: open it here and a product held
+                                                      # after all falls (12-23 a false miss dropped the soymilk)
         raise fetch.FetchError(MISSED[0].format(en=en), MISSED[1].format(ko=ko))
     log(f"shop pick: the {en} is in my hand")
 
 
-def still_there(g):
-    """True when the torso camera still sees a thing where the product stood (it was not taken)."""
+def still_there(g, sup):
+    """True when the torso camera still sees a thing where the product stood (it was not taken): its front within
+    SAME_MM sideways of the grasp point `g` and nearer than it along the shelf. The next product of the row stands
+    behind (12-23: its front, behind the grasp point, read as the product not taken)."""
     seen, _, _ = products.capture(after=time.time() + products.FRAME_LAG_S, prior=products.taught()["shelf"])
-    return any(math.hypot(t["centre_mm"][0] - g[0], t["centre_mm"][1] - g[1]) < products.SAME_MM for t in seen)
+    d = _dir(sup)
+    for t in seen:
+        v = np.subtract(t["centre_mm"][:2], g[:2])
+        side, along = abs(float(v @ [d[1], -d[0]])), float(v @ d)
+        if side < products.SAME_MM and along < -STILL_FRONT_MM:
+            log(f"shop pick: a thing still where it stood ({side:.0f} mm aside, its front {-along:.0f} mm before the grasp)")
+            return True
+    return False
 
 
 def put_down(spot, table_z, en):
