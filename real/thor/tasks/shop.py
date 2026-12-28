@@ -155,6 +155,13 @@ def _order(product, say, cfg, en, ko):
                 if hit is None:
                     fetch._drive_pose()
                     raise fetch.FetchError(f"I lost the {en} while coming closer.", f"가까이 가는 동안 {ko}를 놓쳤어요.")
+            if near is None and cfg["pick"] and shop_pick.taught() and _at_look():
+                near = _reposition_low(product, hit, others, shelf, en)   # the arm stays down (owner 12-24)
+                if near is not None and near[0] is None:
+                    fetch._drive_pose()
+                    raise fetch.FetchError(f"I lost the {en} while coming closer.", f"가까이 가는 동안 {ko}를 놓쳤어요.")
+            if near is not None:
+                hit, others, shelf = near
             elif cfg["pick"] and shop_pick.taught():   # out of reach straight ahead: the hand up, the base to the
                 fetch._drive_pose()                     # pick place, a new look (never closer with the hand down
                 goal = _pick_goal(shelf)                # sideways: owner 12-23)
@@ -211,6 +218,9 @@ STAND_BACK_M = 0.18          # the base stands this far back from where the gras
 STAND_TRIES = 3              # torso looks and drives to stand for the product at most
 STAND_POS_M = 0.015          # nearer than this: no drive
 STAND_SIDE_OK_M = 0.03       # this near to a side (and facing within ALIGN_DEG): no turn, the hand centres it
+LOW_TURN_MAX_DEG = 15.0      # with the arm down at shop_look the base turns at most this far (else the hand goes up)
+LOW_CLEAR_MM = 20.0          # ... and the fingertips stay this far in front of the lip all the way round
+LOW_SWEEP_STEPS = 8          # a turn is checked at this many angles
 STAND_DEG = 2.0              # a turn smaller than this: none
 STAND_RUN_M = 0.35           # a goal to a side less than this far ahead: the base backs first (small turns)
 STAND_BACK_MAX_M = 0.4       # ... at most this far
@@ -459,6 +469,130 @@ def _stand_for(product, en):
                 last = math.degrees(_wrap(goal[2] - agv.pose()[2]))
                 steps = [("turn", last)] if abs(last) >= STAND_DEG else []
     return True
+
+
+def _arm_to_map(p_mm, pose, yaw, t):
+    return np.array(pose[:2]) + fetch._rot(math.degrees(pose[2])) @ fetch.to_base(p_mm[:2], yaw, t)
+
+
+def _map_to_arm(w, pose, yaw, t):
+    b = fetch._rot(-math.degrees(pose[2])) @ (np.asarray(w, float) - pose[:2])
+    return fetch._rot(-yaw) @ (b - t) * 1000.0
+
+
+def carried(things, shelf, before, after, yaw, t):
+    """`things` and the lip `shelf` (arm frame mm, seen with the base at map pose `before`) as seen with the base at
+    `after`: (things, shelf). Nothing moves."""
+    out = []
+    for th in things:
+        th = dict(th)
+        for k in ("centre_mm", "front_mm", "grasp_mm"):
+            if k in th:
+                q = _map_to_arm(_arm_to_map(th[k], before, yaw, t), after, yaw, t)
+                th[k] = [round(float(q[0]), 1), round(float(q[1]), 1), *th[k][2:]]
+        out.append(th)
+    sup = dict(shelf)
+    if "dir" in shelf and "near_mm" in shelf:
+        d = np.array(shelf["dir"][:2], float)
+        d = d / np.linalg.norm(d)
+        p0 = _map_to_arm(_arm_to_map(d * shelf["near_mm"], before, yaw, t), after, yaw, t)
+        d2 = fetch._rot(math.degrees(before[2] - after[2])) @ d
+        sup["dir"] = [float(d2[0]), float(d2[1]), *shelf["dir"][2:]]
+        sup["near_mm"] = float(p0 @ d2)
+    return out, sup
+
+
+def low_plan_problem(steps, pose, shelf, yaw, t):
+    """Why `steps` (drive_plan) must not run with the arm at shop_look by the lip `shelf` (seen at map pose `pose`),
+    None when they may: every turn at most LOW_TURN_MAX_DEG with the fingertips LOW_CLEAR_MM in front of the lip at
+    every angle, every drive with them at most shop_pick.TIPS_OVER_LIP_MM past it. Nothing moves."""
+    x, y, th = pose
+    for k, v in steps:
+        if k == "turn":
+            if abs(v) > LOW_TURN_MAX_DEG:
+                return f"a {v:+.0f} deg turn"
+            for i in range(1, LOW_SWEEP_STEPS + 1):
+                at = (x, y, th + math.radians(v) * i / LOW_SWEEP_STEPS)
+                clear = shop_pick.look_clearance(carried([], shelf, pose, at, yaw, t)[1])
+                if clear is not None and clear < LOW_CLEAR_MM:
+                    return f"turning {v:+.0f} deg the fingertips come {clear:.0f} mm from the lip"
+            th += math.radians(v)
+        else:
+            m = -v if k == "back" else v
+            x, y = x + m * math.cos(th), y + m * math.sin(th)
+            clear = shop_pick.look_clearance(carried([], shelf, pose, (x, y, th), yaw, t)[1])
+            if clear is not None and clear < -shop_pick.TIPS_OVER_LIP_MM:
+                return f"after {k} {v:+.2f} m the fingertips {-clear:.0f} mm past the lip"
+    return None
+
+
+def _turn_low(deg, why):
+    """fetch._turn without its drive pose: the arm stays where it is (shop_look). False when it must not."""
+    if fetch.stay_put or fetch._charging():
+        fetch.log("not turning: Patrol is off or on the charger")
+        return False
+    if fetch._sweep_blocked(deg, "turning"):
+        return False
+    fetch.log(f"turning {deg:+.0f} deg with the arm down {why}")
+    x, y, th = agv.pose()
+    target = th + math.radians(deg)
+
+    def rest():
+        left = _wrap(target - agv.pose()[2])
+        return (None, "done") if abs(left) < math.radians(fetch.TURN_MIN_DEG) else agv.turn_by(left)
+    ok, msg = agv.turn_by(math.radians(deg))
+    if not ok:
+        raise fetch.FetchError(f"I couldn't turn ({msg}).")
+    fetch._wait_drive(again=rest, goal=(x, y, target))
+    return True
+
+
+def _reposition_low(product, hit, others, shelf, en):
+    """With the arm at shop_look and no straight step bringing the product into reach: the base stands for it with the
+    arm down (owner 12-24: the hand goes down once at the shelf, the hand camera does the rest): back, a small turn,
+    straight and the last turn (drive_plan to stand_pose), every step checked against the lip first (low_plan_problem)
+    and planned again after the back; then the hand camera looks and _close_in brings it into reach. (hit, others,
+    shelf) as _close_in, None when the base can't do it with the arm down (the hand-up way then)."""
+    taught = shop_pick.taught()
+    if taught is None or "dir" not in taught or "dir" not in shelf:
+        return None
+    yaw, t = fetch.arm_yaw(), fetch.arm_xy()
+    start = agv.pose()
+    g = shop_pick.grasp_point(dict(hit, id=product), shelf)
+    goal = stand_pose(g, shelf["dir"], start, yaw, t, taught, STAND_BACK_M)
+    steps = drive_plan(start, goal, STAND_RUN_M, STAND_SIDE_OK_M)
+    why = low_plan_problem(steps, start, shelf, yaw, t)
+    fetch.log(f"standing for the {en} with the arm down: " + (", ".join(f"{k} {v:+.2f}" for k, v in steps)
+                                                             or "here already") + (f" refused: {why}" if why else ""))
+    if why is not None or not steps:
+        return None
+    while steps:
+        k, v = steps.pop(0)
+        fetch._go_on()
+        if k == "turn":
+            if _turn_low(v, f"to stand for the {en}") is False:
+                return None
+        elif k == "back":
+            fetch._straight_clear(-v)
+            now = agv.pose()
+            steps = drive_plan(now, goal, -math.inf, STAND_SIDE_OK_M)
+            sup = carried([], shelf, start, now, yaw, t)[1]
+            why = low_plan_problem(steps, now, sup, yaw, t)
+            if why is not None:
+                fetch.log(f"the rest with the arm down refused: {why}")
+                return None
+        else:
+            fetch._straight_clear(v)
+            last = math.degrees(_wrap(goal[2] - agv.pose()[2]))
+            steps = [("turn", last)] if abs(last) >= STAND_DEG else []
+    seen, sup = carried([hit] + list(others), shelf, start, agv.pose(), yaw, t)
+    got = _hand_find(product, seen, sup)
+    if got[0] is None:
+        got = _hand_find(product, seen, sup)
+    if got[0] is None:
+        fetch.log(f"the hand camera did not make out the {en} after standing for it: where it was, moved with the base")
+        got = (seen[0], got[1], got[2])
+    return _close_in(product, *got, en)
 
 
 def _align_turn(shelf):

@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 import no_robot                                     # noqa: F401  any connection to the robot fails the test
+import math
 import numpy as np
 from tasks import fetch
 from tasks import shop
@@ -327,4 +328,25 @@ assert plan[0][0] == "back" and all(abs(v) < 30 for k, v in plan if k == "turn")
 near = shop.stand_pose(at_sweet + [20.0, 0.0, 0.0], T["dir"], P0, -95.5, np.array([0.074, -0.085]), T, 0.18)
 assert all(k == "straight" for k, v in shop.drive_plan(P0, near, 0.35, 0.03)), shop.drive_plan(P0, near, 0.35, 0.03)
 assert any(k == "turn" for k, v in shop.drive_plan(P0, near, 0.35)), "without the tolerance it turns"
+# things carried with the base: straight 0.1 m ahead shifts them as _moved does; a turn and back is the same place
+Y, TT = -95.5, np.array([0.074, -0.085])
+fwd = np.array([1.0, 0.0]) @ fetch._rot(-Y).T
+P1 = (P0[0] + 0.1 * math.cos(P0[2]), P0[1] + 0.1 * math.sin(P0[2]), P0[2])
+lip = {"kind": "lip", "dir": [-0.2848, 0.9586, 0.0], "near_mm": 700.0, "z_mm": -10.0}
+thing = {"centre_mm": [-100.0, 750.0, 5.0]}
+got, sup = shop.carried([thing], lip, P0, P1, Y, TT)
+want = np.array([-100.0, 750.0]) - fwd * 100.0
+assert np.allclose(got[0]["centre_mm"][:2], want, atol=0.2), (got, want)
+d = np.array(lip["dir"][:2]) / np.linalg.norm(lip["dir"][:2])
+assert abs(sup["near_mm"] - (700.0 - 100.0 * float(fwd @ d))) < 0.5, sup
+P2 = (P0[0], P0[1], P0[2] + 0.2)
+back = shop.carried(*shop.carried([thing], lip, P0, P2, Y, TT), P2, P0, Y, TT)
+assert np.allclose(back[0][0]["centre_mm"][:2], thing["centre_mm"][:2], atol=0.2) and abs(back[1]["near_mm"] - 700) < 0.5
+# the arm-down plan: a big turn refused, a near lip refused, a small clear plan passes
+own_clear = shop.shop_pick.look_clearance
+shop.shop_pick.look_clearance = lambda sup, t=None: sup["near_mm"] - 600.0   # the tips 600 mm out along the shelf
+assert "turn" in shop.low_plan_problem([("turn", 25.0)], P0, lip, Y, TT)
+assert shop.low_plan_problem([("back", 0.1), ("turn", 5.0), ("straight", 0.05)], P0, lip, Y, TT) is None
+assert shop.low_plan_problem([("straight", 0.2)], P0, lip, Y, TT) is not None     # the tips past the lip
+shop.shop_pick.look_clearance = own_clear
 print("all shop checks passed")
