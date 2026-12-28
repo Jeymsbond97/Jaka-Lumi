@@ -1,5 +1,19 @@
 # 10. Gripper
 
+> **Mounted since 2026-12-28: DH-Robotics AG-95** with its own control box and 24 V supply. The rest of this page describes
+> the Zimmer that was there before.
+>
+> | Item | Setting |
+> |---|---|
+> | Box mode switch | OFF, ON, ON, OFF (I/O mode) |
+> | Cobo π → I/O → Tool(S) | DO_1 and DO_2 **NPN** |
+> | DO_1 → In1 | on = open (75 %), off = fully closed (0 %) |
+> | DO_2 → In2 | second pair of positions (80 % / 20 %): not used, always off |
+> | Force | 100 %, stored in the gripper: too much for soft packs |
+> | Finger position | not reported: the software cannot tell whether something is held |
+>
+> DO_1 off means closed, also when the output drops by itself: keep hands away from the fingers.
+
 A Zimmer electric parallel gripper is mounted on the arm flange. It is driven by the two digital outputs of the arm's tool connector and reports its finger position on an analog input. An optical sensor on one finger mount detects objects below the gripper.
 
 ---

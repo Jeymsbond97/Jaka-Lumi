@@ -1,14 +1,13 @@
-"""The Zimmer electric gripper on the arm's tool connector (TIO), driven by two digital outputs.
+"""The gripper on the arm's tool connector (TIO): the DH-Robotics AG-95 through its control box (I/O mode).
 
-Wiring found 2026-10-13 (Cobo π → I/O → Tool(S), outputs set to PNP):
-    DO_1 on  -> the gripper closes, DO_2 on -> it opens (a stroke takes ~1 s)
-    AI_1     -> finger position: ~160 open, ~4100-4200 closed on nothing, ~3500 closed on a cup (cup test
-                11:39:12); in between while moving. A close runs to the end once started: DO_1 off half way
-                (AI_1 2730) still ended at 4190 (2026-10-19), so the fingers can't be stopped on a soft cup.
-                A soft plastic cup squeezed flat reads like "empty" (3 of 4 cup closes reached ~4150).
-    DI_1     -> optical sensor under the gripper: 1 while something is below it, not between the fingers (PNP);
-                a held object shows only in AI_1 (gap_mm)
-Only one output may be on at a time: both on = close and open at once.
+Wiring found 2026-12-28 (Cobo π → I/O → Tool(S), outputs set to NPN; the box has its own 24 V supply):
+    DO_1 (In1)  on -> the gripper opens (75 %), off -> it closes all the way (0 %)
+    DO_2 (In2)  a second pair of positions (80 % / 20 %, never fully closed): not used, always off
+One output does both strokes, so DO_1 off, also when the arm loses power, means closed: keep hands away.
+No finger position comes back (AI_1 floats, ~489): `closed` is what DO_1 says, `holding` can't be told.
+
+The Zimmer before it (FITTED True): PNP, DO_1 closed and DO_2 opened, AI_1 the finger position (~160 open, ~4100-4200
+closed on nothing, ~3500 closed on a cup), DI_1 an optical sensor under the gripper.
 
     python robot/gripper.py            # state
     python robot/gripper.py open
@@ -19,13 +18,11 @@ import time
 
 from robot import arm
 
-FITTED = False               # the gripper is on the flange; False while it is off: AI_1 then floats (~486) and must
-                             # not read as "closed on something" (that refuses every wave). True again when it is back on
+FITTED = False               # a gripper that reports its finger position on AI_1 (the Zimmer) is on the flange. False with
+                             # the DH: AI_1 floats (~489) and must not read as "closed on something" (that refuses
+                             # every wave)
 TOOL = 1                     # set_digital_output type: 0 cabinet, 1 tool (TIO), 2 extended
-CLOSE_DO, OPEN_DO = 1, 0     # DO_2, DO_1 (0-based): the new gripper the owner fitted for the new task is wired the
-                             # other way round (owner, 2026-12-09: Open closed it and Close opened it); the Zimmer
-                             # was 0, 1 (DO_1 closes, DO_2 opens). Its AI_1 reads ~489 (no finger position), so
-                             # FITTED stays False and the state always says open
+OPEN_DO, SPARE_DO = 0, 1     # DO_1 (on = open, off = closed) and DO_2 (always off), 0-based (owner, 2026-12-28)
 CLOSED_AI = 400              # AI_1 above this = closed on something (open reads 130-165; an 82 mm metal cup
                              # held in the cup fingers reads ~2200-2300, 2026-10-13)
 EMPTY_AI = 4040              # closed above this = nothing between the fingers (these fingers empty: 4084-4158; an 84 mm
@@ -39,6 +36,11 @@ SENSOR_DI = 0                # DI_1
 READ_TRIES, READ_GAP_S = 5, 0.1   # get_data now and then answers without the tool I/O: ask again
 
 
+def is_closed(d):
+    """Closed, from a get_data reply: AI_1 when the gripper reports its fingers (FITTED), else the last command (DO_1)."""
+    return d["tio_ain"][0] > CLOSED_AI if FITTED else not d["tio_dout"][OPEN_DO]
+
+
 def state():
     for _ in range(READ_TRIES):
         d = arm.cmd("get_data")
@@ -48,7 +50,7 @@ def state():
     else:
         raise ConnectionError("the arm controller sends no tool I/O")
     ai = d["tio_ain"][0] if FITTED else AI_OPEN
-    return {"closed": ai > CLOSED_AI, "holding": CLOSED_AI < ai < EMPTY_AI, "object_in_front": bool(d["tio_din"][SENSOR_DI]),
+    return {"closed": is_closed(d), "holding": CLOSED_AI < ai < EMPTY_AI, "object_in_front": bool(d["tio_din"][SENSOR_DI]),
             "ai": d["tio_ain"], "do": d["tio_dout"], "di": d["tio_din"], "gap_mm": round(gap_mm(ai))}
 
 
@@ -66,15 +68,15 @@ def _out(index, value):
 
 
 def close(wait=True):
-    _out(OPEN_DO, 0)                         # never both on
-    _out(CLOSE_DO, 1)
+    _out(SPARE_DO, 0)
+    _out(OPEN_DO, 0)
     if wait:
         time.sleep(MOVE_S)
     return state()
 
 
 def open_(wait=True):
-    _out(CLOSE_DO, 0)
+    _out(SPARE_DO, 0)
     _out(OPEN_DO, 1)
     if wait:
         time.sleep(MOVE_S)
