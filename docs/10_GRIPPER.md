@@ -10,6 +10,7 @@
 > | DO_1 → In1 | on = open (75 %), off = fully closed (0 %) |
 > | DO_2 → In2 | second pair of positions (80 % / 20 %): not used, always off |
 > | Force (DO_1) | closing 30 %, opening 30 %, stored in the gripper; lower is also slower. Read or set over USB: `tools/dh_force.py` |
+> | Cobo π → Settings → Payload | slot `dh_gripper`, active: **1.2 kg**, centre X 0, Y 0, Z 80 mm (gripper 1.0 kg by the maker; camera, plate and centre are estimates) |
 > | Finger position | not reported: the software cannot tell whether something is held |
 >
 > DO_1 off means closed, also when the output drops by itself: keep hands away from the fingers.
