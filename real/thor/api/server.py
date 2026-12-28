@@ -453,12 +453,39 @@ class RouteBody(BaseModel):
 ARRIVE_TOL_M = 0.15          # the base "finished" further than this from the marker: sent once more (12-24: 0.78 m short)
 
 
+HOME_REST_WAIT_S = 3.0       # s after arriving home before the charger is asked whether it charges (as assistant/lumi.py)
+_waist_turning = threading.Lock()   # one waist turn of the API's drives at a time: a new order waits for the rest turn
+
+
+def home_rest(stop):
+    """Home without the assistant: once it charges, the waist slowly to its rest toward the door and the head with it
+    (owner, 2026-12-28; the assistant's waist_home_rest). The next drive turns it back first (drive_front)."""
+    from tasks import fetch, wave_greet
+    if stop.wait(HOME_REST_WAIT_S) or not (part(agv.status) or {}).get("charge_state") or assistant_pids():
+        return
+    rest = wave_greet.door_waist()
+    if rest is None or fetch.state().get("holding"):
+        return
+    with _waist_turning:
+        if stop.is_set():
+            return
+        try:
+            fetch._stop.clear()
+            if fetch._waist_to(rest, in_place=True, vel=fetch.WAIST_SLOW_VEL):
+                head.turn(*wave_greet.door_head(rest))
+            else:
+                print(f"{time.strftime('%H:%M:%S')} home: the waist stays, the turn to {rest:+.0f} deg is not clear", flush=True)
+        except Exception as e:
+            print(f"{time.strftime('%H:%M:%S')} home: the waist stays: {e!r}", flush=True)
+
+
 def drive_front():
     """Before a drive the API starts: the waist to the front (the arm sticks out sideways else) and the head ahead.
     None, or why it can't."""
     from tasks import fetch
     try:
-        fetch._waist_front()
+        with _waist_turning:
+            fetch._waist_front()
     except Exception as e:
         return f"the waist can't turn to the front: {e}"
     part(fetch_head_ahead)
@@ -534,6 +561,8 @@ class RouteRunner:
                 return
             stop.wait(pause)
         self.state["status"] = "cancelled" if stop.is_set() else "done"
+        if not stop.is_set() and home_hand.is_home(markers[-1]):
+            home_rest(stop)
 
 
 _route = RouteRunner()
@@ -1580,8 +1609,11 @@ def go_point(body: PointBody):
     if assistant_pids():
         send_to_assistant("go_point", point=[body.x, body.y, body.theta])
         return {"ok": True, "by": "assistant"}
+    _route.stop()
     held_to_look()
-    part(fetch_head_ahead)
+    why = drive_front()
+    if why:
+        raise HTTPException(409, why)
     ok, msg = agv.go_point(body.x, body.y, body.theta)
     if not ok:
         raise HTTPException(502, f"AGV refused: {msg}")

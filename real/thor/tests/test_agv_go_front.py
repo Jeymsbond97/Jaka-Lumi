@@ -45,6 +45,25 @@ poses = iter([(5.20, -1.52, 1.36)])
 got, st = run("store")
 assert got.count("go store") == 1, got                                     # on it: not sent again
 
+# home without the assistant: on the charger the waist slowly to its rest and the head straight on it, after the drive
+# only; not when it does not charge
+server.HOME_REST_WAIT_S = 0.0
+server.home_hand.drive_home = lambda go, stop: calls.append("drive home") or "succeeded"
+fetch._waist_to = lambda rel, in_place=False, look=None, vel=None: calls.append(("waist", rel, vel)) or True
+server.head.turn = lambda *a: calls.append(("head", *a))
+fetch.state = lambda: {"holding": False}
+server.agv.status = lambda: {"move_status": "succeeded", "charge_state": True}
+got, st = run("home")
+assert got == ["waist front", "head ahead", "drive home", ("waist", -29.0, fetch.WAIST_SLOW_VEL), ("head", 0.0, -5.0)], got
+server.agv.status = lambda: {"move_status": "succeeded", "charge_state": False}
+got, st = run("home")
+assert got == ["waist front", "head ahead", "drive home"] and st["status"] == "done", (got, st)
+# a point on the map: the front first too
+server.agv.go_point = lambda x, y, t: calls.append("go point") or (True, "ok")
+calls.clear()
+server.go_point(server.PointBody(x=1.0, y=0.0, theta=0.0))
+assert calls == ["waist front", "head ahead", "go point"], calls
+
 
 def stuck():
     raise fetch.FetchError("blocked")
