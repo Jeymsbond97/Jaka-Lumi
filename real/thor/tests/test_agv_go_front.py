@@ -64,6 +64,30 @@ calls.clear()
 server.go_point(server.PointBody(x=1.0, y=0.0, theta=0.0))
 assert calls == ["waist front", "head ahead", "go point"], calls
 
+# an old STOP does not keep Lumi on the charger (2026-12-28); a STOP during the turn ends it, and no drive follows
+def turn_unless_stopped():
+    if fetch._stop.is_set():
+        raise fetch.Stopped()
+    calls.append("waist front")
+
+
+fetch._waist_front = turn_unless_stopped
+server.agv.status = lambda: {"move_status": "succeeded", "charge_state": False}
+fetch._stop.set()
+got, st = run("home")
+assert got == ["waist front", "head ahead", "drive home"] and st["status"] == "done", (got, st)
+
+
+def stopped_meanwhile():
+    server._route.stop()
+    fetch._stop.set()
+    raise fetch.Stopped()
+
+
+fetch._waist_front = stopped_meanwhile
+got, st = run("home")
+assert got == [] and st["status"] == "stopped", (got, st)
+
 
 def stuck():
     raise fetch.FetchError("blocked")

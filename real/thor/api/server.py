@@ -467,10 +467,10 @@ def home_rest(stop):
     if rest is None or fetch.state().get("holding"):
         return
     with _waist_turning:
+        fetch._stop.clear()                          # an old STOP; a new one sets `stop` first
         if stop.is_set():
             return
         try:
-            fetch._stop.clear()
             if fetch._waist_to(rest, in_place=True, vel=fetch.WAIST_SLOW_VEL):
                 head.turn(*wave_greet.door_head(rest))
             else:
@@ -479,15 +479,20 @@ def home_rest(stop):
             print(f"{time.strftime('%H:%M:%S')} home: the waist stays: {e!r}", flush=True)
 
 
-def drive_front():
+def drive_front(stop=None):
     """Before a drive the API starts: the waist to the front (the arm sticks out sideways else) and the head ahead.
-    None, or why it can't."""
+    None, or why it can't. An old STOP does not end this turn (2026-12-28: after a STOP no drive left the charger);
+    a new one does. `stop`: the route's own flag, set by a STOP before the task's one."""
     from tasks import fetch
+    if not fetch._busy():
+        fetch._stop.clear()
+    if stop is not None and stop.is_set():
+        return "cancelled"
     try:
         with _waist_turning:
             fetch._waist_front()
     except Exception as e:
-        return f"the waist can't turn to the front: {e}"
+        return "stopped" if isinstance(e, fetch.Stopped) else f"the waist can't turn to the front: {e or repr(e)}"
     part(fetch_head_ahead)
     return None
 
@@ -519,7 +524,7 @@ class RouteRunner:
         self.stop_flag.set()
 
     def _run(self, markers, pause, stop):
-        why = drive_front()
+        why = drive_front(stop)
         if why:
             self.state["status"] = why
             return
