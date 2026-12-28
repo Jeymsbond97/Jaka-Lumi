@@ -349,4 +349,16 @@ assert "turn" in shop.low_plan_problem([("turn", 25.0)], P0, lip, Y, TT)
 assert shop.low_plan_problem([("back", 0.1), ("turn", 5.0), ("straight", 0.05)], P0, lip, Y, TT) is None
 assert shop.low_plan_problem([("straight", 0.2)], P0, lip, Y, TT) is not None     # the tips past the lip
 shop.shop_pick.look_clearance = own_clear
+# several grasps taught by hand (12-24): the nearest one is used, its own point is the stand target
+A = {"grasp_mm": [-166.2, 542.0, 5.5], "dir": [-0.2848, 0.9586], "bias_px": 111.3}
+L = {"grasp_mm": [-260.0, 560.0, 5.5], "dir": [-0.2848, 0.9586], "slot": "left"}
+R = {"grasp_mm": [-40.0, 600.0, 5.5], "dir": [-0.2848, 0.9586], "slot": "right"}
+pick = shop.shop_pick.nearest([-250.0, 570.0], A, {"left": L, "right": R})
+assert pick["slot"] == "left" and pick["bias_px"] == 111.3, pick
+assert shop.shop_pick.nearest([-150.0, 540.0], A, {"left": L, "right": R}) is A
+assert shop.shop_pick.nearest([0.0, 0.0], None, {}) is None
+assert list(shop.sweet_spot(L)) == [-260.0, 560.0]
+shop.shop_pick.use(L)
+assert shop.shop_pick._active is L
+shop.shop_pick.use(None)
 print("all shop checks passed")

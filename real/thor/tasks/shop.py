@@ -117,6 +117,7 @@ def _run(product, say):
     try:                                         # of its fingers (robot/gripper.py FITTED False)
         _order(product, say, cfg, en, ko)
     finally:
+        shop_pick.use(None)                      # the next order chooses its grasp again
         (fetch.drive_arm, fetch._aim_head, fetch._straight_clear, fetch._drive_pose, fetch._grip_holds) = own
 
 
@@ -147,6 +148,8 @@ def _order(product, say, cfg, en, ko):
                 raise fetch.FetchError(f"I can't find the {en} on the shelf.", f"선반에서 {ko}를 찾을 수 없어요.")
             fetch.log(f"{en} at {hit['centre_mm']} mm, width {hit['width_mm']}, height {hit['height_mm']}, "
                       f"cost {hit['cost']}")
+            if cfg["pick"] and shop_pick.first_taught() and shop_pick._active is None:   # no stand: chosen here
+                shop_pick.use(shop_pick.nearest(shop_pick.grasp_point(dict(hit, id=product), shelf)))
             near = None
             if cfg["pick"] and _at_look() and shop_pick.taught():
                 near = _close_in(product, hit, others, shelf, en)
@@ -374,7 +377,7 @@ def sweet_spot(taught):
     within 50 mm of it is reachable with 15-30 deg to the joints' limits; the taught grasp itself is 50 mm from the
     edge, products further left of it out of reach)."""
     g = np.array(taught["grasp_mm"][:2], float)
-    if "dir" not in taught:
+    if "dir" not in taught or taught.get("slot"):   # a grasp the owner showed at that place: its own point
         return g
     d = np.array(taught["dir"][:2], float)
     d = d / np.linalg.norm(d)
@@ -447,6 +450,10 @@ def _stand_for(product, en):
             fetch.log(f"the torso camera does not find the {en} to stand by it")
             return False
         g = shop_pick.grasp_point(dict(hit, id=product), shelf)
+        if i == 0:                                       # the taught grasp nearest the product (owner 12-24)
+            shop_pick.use(shop_pick.nearest(g))
+            taught = shop_pick.taught()
+            fetch.log(f"grasp taught at {taught.get('slot', 'first')} ({taught['grasp_mm'][:2]}) for the {en}")
         pose = agv.pose()
         goal = stand_pose(g, shelf["dir"], pose, fetch.arm_yaw(), fetch.arm_xy(), taught, STAND_BACK_M)
         steps = drive_plan(pose, goal, STAND_RUN_M, STAND_SIDE_OK_M)

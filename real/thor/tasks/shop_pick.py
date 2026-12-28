@@ -39,6 +39,8 @@ from vision import calib, products
 ROOT = Path(__file__).resolve().parents[1]      # the project folder
 TEACH_FILE = ROOT / "data" / "shop_grasp_teach.json"
 MARK_FILE = ROOT / "data" / "shop_grasp_mark.json"
+POINTS_FILE = ROOT / "data" / "shop_grasps.json"   # more grasps taught by hand, one per place on the shelf (12-24)
+SLOTS = ("left", "middle", "right")
 CARRY_POSE = "shop_carry"    # the app pose a held product drives in (owner 12-23: look with the wrist turned, the
                              # product stands upright there; from shop_look one joint move, 19 deg at most on the way)
 UP_POSE = "wave_start"       # the empty arm after the product is down (tasks/shop.py drives in it)
@@ -77,12 +79,51 @@ def log(*a):
 
 
 # ---------- what is taught ----------
+_active = None              # the grasp an order uses now (use()), None: the first taught one (TEACH_FILE)
+
+
 def taught():
-    """{"flange", "joints", "grasp_mm", "dir", "offset_mm", "yaw_deg", "bias_px"?, "product", "time"} or None."""
+    """{"flange", "joints", "grasp_mm", "dir", "offset_mm", "yaw_deg", "bias_px"?, "product", "time", "slot"?} or
+    None: the grasp chosen by use(), else the first one taught."""
+    if _active is not None:
+        return _active
+    return first_taught()
+
+
+def first_taught():
     try:
         return json.loads(TEACH_FILE.read_text())
     except (FileNotFoundError, ValueError):
         return None
+
+
+def points():
+    """{slot: grasp} taught by teach(slot), {} when none."""
+    try:
+        return json.loads(POINTS_FILE.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def nearest(g, first=None, more=None):
+    """The taught grasp whose grasp point is nearest `g` (arm frame mm): the base then moves least and the hand goes
+    the way the owner showed for that place. Without its own bias_px a point takes the first grasp's. None when
+    nothing is taught."""
+    first = first_taught() if first is None else first
+    more = points() if more is None else more
+    cands = ([first] if first else []) + list(more.values())
+    if not cands:
+        return None
+    t = min(cands, key=lambda c: float(np.linalg.norm(np.asarray(c["grasp_mm"][:2], float) - np.asarray(g[:2], float))))
+    if "bias_px" not in t and first and "bias_px" in first:
+        t = dict(t, bias_px=first["bias_px"])
+    return t
+
+
+def use(t):
+    """The grasp the order uses from now (nearest()), None: back to the first taught."""
+    global _active
+    _active = t
 
 
 def _need():
@@ -553,16 +594,25 @@ def mark(product, index=None):
     print(f"{product}: grasp point {[round(float(v)) for v in g]}, lip z {shelf['z_mm']}, front {shelf['near_mm']}")
 
 
-def teach():
-    """The hand is open around the marked product (owner): the flange pose around its grasp point is kept."""
+def teach(slot=None):
+    """The hand is open around the marked product (owner): the flange pose around its grasp point is kept. `slot`
+    (left / middle / right): kept as one more grasp in POINTS_FILE, the first one stays."""
     m = json.loads(MARK_FILE.read_text())
     flange, joints = [float(v) for v in motion.tcp()], [float(v) for v in skills._joints()]
     off = grasp_offset(flange, m["grasp_mm"])
     t = {"product": m["product"], "flange": flange, "joints": joints, "grasp_mm": m["grasp_mm"],
          "dir": m["shelf"]["dir"], "yaw_deg": _yaw(_dir(m["shelf"])), "shelf": m["shelf"],
          "offset_mm": [round(float(v), 1) for v in off], "time": time.strftime("%Y-%m-%d %H:%M")}
-    TEACH_FILE.write_text(json.dumps(t, indent=1))
-    print(f"taught: grasp point at {t['offset_mm']} mm in the flange frame")
+    if slot is None:
+        TEACH_FILE.write_text(json.dumps(t, indent=1))
+    else:
+        if slot not in SLOTS:
+            raise SystemExit(f"slot must be one of {', '.join(SLOTS)}")
+        pts = points()
+        pts[slot] = dict(t, slot=slot)
+        POINTS_FILE.write_text(json.dumps(pts, indent=1))
+    print(f"taught{' ' + slot if slot else ''}: grasp point {[round(float(v)) for v in m['grasp_mm']]} mm, "
+          f"at {t['offset_mm']} mm in the flange frame, joints {[round(v, 1) for v in joints]}")
 
 
 def bias():
@@ -608,8 +658,11 @@ if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "show"
     if what == "mark":                           # python tasks/shop_pick.py mark soymilk [its thing's number]
         mark(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else None)
-    elif what == "teach":
-        teach()
+    elif what == "teach":                        # python tasks/shop_pick.py teach [left|middle|right]
+        teach(sys.argv[2] if len(sys.argv) > 2 else None)
+    elif what == "points":
+        for k, v in points().items():
+            print(f"{k}: grasp point {v['grasp_mm']} taught {v['time']}")
     elif what == "bias":
         bias()
     elif what == "reach":                        # python tasks/shop_pick.py reach -213 (the grasp height)
