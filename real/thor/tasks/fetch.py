@@ -879,15 +879,17 @@ def _sweep_blocked(deg, what, pts=None, lidar=True):
 
 
 def _dock_span(rel):
-    """True when the waist turns from where it is to `rel` on the charger with the hand up (a wave pose), both inside
-    the span the owner turned it through there (wave_greet.DOOR_REST_DEG to the front, the charger's new place
-    2026-12-28). The lidar / map check (turn_hits) is left out then: it sees the low charger behind the base under the
-    hand 1.5 m up and refused every such turn; the depth cameras still check it."""
+    """True when the waist turns on the charger with the hand up (a wave pose) to `rel` between its rest and the front (the
+    span the owner turned it through there, wave_greet.DOOR_REST_DEG, 2026-12-28), from there or back from a person
+    (WAIST_RIGHT_DEG to WAIST_LEFT_DEG: the way it came, checked on the way out). The lidar / map check
+    (turn_hits) is left out then: it sees the low charger behind the base under the hand 1.5 m up and refused every such
+    turn; the depth cameras still check it."""
     from tasks import wave_greet
     if wave_greet.DOOR is None or arm_route.where() not in arm_route.WAVE_POSES:
         return False
     lo, hi = wave_greet.DOOR_REST_DEG - 1.0, 1.0
-    if not (lo <= _waist_turn() <= hi and lo <= rel <= hi):
+    out = min(lo, wave_greet.WAIST_RIGHT_DEG - 1.0), max(hi, wave_greet.WAIST_LEFT_DEG + 1.0)
+    if not (out[0] <= _waist_turn() <= out[1] and lo <= rel <= hi):
         return False
     st = agv.status() or {}
     return bool(st.get("charge_state")) and st.get("move_status") != "running"

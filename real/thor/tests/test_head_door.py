@@ -10,6 +10,7 @@ import no_robot                                     # noqa: F401,E402  any conne
 from assistant import lumi                          # noqa: E402
 from tasks import fetch, wave_greet                 # noqa: E402
 LIVE = wave_greet.DOOR, wave_greet.DOOR_AIM, wave_greet.DOOR_REST_DEG, wave_greet.DOOR_PITCH_DEG   # the settings in use
+LIVE_LEFT = wave_greet.WAIST_LEFT_DEG
 # these checks were written in the old office (2026-12-17): its door, whatever door tasks/wave_greet.py holds now
 wave_greet.DOOR, wave_greet.DOOR_AIM, wave_greet.DOOR_REST_DEG = ((3.10, 1.72), (2.80, -0.18)), (2.61, 0.94), -60.8
 wave_greet.DOOR_PITCH_DEG, wave_greet.WAIST_LEFT_DEG = None, 120.0
@@ -99,6 +100,34 @@ def test_live_rest_head_straight():
         assert wave_greet.door_head(wave_greet.DOOR_REST_DEG) == (0.0, -5.0)
     finally:
         wave_greet.DOOR, wave_greet.DOOR_AIM, wave_greet.DOOR_REST_DEG, wave_greet.DOOR_PITCH_DEG = old
+
+
+def test_live_turns_to_both_sides_and_back():
+    """The settings in use (owner, 2026-12-28): from the rest at -29 the waist turns to people on both sides, within its
+    limits; the turn back to the rest needs no lidar check with the hand up on the charger, a turn past the span does."""
+    from robot import agv
+    old = wave_greet.DOOR, wave_greet.DOOR_REST_DEG, wave_greet.WAIST_LEFT_DEG, wave_greet._rest
+    real = fetch._waist_to, fetch._waist_turn, fetch.arm_route.where, agv.status
+    turns, at = [], {"v": -29.0}
+    try:
+        wave_greet.DOOR, _, wave_greet.DOOR_REST_DEG, _ = LIVE
+        wave_greet.WAIST_LEFT_DEG, wave_greet._rest = LIVE_LEFT, wave_greet.door_waist
+        fetch._waist_turn = lambda: at["v"]
+        fetch._waist_to = lambda rel, in_place=False, look=None, vel=None: turns.append(rel) or at.update(v=rel) or True
+        assert wave_greet._waist_span() == (-45.0, 30.0)
+        for bearing, want in ((-40.0, -45.0), (50.0, 21.0), (90.0, 30.0)):    # right, left, far left
+            at["v"] = -29.0
+            wave_greet._face(bearing)
+            assert turns[-1] == want, (bearing, turns)
+        fetch.arm_route.where = lambda: "wave_start"
+        agv.status = lambda: {"charge_state": True, "move_status": "idle"}
+        for start in (-45.0, 30.0):
+            at["v"] = start
+            assert fetch._dock_span(-29.0)                                  # back to the rest from both ends
+        assert not fetch._dock_span(-45.0) and not fetch._dock_span(30.0)   # out past it: the lidar is asked
+    finally:
+        wave_greet.DOOR, wave_greet.DOOR_REST_DEG, wave_greet.WAIST_LEFT_DEG, wave_greet._rest = old
+        fetch._waist_to, fetch._waist_turn, fetch.arm_route.where, agv.status = real
 
 
 def test_slow_to_the_rest_on_arriving():

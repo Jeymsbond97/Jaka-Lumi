@@ -25,7 +25,9 @@ instead. People walking past inside or seen outside through the glass get none, 
 the glass are not waved at as new people. The door's place is measured from the charger: measure it again when the
 charger or the way Lumi stands on it changes. On the charger the waist rests 29 deg to the right, toward the door, with the
 head straight on the body (`DOOR_REST_DEG`, owner 2026-12-28), with the assistant on or off; every drive turns it back to
-the front first.
+the front first. To people there it turns between 45 deg right (`WAIST_RIGHT_DEG`) and 30 deg left
+(`WAIST_LEFT_DEG`) of the front, the head covers the rest, and about 2 s after the last wave (`HOME_HOLD_S`) it goes back
+to the 29 deg.
 
 **Leaving** (owner, 2026-12-09): someone who was 0.9 m inside and reaches the door line (0.1 m, `DOOR_LEAVE_M`) within
 the door is leaving, whether they look back or not: a short goodbye aloud at once ("Goodbye, see you again!" /

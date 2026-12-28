@@ -73,10 +73,10 @@ WAIST_MIN_DEG = 10.0         # deg; a person nearer the front than this: only th
 WAIST_MAX_DEG = 30.0         # deg from the front the waist turns to a waving person at most, the head covers the rest
                              # (owner: it faces the front, a little toward them is fine); estimate. Off the charger
                              # only: resting toward the door it turns from that rest to WAIST_LEFT_DEG (_waist_span)
-WAIST_LEFT_DEG = 15.0        # deg from the front the waist turns left to people at most when it rests toward the door
-                             # (owner, 2026-12-21, new office: turned there by hand with the hand up, further left the
-                             # hand reaches the wall; the head covers the rest; old office 120); every turn still
-                             # checked by fetch._waist_to
+WAIST_LEFT_DEG = 30.0        # deg from the front the waist turns left to people at most when it rests toward the door,
+WAIST_RIGHT_DEG = -45.0      # ... and right (owner, 2026-12-28: past the rest too, then straight back to it). At the
+                             # charger's new place the lidar shows the arm's sweep clear from -50 to +45, not at -60; the
+                             # head covers the rest; every turn still checked by fetch._waist_to
 WAIST_FOLLOW_DEG = 20.0      # deg the waving person may move off the waist's front before it turns to them again ...
 FOLLOW_EVERY_S = 3.0         # ... at most this often (between swings)
 WAIST_PARTS = (1.0, 0.75, 0.5, 0.25)   # a blocked waist turn is tried again this much of the way (beside a wall)
@@ -112,8 +112,8 @@ DOOR_AIM = (0.97, 1.75)      # m (right, ahead) the head aims at on the charger 
                              # (owner, 2026-12-28). None: DOOR's middle
 DOOR_REST_DEG = -29.0        # deg from the front (+ left, fetch._waist_turn) the waist rests at on the charger, toward
                              # the door: the owner turned it there (the charger's new place, 2026-12-28; before -47,
-                             # old office -60.8). The right-hand limit of every waist turn to people
-                             # there. Every drive turns it back to the front first
+                             # old office -60.8). To people there it turns between
+                             # WAIST_RIGHT_DEG and WAIST_LEFT_DEG, then back to it. Every drive turns it back to the front first
 DOOR_PITCH_DEG = -5.0        # deg the head's pitch at the door rest (owner, 2026-12-21: its lowest); None: at the face
                              # of someone in the door (FACE_H_M)
 DOOR_OUT_M = 0.6             # m inside the door line at most where someone coming in is first seen (the doorway;
@@ -329,13 +329,12 @@ def door_waist():
 
 
 def _waist_span():
-    """(right, left) limits (deg from the front, + left) of a waist turn to people: from the rest toward the door (the
-    right-hand limit, owner 2026-12-17) to WAIST_LEFT_DEG when it rests there, else within WAIST_MAX_DEG of the
-    front."""
+    """(right, left) limits (deg from the front, + left) of a waist turn to people: from WAIST_RIGHT_DEG (never short of
+    the rest) to WAIST_LEFT_DEG when it rests toward the door, else within WAIST_MAX_DEG of the front."""
     rest = _rest()
     if abs(rest) < 1.0:
         return -WAIST_MAX_DEG, WAIST_MAX_DEG
-    return rest, max(rest, WAIST_LEFT_DEG)
+    return min(rest, WAIST_RIGHT_DEG), max(rest, WAIST_LEFT_DEG)
 
 
 def _hold_s():
@@ -1174,7 +1173,7 @@ def _settle():
 
 def _face(bearing):
     """Waist turned to the person (they face each other), the head staying on them; only the head when they are
-    nearly in front. The waist stays within _waist_span (on the charger never right of its rest toward the door); a turn
+    nearly in front. The waist stays within _waist_span (on the charger WAIST_RIGHT_DEG to WAIST_LEFT_DEG); a turn
     whose sweep is not clear is tried part of the way (WAIST_PARTS); the head covers the rest."""
     from tasks import fetch
     fetch._stop.clear()                  # no task runs: an old stop must not end this turn
