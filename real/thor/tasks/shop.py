@@ -210,6 +210,7 @@ STAND_BACK_M = 0.18          # the base stands this far back from where the gras
                              # at the store marker), the hand up; the arm goes down to shop_look there and closes in
 STAND_TRIES = 3              # torso looks and drives to stand for the product at most
 STAND_POS_M = 0.015          # nearer than this: no drive
+STAND_SIDE_OK_M = 0.03       # this near to a side (and facing within ALIGN_DEG): no turn, the hand centres it
 STAND_DEG = 2.0              # a turn smaller than this: none
 STAND_RUN_M = 0.35           # a goal to a side less than this far ahead: the base backs first (small turns)
 STAND_BACK_MAX_M = 0.4       # ... at most this far
@@ -381,15 +382,19 @@ def stand_pose(g_mm, d, pose, yaw, t, taught, back_m=0.0):
     return float(p[0] - back_m * math.cos(th)), float(p[1] - back_m * math.sin(th)), th
 
 
-def drive_plan(pose, goal, run_m):
+def drive_plan(pose, goal, run_m, side_ok_m=0.0):
     """[("back", m), ("turn", deg), ("straight", m), ("turn", deg)] that bring the base from `pose` to `goal` (x, y,
     theta): straight back first when the goal is less than `run_m` ahead and to a side (the turns stay small near
-    the shelf), then a turn, a straight drive and the last turn. Steps too small to drive are left out."""
+    the shelf), then a turn, a straight drive and the last turn. Steps too small to drive are left out. A goal at
+    most `side_ok_m` to a side and facing within ALIGN_DEG: straight ahead or back only (the hand's centring takes
+    the rest, owner 12-24: it turned 26 deg for 1.5 cm)."""
     steps = []
     x, y, th = pose
     u = np.array([math.cos(th), math.sin(th)])
     v = np.array(goal[:2]) - [x, y]
     along, side = float(v @ u), float(u[0] * v[1] - u[1] * v[0])
+    if abs(side) <= side_ok_m and abs(math.degrees(_wrap(goal[2] - th))) < ALIGN_DEG:
+        return [("straight", along)] if abs(along) > STAND_POS_M else []
     if abs(side) > STAND_POS_M and along < run_m:
         b = min(run_m - along, STAND_BACK_MAX_M)
         steps.append(("back", b))
@@ -434,7 +439,7 @@ def _stand_for(product, en):
         g = shop_pick.grasp_point(dict(hit, id=product), shelf)
         pose = agv.pose()
         goal = stand_pose(g, shelf["dir"], pose, fetch.arm_yaw(), fetch.arm_xy(), taught, STAND_BACK_M)
-        steps = drive_plan(pose, goal, STAND_RUN_M)
+        steps = drive_plan(pose, goal, STAND_RUN_M, STAND_SIDE_OK_M)
         fetch.log(f"torso camera: the {en} at {[round(float(v)) for v in g[:2]]} mm; standing for it at "
                   f"({goal[0]:.3f}, {goal[1]:.3f}, {math.degrees(goal[2]):.1f} deg): "
                   + (", ".join(f"{k} {v:+.2f}" for k, v in steps) or "here already"))
@@ -448,7 +453,7 @@ def _stand_for(product, en):
                     raise fetch.FetchError(f"I can't turn to reach the {en}.", "상품 쪽으로 돌 수 없어요.")
             elif k == "back":
                 fetch._straight_clear(-v)
-                steps = drive_plan(agv.pose(), goal, -math.inf)          # no second back
+                steps = drive_plan(agv.pose(), goal, -math.inf, STAND_SIDE_OK_M)   # no second back
             else:
                 fetch._straight_clear(v)
                 last = math.degrees(_wrap(goal[2] - agv.pose()[2]))

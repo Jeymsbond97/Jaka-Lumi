@@ -323,4 +323,8 @@ side = at_sweet + [120.0, 0.0, 0.0]
 g = shop.stand_pose(side, T["dir"], P0, -95.5, np.array([0.074, -0.085]), T, 0.18)
 plan = shop.drive_plan(P0, g, 0.35)
 assert plan[0][0] == "back" and all(abs(v) < 30 for k, v in plan if k == "turn"), plan
+# 2 cm to the side (12-24): no turn, only straight; the hand's centring takes the rest
+near = shop.stand_pose(at_sweet + [20.0, 0.0, 0.0], T["dir"], P0, -95.5, np.array([0.074, -0.085]), T, 0.18)
+assert all(k == "straight" for k, v in shop.drive_plan(P0, near, 0.35, 0.03)), shop.drive_plan(P0, near, 0.35, 0.03)
+assert any(k == "turn" for k, v in shop.drive_plan(P0, near, 0.35)), "without the tolerance it turns"
 print("all shop checks passed")
