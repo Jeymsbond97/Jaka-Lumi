@@ -178,9 +178,8 @@ def read_state(arm_ok=True, look_held=False):
                 near = [n for n, p in motion.poses().items() if not n.startswith("wave")
                         and max(abs(a - b) for a, b in zip(motion.nearest(p, j), j)) <= POSE_DEG]
                 st["arm"] = near[0] if near else "between"
-            ai = (d.get("tio_ain") or [None])[0]
-            if ai is not None:
-                st["gripper"] = "closed" if ai > gripper.CLOSED_AI else "open"
+            if d.get("tio_ain") and d.get("tio_dout"):
+                st["gripper"] = "closed" if gripper.is_closed(d) else "open"
         except Exception:
             pass
     else:
