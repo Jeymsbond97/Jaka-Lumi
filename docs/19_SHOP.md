@@ -54,8 +54,10 @@ Only the camera is read; nothing moves. Products not named keep what they had.
 
 An order needs Patrol on (it drives), the product taught and both markers on the map; it does not start while
 another task runs or the hand holds something. It runs in the fetch runner: STOP and pause end or hold it like any
-task. `GET /shop/state` gives `{"product", "step", "state", "reason", "since"}`; state is running, stopped, failed,
-done or idle, and reason is the spoken reason of a failure.
+task. `GET /shop/state` gives `{"product", "step", "state", "reason", "since"}`; state is running, paused, stopped,
+failed, done or idle, and reason is the spoken reason of a failure. The kiosk pauses (`POST /tasks/pause`), goes on
+(`POST /tasks/resume`) and stops (`POST /tasks/stop`) a running order: a pause holds the order where it is (an arm
+move already started finishes first, a turn or drive goes on from where it stopped).
 
 ## Settings (`data/shop.json`)
 
@@ -99,14 +101,24 @@ The counter marker (`table` in data/shop.json) only brings Lumi near the table: 
 cameras every time (`fetch.far_table`), so it may have been moved a little or its height changed. Holding the product,
 fetch's put down takes over: the base steps closer or turns until a free spot of the table is in reach, and the
 product goes down at the height just seen, away from what stands on the table. With picking off the table is only
-looked for, and where it was seen is logged.
+looked for, and where it was seen is logged. The head faces ahead before the table is looked for, and up to
+`TABLE_TRIES` (3) looks prefer the torso camera's table: a head turned aside once found another table.
 
 ## Coming close and room for the fingers
+
+Standing for the product (`_stand_for`, with picking on and a grasp taught): at the store marker the torso camera
+finds the product wherever it stands on the shelf, and the base drives to where the product comes to the arm's
+sweet spot (`sweet_spot`: the taught grasp point `SWEET_SIDE_MM` 100 mm to the arm's right and `SWEET_DEPTH_MM`
+50 mm further in, where every joint keeps room), `STAND_BACK_M` back from it: straight back first when the goal is
+near and to a side (the turns stay small near the shelf), a turn, a straight drive and the last turn. Every step is
+planned again from where the base really is, so a drive cut short by an obstacle does not push the rest at the
+shelf. The torso camera then looks again, at most `STAND_TRIES` (3) times.
 
 From the store marker the products are out of the arm's reach (about 30 cm too far). After the product is found the
 arm goes to its drive pose and the base steps closer with fetch's approach (`fetch._go_to`: a turn and a short
 straight drive checked against the map, navigation round when the way is blocked) until the product is within 60 mm
-of the pick zone. After every step the product is found again: the torso camera's thing where it was on the map, else
+of the pick zone. The step chosen is the one that brings the product nearest the sweet spot, not just
+into reach. When the hand camera finds nothing it looks once more before the earlier place is used. After every step the product is found again: the torso camera's thing where it was on the map, else
 a new look with both cameras. Before the pick, the free room on both sides of it along the shelf is measured; with
 picking on, a neighbour nearer than 20 mm to either side stops the order (the fingers would touch it). The taught lip
 is found again by its height only, since the base stands elsewhere at every look.
@@ -144,7 +156,10 @@ hand reaches a narrow band) and the hand come down for a new look.
    `TIP_BEYOND_GRASP_MM` (60 mm, an estimate until measured) past the grasp point: the owner held the product in
    the fingers' middle.
 2. The hand camera centres it: the product's column against where the grasp point is seen, up to 3 small moves
-   sideways, until it is within 2 mm.
+   sideways, until it is within 2 mm (at most `CENTRE_MAX_MM` 40 mm, `CENTRE_SEEN_MAX_MM` 100 mm when the column's
+   colours were checked). The column is the part whose colours match the ordered product and not the others (the
+   pale grey wall and the shelf posts are left out), so the hand never centres on a neighbour. A failed centring
+   saves `logs/shop_centre.jpg`.
 3. Straight in at 20 mm/s, close.
 4. Straight up `LIFT_CLEAR_MM` (60 mm), over the 50 mm lip.
 5. Straight back, without turning, rising or moving sideways, until the fingertips are 50 mm in front of the lip
@@ -152,7 +167,9 @@ hand reaches a narrow band) and the hand come down for a new look.
 6. The base backs slowly (5 cm/s, straight, no turn) to where it stood at the store marker, the hand still low in
    front of the shelf (owner 12-23).
 7. One slow joint move to `shop_carry`. The torso camera then checks that the product left the shelf: the new
-   gripper tells nothing about its fingers (`robot/gripper.py` `FITTED` false).
+   gripper tells nothing about its fingers (`robot/gripper.py` `FITTED` false). Only a thing at the grasp point
+   counts as still there (`still_there`: within `SAME_MM` sideways and its front before the grasp point), so the next
+   carton of the row is not taken for a missed pick; a miss never opens the hand.
 
 Every move is checked before the first one starts (reach, joint jumps, the head, and with the product held its lean,
 at most 25 degrees: the cup checks of `arm_route` use a cup's axis). A refusal before the hand goes in brings the arm
