@@ -437,14 +437,8 @@ def go(body: GoBody):
         send_to_assistant("go", marker=body.marker)
         return {"ok": True, "marker": body.marker, "by": "assistant"}
     held_to_look()
-    part(fetch_head_ahead)
-    if home_hand.is_home(body.marker):           # home: the hand up first (tasks/home_hand.py), in the route runner
-        _route.start([body.marker], 0.0)
-        return {"ok": True, "marker": body.marker}
-    ok, msg = agv.go(body.marker)
-    if not ok:
-        raise HTTPException(502, f"AGV refused: {msg}")
-    return {"ok": True, "marker": body.marker}
+    _route.start([body.marker], 0.0)             # the waist to the front and the head ahead first, then the drive
+    return {"ok": True, "marker": body.marker}   # (owner 12-24: it drove from home with both still at the door)
 
 
 # ---------- several markers in a row ----------
@@ -456,8 +450,33 @@ class RouteBody(BaseModel):
     rounds: int = Field(0, ge=0, le=99, description="with loop: this many times there and back, 0 = until stopped")
 
 
+ARRIVE_TOL_M = 0.15          # the base "finished" further than this from the marker: sent once more (12-24: 0.78 m short)
+
+
+def drive_front():
+    """Before a drive the API starts: the waist to the front (the arm sticks out sideways else) and the head ahead.
+    None, or why it can't."""
+    from tasks import fetch
+    try:
+        fetch._waist_front()
+    except Exception as e:
+        return f"the waist can't turn to the front: {e}"
+    part(fetch_head_ahead)
+    return None
+
+
+def _far_from(m):
+    """m from the base to marker `m`, None when it can't be read."""
+    try:
+        xy, p = agv.marker_xy(m), agv.pose()
+        return None if xy is None else math.hypot(xy[0] - p[0], xy[1] - p[1])
+    except Exception:
+        return None
+
+
 class RouteRunner:
-    """Drives marker after marker when the assistant is not running (it does this itself when it runs)."""
+    """Drives marker after marker when the assistant is not running (it does this itself when it runs): the waist
+    to the front and the head ahead first; a marker the base "reached" ARRIVE_TOL_M short of is sent once more."""
 
     def __init__(self):
         self.thread, self.stop_flag, self.state = None, threading.Event(), {}
@@ -473,6 +492,10 @@ class RouteRunner:
         self.stop_flag.set()
 
     def _run(self, markers, pause, stop):
+        why = drive_front()
+        if why:
+            self.state["status"] = why
+            return
         for i, m in enumerate(markers):
             if stop.is_set():
                 break
@@ -488,16 +511,22 @@ class RouteRunner:
                     self.state["status"] = f"{m}: {ms}"
                     return
                 continue
-            ok, msg = agv.go(m)
-            if not ok:
-                self.state["status"] = f"{m}: AGV refused ({msg})"
-                return
-            time.sleep(1.0)
-            while not stop.is_set():
-                ms = (part(agv.status) or {}).get("move_status")
-                if ms != "running":
+            for again in (False, True):
+                ok, msg = agv.go(m)
+                if not ok:
+                    self.state["status"] = f"{m}: AGV refused ({msg})"
+                    return
+                time.sleep(1.0)
+                while not stop.is_set():
+                    ms = (part(agv.status) or {}).get("move_status")
+                    if ms != "running":
+                        break
+                    time.sleep(0.5)
+                far = _far_from(m) if ms == "succeeded" and not stop.is_set() else None
+                if again or far is None or far <= ARRIVE_TOL_M:
                     break
-                time.sleep(0.5)
+                print(f"{time.strftime('%H:%M:%S')} drive to {m}: finished {far:.2f} m short, sent once more",
+                      flush=True)
             if stop.is_set():
                 break
             if ms != "succeeded":
