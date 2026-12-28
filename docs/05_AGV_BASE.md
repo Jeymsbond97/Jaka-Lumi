@@ -323,9 +323,9 @@ Marker names: letters, digits, `_` and `-`, at most 50 (`MARKER_NAME`).
 
 **The lidar.** The base runs rosbridge on `ws://192.168.10.10:9090` (its own web pages use it). `robot/rosbridge.py` is a
 small WebSocket client of our own (no extra package) that reads one message of a topic. `/scan` (frame `front_laser`)
-has 683 rays over ±120°, 0.05 to 30 m; `/map/scan` keeps every second ray and moves them by `LASER_X` 0.126 m (the
-lidar sits ahead of the centre, URDF `Radar_Link`). `/tf_static` did not answer through rosbridge, so the offset is
-taken from the URDF.
+has 683 rays over ±120°, 0.05 to 30 m; `/map/scan` keeps every second ray and moves them by `LASER_X` 0.176 m (the
+lidar sits ahead of the centre: the base's own rosparam `/base_link_tfto_front_laser`; the URDF's `Radar_Link` says
+0.126, which is 5 cm off).
 
 **Position correction in the app** works like §2.4: POSITION ▾ → *Tap or drag on the map*. The scan is drawn once a
 second in red at the pose the base believes and in purple at the new pose; arrows move the new pose 5 cm, turns 2°;

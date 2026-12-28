@@ -1332,7 +1332,8 @@ def map_position(body: PointBody):
     return {"ok": True, "reply": r}
 
 
-LASER_X = 0.126   # m the 2D lidar sits ahead of the base's centre (URDF Radar_Link, docs/01_HARDWARE.md)
+LASER_X = 0.176   # m the 2D lidar sits ahead of the base's centre: the base's own transform (rosparam
+                  # /base_link_tfto_front_laser, 2026-12-28; the URDF's 0.126 put every position set by the scan 5 cm off)
 
 
 def scan_points(scan, every=2, laser_x=LASER_X):
