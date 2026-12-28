@@ -13,7 +13,7 @@ from manipulation import arm_route, wave
 from robot import head, motion
 from tasks import fetch, wave_greet as g
 # these checks were written in the old office (2026-12-17): its door, whatever door tasks/wave_greet.py holds now
-g.DOOR, g.DOOR_AIM = ((3.10, 1.72), (2.80, -0.18)), (2.61, 0.94)
+g.DOOR, g.DOOR_AIM, g.DOOR_REST_DEG = ((3.10, 1.72), (2.80, -0.18)), (2.61, 0.94), -60.8
 g.DOOR_PITCH_DEG, g.WAIST_LEFT_DEG = None, 120.0
 from tasks import greetings
 
@@ -1084,8 +1084,8 @@ done.clear()
 # the head rests toward the door on the charger (owner, 2026-12-11): its yaw at the door's middle (+ left), its pitch at
 # the faces there; after a hello at the door it goes straight back there once the hello and its swings end (owner,
 # 2026-12-11: never linger on them, they pass Lumi's side or go behind it); after a waver, with the waist; switched off, with the waist. DOOR None or off the charger: as before
-real_door0, real_aim0 = g.DOOR, g.DOOR_AIM   # these checks on the 2026-12-09 door
-g.DOOR, g.DOOR_AIM = ((0.84, 3.63), (1.94, 1.61)), None   # and a rest toward its middle (the
+real_door0, real_rest_deg0, real_aim0 = g.DOOR, g.DOOR_REST_DEG, g.DOOR_AIM   # these checks on the 2026-12-09 door
+g.DOOR, g.DOOR_REST_DEG, g.DOOR_AIM = ((0.84, 3.63), (1.94, 1.61)), -27.9, None   # and a rest toward its middle (the
 # charger's old place); the real one below
 assert g.door_head() == (-27.9, 4.2), g.door_head()
 assert g.door_head(10.0) == (-37.9, 4.2)            # the waist 10 deg left: the head that much more to the right
@@ -1176,10 +1176,10 @@ switch["on"] = True
 g.lower(0.0)                                        # a drive follows: the head ahead, not to the door
 assert "head -28" not in done[2:], done
 
-# with Welcome on the charger the waist rested toward the door too (start's rest, within WAIST_MAX_DEG), so
+# with Welcome on the charger the waist rests toward the door too (start's rest: door_waist, within WAIST_MAX_DEG), so
 # the torso camera faces it; the head then aims from there. After a waver, back there after HOLD_S; a refused rest
 # turn (the arm's sweep, fetch._waist_to) leaves the head to aim at the door alone
-REST_THEN = -27.9                                   # a turned rest (none on the charger since 2026-12-28)
+assert g.door_waist() == -27.9
 waist = {"at": 0.0, "refuse": False}
 real_wto, real_wturn, real_rest = fetch._waist_to, fetch._waist_turn, g._rest
 
@@ -1192,7 +1192,7 @@ def waist_to(rel, in_place=False, look=None):
     return True
 
 
-fetch._waist_to, fetch._waist_turn, g._rest = waist_to, (lambda: waist["at"]), (lambda: REST_THEN)
+fetch._waist_to, fetch._waist_turn, g._rest = waist_to, (lambda: waist["at"]), g.door_waist
 fresh()
 waver["w"] = W(30.0)
 run(9500.0, 9500.0)
@@ -1294,14 +1294,16 @@ g._door_events.clear()
 arm["at"] = "look"
 fresh()
 g._st.update(up=False, held=False, head_out=0.0)
-g.DOOR, g.DOOR_AIM = real_door0, real_aim0
+g.DOOR, g.DOOR_REST_DEG, g.DOOR_AIM = real_door0, real_rest_deg0, real_aim0
 
-# on the charger the base faces the door (owner, 2026-12-28): the waist rests at the front and turns to people within
-# WAIST_MAX_DEG of it, to the left WAIST_LEFT_DEG at most. After a waver it goes straight back (HOME_HOLD_S, not HOLD_S)
-g.DOOR_AIM, g.WAIST_LEFT_DEG = (0.0, 2.0), 15.0
-assert g.door_head()[0] == 0.0, g.door_head()
+# the charger moved (2026-12-17): the waist rests where the owner turned it, toward the door (DOOR_REST_DEG), the head
+# the rest of the way to its middle. That rest is the right-hand limit of every turn to people there; to the left the
+# waist turns as far as they need (WAIST_LEFT_DEG); off the charger within WAIST_MAX_DEG of the front as before. After
+# a waver it goes straight back (HOME_HOLD_S, not HOLD_S)
+assert g.door_waist() == g.DOOR_REST_DEG == -60.8 and abs(g.door_bearing() - g.DOOR_REST_DEG) < 12.0
+assert g.door_head(g.DOOR_REST_DEG) == (-9.4, 4.5), g.door_head(g.DOOR_REST_DEG)
 real_rest4, real_wto4, real_wturn4 = g._rest, fetch._waist_to, fetch._waist_turn
-waist = {"at": 0.0}
+waist = {"at": -60.8}
 
 
 def waist_to4(rel, in_place=False, look=None):
@@ -1310,43 +1312,43 @@ def waist_to4(rel, in_place=False, look=None):
     return True
 
 
-fetch._waist_to, fetch._waist_turn, g._rest = waist_to4, (lambda: waist["at"]), (lambda: 0.0)
-real_dock4, g._at_dock = g._at_dock, (lambda: True)
-assert g._waist_span() == (-g.WAIST_MAX_DEG, g.WAIST_LEFT_DEG) and g._hold_s() == g.HOME_HOLD_S < g.HOLD_S
-for start, bearing, want in ((-30.0, -30.0, ["head -30"]),             # at the right limit: the head only
-                             (0.0, -45.0, ["waist -30.0 look -45.0"]),     # the limit, the head on
-                             (0.0, 50.0, ["waist +15.0 look 50.0"]),       # up to WAIST_LEFT_DEG
-                             (0.0, -20.0, ["waist -20.0 look -20.0"])):    # as far as they need
+fetch._waist_to, fetch._waist_turn, g._rest = waist_to4, (lambda: waist["at"]), g.door_waist
+assert g._waist_span() == (-60.8, g.WAIST_LEFT_DEG) and g._hold_s() == g.HOME_HOLD_S < g.HOLD_S
+for start, bearing, want in ((-60.8, -30.0, ["head -30"]),             # right of the rest: the head only
+                             (-40.0, -45.0, ["waist -60.8 look -45.0"]),   # back to the rest at most, the head on
+                             (-60.8, 50.0, ["waist -10.8 look 50.0"]),     # left: as far as they need
+                             (100.0, 60.0, ["waist +120.0 look 60.0"])):   # up to WAIST_LEFT_DEG
     done.clear()
     waist["at"] = start
     g._face(bearing)
     assert done == want, (start, bearing, done)
     assert g._waist_span()[0] <= waist["at"] <= g._waist_span()[1]
-g._at_dock = lambda: False                           # off the charger: the front, +-WAIST_MAX_DEG, HOLD_S
+g._rest = lambda: 0.0                                # off the charger: the front, +-WAIST_MAX_DEG, HOLD_S
 assert g._waist_span() == (-g.WAIST_MAX_DEG, g.WAIST_MAX_DEG) and g._hold_s() == g.HOLD_S
 waist["at"] = 0.0
 done.clear()
 g._face(-50.0)
 assert done == ["waist -30.0 look -50.0"], done
-g._at_dock = lambda: True                            # a waver at home: straight back to the front after HOME_HOLD_S
+g._rest = g.door_waist                               # a waver at home: straight back to the door rest after HOME_HOLD_S
+real_dock4, g._at_dock = g._at_dock, (lambda: True)
 fresh()
-waist["at"] = 0.0
-waver["w"] = W(-25.0)
+waist["at"] = -60.8
+waver["w"] = W(40.0)
 run(9800.0, 9800.0)
-assert "waist -25.0 look -25.0" in done and waist["at"] == -25.0, done
+assert "waist -20.8 look 40.0" in done and waist["at"] == -20.8, done
 waver["w"] = None
 done.clear()
 run(9800.5, 9800.0 + g.HOME_HOLD_S - 0.5)
 assert not any(d.startswith("waist") for d in done), done   # not before HOME_HOLD_S
 run(9800.0 + g.HOME_HOLD_S + 0.5, 9800.0 + g.HOME_HOLD_S + 0.5)
 moved = [d for d in done if d != "swing"]           # (the swings go on WAVE_GAP_S after the last wave)
-assert moved[0] == "waist +0.0 look None" and waist["at"] == 0.0 and done[-1] == "head +0", done
+assert moved[0] == "waist -60.8 look None" and waist["at"] == -60.8 and done[-1] == "head -9", done
 
 # someone waving from the side at home goes on waving (live, 2026-12-17): the body stays on them past HOME_HOLD_S,
 # also while the cameras need a moment after the turn (a slow turn: it took 2.5 s), with a different line each time;
-# when they stop it goes back to the front HOME_HOLD_S later
+# when they stop it goes back to the door rest HOME_HOLD_S later
 fresh()
-waist["at"] = 0.0
+waist["at"] = -60.8
 said_fake = g._say
 g._say = lambda lines, lang, always=False, bearing=None: said.append(g._pick(lines)[lang]) or True
 
@@ -1357,26 +1359,26 @@ def slow_waist_to(rel, in_place=False, look=None):
 
 
 fetch._waist_to = slow_waist_to
-waver["w"] = W(-25.0)
+waver["w"] = W(40.0)
 run(9900.0, 9900.0)                                 # the greeting and the turn (2.5 s)
-assert "waist -25.0 look -25.0" in done, done
+assert "waist -20.8 look 40.0" in done, done
 fetch._waist_to = waist_to4
 waver["w"] = None                                   # the cameras see no wave yet after the turn
 run(9900.0 + 2.5 + 0.5, 9900.0 + 2.5 + g.HOME_HOLD_S - 0.5)
-assert "waist +0.0 look None" not in done, done
+assert "waist -60.8 look None" not in done, done
 t = 9904.5
 while t < 9940.0:                                   # waving on in front of it now, seen with gaps under HOME_HOLD_S
     waver["w"] = W(5.0) if t % 1.5 < 0.5 else None
     g._tick(t)
     t += 0.5
-assert "waist +0.0 look None" not in done and waist["at"] == -25.0, done   # still turned to them
+assert "waist -60.8 look None" not in done and waist["at"] == -20.8, done   # still turned to them
 assert len(said) >= 3 and all(a != b for a, b in zip(said, said[1:])), said  # replies, never the same twice running
 last = max(x for x in [9904.5 + 0.5 * i for i in range(80)] if x < 9940.0 and x % 1.5 < 0.5)
 waver["w"] = None
 run(9940.0, last + g.HOME_HOLD_S)
-assert "waist +0.0 look None" not in done, done   # not before HOME_HOLD_S after the last wave
+assert "waist -60.8 look None" not in done, done   # not before HOME_HOLD_S after the last wave
 run(last + g.HOME_HOLD_S + 0.5, last + g.HOME_HOLD_S + 0.5)
-assert "waist +0.0 look None" in done and waist["at"] == 0.0, done
+assert "waist -60.8 look None" in done and waist["at"] == -60.8, done
 for _ in range(50):                                 # the line picker: never the same line twice in a row
     a, b = g._pick(g.wave_lines.GENTLE_A), g._pick(g.wave_lines.GENTLE_A)
     assert a != b

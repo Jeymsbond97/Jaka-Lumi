@@ -15,7 +15,7 @@ from tasks import door_lines as dl
 from tasks import greetings
 from tasks import wave_greet as g
 
-WAIST_THEN = -47.0   # deg the waist was turned to the door then (gone since 2026-12-28)
+WAIST_THEN = -47.0   # deg the waist rested at when this was recorded (another place since 2026-12-28)
 A, B = [1.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 1.0]   # clothes signatures (vision/reid.py) of two people
 
 

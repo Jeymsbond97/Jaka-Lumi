@@ -23,8 +23,9 @@ visit greeting is a hello, thanks for the visit, who Lumi is and a wish, for exa
 (`tasks/greetings.py`). The app's WAVE and HELLO buttons say the same greeting. Staff Lumi recognises get a short line
 instead. People walking past inside or seen outside through the glass get none, and people behind
 the glass are not waved at as new people. The door's place is measured from the charger: measure it again when the
-charger or the way Lumi stands on it changes. The base faces the door there, so the waist and the head stay at the front
-(owner, 2026-12-28).
+charger or the way Lumi stands on it changes. On the charger the waist rests 29 deg to the right, toward the door, with the
+head straight on the body (`DOOR_REST_DEG`, owner 2026-12-28), with the assistant on or off; every drive turns it back to
+the front first.
 
 **Leaving** (owner, 2026-12-09): someone who was 0.9 m inside and reaches the door line (0.1 m, `DOOR_LEAVE_M`) within
 the door is leaving, whether they look back or not: a short goodbye aloud at once ("Goodbye, see you again!" /

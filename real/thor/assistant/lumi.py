@@ -326,9 +326,11 @@ def on_charger():
 
 
 def home_waist():
-    """The waist's rest on the charger (deg from the front, + left): the front. The base itself faces the door there
-    (owner, 2026-12-28); before, the waist turned to the door on arriving."""
-    return HOME_WAIST_DEG
+    """The waist's rest on the charger (deg from the front, + left): toward the door when it is known
+    (wave_greet.door_waist: the torso camera faces it too, owner 2026-12-11; with Welcome off too, owner 2026-12-17:
+    "it must stand like this"), else HOME_WAIST_DEG. Drives start at the front (waist_home)."""
+    door = wave_greet.door_waist()
+    return HOME_WAIST_DEG if door is None else door
 
 
 def waist_home_rest(why, slow=False):
@@ -365,9 +367,14 @@ def waist_home_rest(why, slow=False):
                     log(f"  arm stays ({why}): Wave is off")
             rest = home_waist()
             turned = fetch._waist_to(rest, in_place=True, **({"vel": fetch.WAIST_SLOW_VEL} if slow else {}))
+            door = wave_greet.door_head(wave_greet.waist_now()) if rest != HOME_WAIST_DEG else None
+            if door is not None:                      # the head toward the door from where the waist is now (a
+                safe(head.turn, *door)                # refused turn: the head aims alone)
             if turned:
                 log(f"  waist to its rest at home, {rest:+.0f} deg ({why})")
                 return True
+            if door is not None:
+                log(f"  the waist's rest turn toward the door was refused ({why}): the head aims at the door alone")
         except Exception as e:
             log(f"  arm and waist stay ({why}): {e!r}")
     return False
@@ -676,8 +683,8 @@ COME_TIMEOUT = 60.0                # s
 MAX_MOVE_M = 3.0                   # m; "move forward N metres" is limited to this
 REACH_COME_M = 1.5                 # m; a person further than this is driven to first (come_to, COME_STOP), the hand is
                                    # never held out from afar (owner, 2026-10-28)
-HOME_WAIST_DEG = 0.0               # deg (+ left) from the front the waist rests at on the charger (home_waist;
-                                   # the base faces the door there, owner 2026-12-28); every drive
+HOME_WAIST_DEG = 0.0               # deg (+ left) from the front the waist rests at on the charger without a door
+                                   # (wave_greet.DOOR None; with it: wave_greet.DOOR_REST_DEG, home_waist); every drive
                                    # turns it back to the front first
 IDLE_AFTER_S = 15.0                # s without a word to Lumi on the charger before the wave greeting waves now and then
                                    # (tasks/wave_greet.py IDLE_WAVE_EVERY_S; estimate)
@@ -1672,9 +1679,9 @@ class Lumi:
             self.look_toward(angle)
             return 0.0
         w = waist_turned()
-        right, left = -LOOK_WAIST_MAX, LOOK_WAIST_MAX      # on the charger as for a waver: WAIST_MAX_DEG to
-        if on_charger():                                   # the right, WAIST_LEFT_DEG to the left (the wall, owner
-            right = max(right, -wave_greet.WAIST_MAX_DEG)  # 2026-12-21): the head looks on
+        right, left = -LOOK_WAIST_MAX, LOOK_WAIST_MAX      # on the charger never right of the door rest (owner,
+        if on_charger() and wave_greet.door_waist() is not None:   # 2026-12-17) nor left of WAIST_LEFT_DEG (the
+            right = max(right, home_waist())                     # wall, owner 2026-12-21): the head looks on
             left = min(left, wave_greet.WAIST_LEFT_DEG)
         want = max(right, min(left, w + angle))
         log(f"  look me: {angle:+.0f} deg is past the head: waist to {want:+.0f} deg")

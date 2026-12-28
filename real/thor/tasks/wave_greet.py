@@ -71,9 +71,9 @@ GENTLE_EVERY_S = 8.0         # ... and between them (owner, 2026-12-17: one per 
 GENTLE_QUIET_S = 3.0         # ... and at least this long after Lumi's last line ended
 WAIST_MIN_DEG = 10.0         # deg; a person nearer the front than this: only the head turns
 WAIST_MAX_DEG = 30.0         # deg from the front the waist turns to a waving person at most, the head covers the rest
-                             # (owner: it faces the front, a little toward them is fine); estimate. On the charger
-                             # to the left only WAIST_LEFT_DEG (_waist_span)
-WAIST_LEFT_DEG = 15.0        # deg from the front the waist turns left to people at most on the charger
+                             # (owner: it faces the front, a little toward them is fine); estimate. Off the charger
+                             # only: resting toward the door it turns from that rest to WAIST_LEFT_DEG (_waist_span)
+WAIST_LEFT_DEG = 15.0        # deg from the front the waist turns left to people at most when it rests toward the door
                              # (owner, 2026-12-21, new office: turned there by hand with the hand up, further left the
                              # hand reaches the wall; the head covers the rest; old office 120); every turn still
                              # checked by fetch._waist_to
@@ -103,13 +103,17 @@ KEEP_ALIVE = False           # keep alive on or off, on the way and at home (own
 DOOR = ((1.61, 2.42), (2.85, 2.39))  # m (right, ahead) from the base on its charger: the two ends of the glass door
                              # Lumi faces there, new office (map new_office_mullue, 2026-12-21): the map's line "door"
                              # (owner: the way in) from the home marker (-0.043, -0.064, 0.020 rad). Old office
-                             # 2026-12-17: ((3.10, 1.72), (2.80, -0.18)). Measure again when the charger moves: it
-                             # did (owner, 2026-12-28) and this is still the place before that.
+                             # 2026-12-17: ((3.10, 1.72), (2.80, -0.18)). Measure again when the charger moves, with
+                             # DOOR_REST_DEG: it did (2026-12-28), this is still the place before that.
                              # None: no door, nobody is greeted by voice and people behind the glass are waved at like
                              # the others
-DOOR_AIM = (0.0, 2.0)        # m (right, ahead) the head aims at on the charger (door_head, door_bearing): straight
-                             # ahead, the base itself faces the door there (owner, 2026-12-28; the waist no longer turns
-                             # to it). None: DOOR's middle
+DOOR_AIM = (0.97, 1.75)      # m (right, ahead) the head aims at on the charger (door_head, door_bearing): 2 m along
+                             # DOOR_REST_DEG, so that the head is straight on the body (yaw 0) with the waist at its rest
+                             # (owner, 2026-12-28). None: DOOR's middle
+DOOR_REST_DEG = -29.0        # deg from the front (+ left, fetch._waist_turn) the waist rests at on the charger, toward
+                             # the door: the owner turned it there (the charger's new place, 2026-12-28; before -47,
+                             # old office -60.8). The right-hand limit of every waist turn to people
+                             # there. Every drive turns it back to the front first
 DOOR_PITCH_DEG = -5.0        # deg the head's pitch at the door rest (owner, 2026-12-21: its lowest); None: at the face
                              # of someone in the door (FACE_H_M)
 DOOR_OUT_M = 0.6             # m inside the door line at most where someone coming in is first seen (the doorway;
@@ -316,16 +320,28 @@ def _door_aim():
     return (ax + bx) / 2, (ay + by) / 2
 
 
+def door_waist():
+    """The waist's rest toward the door (deg from the base's front, + left): DOOR_REST_DEG, where the owner turned it
+    by hand (2026-12-17), so that the torso camera faces the door too (owner, 2026-12-11); None without a door.
+    assistant/lumi.py rests the waist here on the charger (start's rest), turned like every waist turn (fetch._waist_to
+    checks the arm's sweep)."""
+    return None if DOOR is None else DOOR_REST_DEG
+
+
 def _waist_span():
-    """(right, left) limits (deg from the front, + left) of a waist turn to people: within WAIST_MAX_DEG of the front, on
-    the charger to the left WAIST_LEFT_DEG at most (the wall, owner 2026-12-21)."""
-    return -WAIST_MAX_DEG, min(WAIST_MAX_DEG, WAIST_LEFT_DEG) if _at_dock() else WAIST_MAX_DEG
+    """(right, left) limits (deg from the front, + left) of a waist turn to people: from the rest toward the door (the
+    right-hand limit, owner 2026-12-17) to WAIST_LEFT_DEG when it rests there, else within WAIST_MAX_DEG of the
+    front."""
+    rest = _rest()
+    if abs(rest) < 1.0:
+        return -WAIST_MAX_DEG, WAIST_MAX_DEG
+    return rest, max(rest, WAIST_LEFT_DEG)
 
 
 def _hold_s():
-    """s after the last wave before the waist and the head go back to their rest: HOME_HOLD_S on the charger, else
-    HOLD_S."""
-    return HOME_HOLD_S if _at_dock() else HOLD_S
+    """s after the last wave before the waist and the head go back to their rest: HOME_HOLD_S when it rests toward the
+    door, else HOLD_S."""
+    return HOLD_S if abs(_rest()) < 1.0 else HOME_HOLD_S
 
 
 def waist_now():
@@ -355,7 +371,7 @@ def rest_head(at_dock=None):
 
 
 def _back_to_door():
-    """On the charger with DOOR known: the waist to its rest (_rest(), the front: the base faces the door; its sweep
+    """On the charger with DOOR known: the waist to its rest (_rest(), toward the door with Welcome on; its sweep
     checked by fetch._waist_to, a refused turn logged and the head aiming alone), then the head (_head_home). False,
     and nothing moved, elsewhere."""
     if _door_rest() is None:
@@ -1158,7 +1174,7 @@ def _settle():
 
 def _face(bearing):
     """Waist turned to the person (they face each other), the head staying on them; only the head when they are
-    nearly in front. The waist stays within _waist_span (on the charger less far to the left); a turn
+    nearly in front. The waist stays within _waist_span (on the charger never right of its rest toward the door); a turn
     whose sweep is not clear is tried part of the way (WAIST_PARTS); the head covers the rest."""
     from tasks import fetch
     fetch._stop.clear()                  # no task runs: an old stop must not end this turn
