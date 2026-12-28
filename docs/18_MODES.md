@@ -16,11 +16,15 @@ there. Wave alone: always up. Greeter or Patrol on (also with Wave): a drive sta
 and the drive and its orders go on from `look`.
 
 **The door** (owner, 2026-12-09): on its charger Lumi faces the glass door. Someone first seen in the doorway or behind
-the glass who then stands 0.9 m inside came in: a short hello aloud ("Hello, welcome!" / "안녕하세요, 어서 오세요!",
-English or Korean at random) and 3 waves, every time, also for someone who was in before; a group coming in together
-gets one hello. People walking past inside or seen outside through the glass get none, and people behind
+the glass who then stands 0.9 m inside came in: the visit greeting aloud and 3 waves, every time, also for someone
+who was in before; a group coming in together gets one shared line ("두 분, ...", "세 분, ...", "여러분, ..."). The
+visit greeting is a hello, thanks for the visit, who Lumi is and a wish, for example "안녕하세요. 쿳션에 방문해 주셔서
+감사합니다. 저는 스마트 어시스턴트 로봇, 루미입니다. 편안하고 좋은 시간 보내세요.", one of hundreds
+(`tasks/greetings.py`). The app's WAVE and HELLO buttons say the same greeting. Staff Lumi recognises get a short line
+instead. People walking past inside or seen outside through the glass get none, and people behind
 the glass are not waved at as new people. The door's place is measured from the charger: measure it again when the
-charger or the way Lumi stands on it changes.
+charger or the way Lumi stands on it changes. The base faces the door there, so the waist and the head stay at the front
+(owner, 2026-12-28).
 
 **Leaving** (owner, 2026-12-09): someone who was 0.9 m inside and reaches the door line (0.1 m, `DOOR_LEAVE_M`) within
 the door is leaving, whether they look back or not: a short goodbye aloud at once ("Goodbye, see you again!" /
@@ -47,7 +51,11 @@ drives on; at home it does that every 15 s until someone comes into range or wav
 
 **Safety:** the arm waves only with the base stopped (it waits for the base to stand), with nobody within 0.8 m
 (`IDLE_CLEAR_M`), not while holding something, not in a conversation or task; a new drive waits for the swings to end.
-STOP stops everything and switches Wave and Welcome off. Collision limits in Cobo π are still the defaults: test with
+STOP stops everything and switches Wave and Welcome off. Any other stop of the greeting's arm clears by itself: a
+person too close, the controller's own safety stop (someone touched the arm and its servos went off) or a move that
+stopped short. Once nobody has been within 0.8 m for 10 s the arm waves again; servos the controller switched off are
+switched back on (never the power), at most 3 times in 10 minutes, after that Wave and Welcome must be switched off
+and on. Collision limits in Cobo π are still the defaults: test with
 someone at STOP.
 
 Values: `tasks/wave_greet.py` and `assistant/lumi.py`, listed in [TUNING.md](TUNING.md). The same text is in the Lumi

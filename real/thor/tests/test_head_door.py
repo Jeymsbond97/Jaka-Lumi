@@ -9,12 +9,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import no_robot                                     # noqa: F401,E402  any connection to the robot fails the test
 from assistant import lumi                          # noqa: E402
 from tasks import fetch, wave_greet                 # noqa: E402
+# these checks were written in the old office (2026-12-17): its door, whatever door tasks/wave_greet.py holds now
+LIVE_AIM = wave_greet.DOOR_AIM                       # the live setting, checked in test_faces_the_front
+wave_greet.DOOR, wave_greet.DOOR_AIM = ((3.10, 1.72), (2.80, -0.18)), (2.61, 0.94)
+wave_greet.DOOR_PITCH_DEG, wave_greet.WAIST_LEFT_DEG = None, 120.0
 
 lumi.log = lambda *a: None
 DOOR_POSE = (-60.0, 4.5)                            # the door's middle at (2.61 right, 0.94 ahead) m: 70 deg right, the
                                                     # head cut at its YAW_LIMIT with the waist at the front; the faces
                                                     # 0.22 m above the head camera 2.77 m away
-REST_POSE = (-9.4, 4.5)                             # the waist at its rest toward the door: the head the rest of the way
+REST_POSE = (-9.4, 4.5)                             # the waist turned 60.8 deg toward it: the head the rest of the way
 
 
 waist = {"at": 0.0}
@@ -47,8 +51,8 @@ def test_rest_pose():
     L = fresh(True, welcome=False)                  # Welcome off: ahead, looking down, as before
     L.head_rest()
     assert L.moves == [(0.0, lumi.head.HEAD_REST_PITCH)], L.moves
-    L = fresh(True)                                 # the waist already rests toward the door: the head the rest
-    waist["at"] = wave_greet.DOOR_REST_DEG
+    L = fresh(True)                                 # the waist turned toward the door: the head the rest
+    waist["at"] = -60.8
     L.head_rest()
     assert L.moves == [REST_POSE], L.moves
     real = wave_greet.DOOR
@@ -61,25 +65,17 @@ def test_rest_pose():
         wave_greet.DOOR = real
 
 
-def test_waist_rest():
-    """On the charger the waist rests toward the door, where the owner turned it by hand after the charger moved
-    (DOOR_REST_DEG, 2026-12-17), with Welcome on or off, never cut back to WAIST_MAX_DEG; without a door at
-    HOME_WAIST_DEG as before."""
-    fresh(True)
-    assert lumi.home_waist() == wave_greet.door_waist() == wave_greet.DOOR_REST_DEG == -60.8
-    assert -75.0 < wave_greet.door_bearing() < -65.0                  # the door's middle (both cameras, the lidar)
-    assert abs(wave_greet.door_waist() - wave_greet.door_bearing()) < 12.0   # the head covers the rest
-    assert abs(wave_greet.door_waist()) > wave_greet.WAIST_MAX_DEG    # not cut to the waver turns' limit
-    fresh(True, welcome=False)                      # Welcome off: it stands the same (owner, 2026-12-17)
-    assert lumi.home_waist() == wave_greet.DOOR_REST_DEG
-    lo, hi = lumi.head.AXIS_LIMITS[1]
-    assert lo < wave_greet.DOOR_REST_DEG < hi       # within the body's waist range
-    real = wave_greet.DOOR
+def test_faces_the_front():
+    """On the charger the base faces the door (owner, 2026-12-28): the waist rests at the front with Welcome on or off,
+    and with the live setting the head looks straight ahead."""
+    for welcome in (True, False):
+        fresh(True, welcome=welcome)
+        assert lumi.home_waist() == lumi.HOME_WAIST_DEG == 0.0
+    real, wave_greet.DOOR_AIM = wave_greet.DOOR_AIM, LIVE_AIM
     try:
-        wave_greet.DOOR = None
-        assert lumi.home_waist() == lumi.HOME_WAIST_DEG
+        assert wave_greet.door_head()[0] == 0.0
     finally:
-        wave_greet.DOOR = real
+        wave_greet.DOOR_AIM = real
     src = Path(lumi.__file__).read_text()
     assert "rest=lambda: home_waist() if on_charger() else 0.0" in src
     assert "fetch._waist_to(rest, in_place=True, " in src           # the checked waist turn, its sweep tested
@@ -94,16 +90,16 @@ def test_slow_to_the_rest_on_arriving():
     assert '**({"vel": fetch.WAIST_SLOW_VEL} if slow else {})' in src
 
 
-def test_look_turn_never_right_of_the_rest():
-    """A voice or a person to the right past the head's reach on the charger: the waist stops at the door rest, the
-    head looks on (owner, 2026-12-17); to the left it turns as far as LOOK_WAIST_MAX; off the charger both ways."""
+def test_look_turn_limits():
+    """A voice or a person past the head's reach on the charger: the waist turns WAIST_MAX_DEG to the right and
+    WAIST_LEFT_DEG to the left at most, the head looks on; off the charger LOOK_WAIST_MAX both ways."""
     turns = []
     real_to = fetch._waist_to
     fetch._waist_to = lambda rel, in_place=False, look=None, vel=None: turns.append(rel) or True
     try:
-        for charger, angle, want in ((True, -80.0, -60.8), (True, 90.0, 29.2), (False, -80.0, -lumi.LOOK_WAIST_MAX)):
+        for charger, angle, want in ((True, -80.0, -wave_greet.WAIST_MAX_DEG), (True, 130.0, wave_greet.WAIST_LEFT_DEG),
+                                     (False, -80.0, -80.0)):
             L = fresh(charger)
-            waist["at"] = wave_greet.DOOR_REST_DEG
             L.modes = types.SimpleNamespace(patrol=False)
             turns.clear()
             L.turn_body_to(angle)

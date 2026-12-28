@@ -15,6 +15,7 @@ from tasks import door_lines as dl
 from tasks import greetings
 from tasks import wave_greet as g
 
+WAIST_THEN = -47.0   # deg the waist was turned to the door then (gone since 2026-12-28)
 A, B = [1.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 1.0]   # clothes signatures (vision/reid.py) of two people
 
 
@@ -51,13 +52,13 @@ def _spot(inside):
 
 
 def test_door_line_where_the_owner_stood(door):
-    """The owner on the door line read 3.2 m from the torso camera at about -9 deg, the waist at its rest: on the line
+    """The owner on the door line read 3.2 m from the torso camera at about -9 deg, the waist at WAIST_THEN: on the line
     (the first DOOR counted them 0.45 m outside: its hinge end was the open leaf's free edge)."""
-    s, along = g._door_side(g._floor(-9.0, 3.2, 0.0, g.DOOR_REST_DEG))
+    s, along = g._door_side(g._floor(-9.0, 3.2, 0.0, WAIST_THEN))
     assert abs(s) < 0.15, s
     (ax, ay), (bx, by) = g.DOOR
     assert 0.0 <= along <= math.hypot(bx - ax, by - ay)
-    s, _ = g._door_side(g._floor(-12.0, 3.0, 0.0, g.DOOR_REST_DEG))   # a "leave" live: still on the line, not out
+    s, _ = g._door_side(g._floor(-12.0, 3.0, 0.0, WAIST_THEN))   # a "leave" live: still on the line, not out
     assert s > -g.DOOR_CROSS_M, s
 
 

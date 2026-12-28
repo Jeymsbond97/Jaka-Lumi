@@ -14,8 +14,13 @@ a drive or an order for the arm brings it down.
 
 Any stop or failure of the arm (STOP, a person too close while the arm goes up, a refused move) stops the greeting's
 arm, waist and swings: they never move again by itself after a stop, until Wave and Welcome are both switched off
-(and on again). One exception (owner, 2026-12-17): a stop only because a person came too close is forgotten by itself
-once nobody has been within IDLE_CLEAR_M for ARM_STOP_CLEAR_S; a STOP or a failure still needs the switches. The door's words go on meanwhile (owner review, 2026-12-11: the voice greeting re-arms by itself).
+(and on again). Only a STOP (the app's button, an order) keeps the arm still until then. Every other stop clears by
+itself (owner, 2026-12-17 for a person too close; 2026-12-18 for the rest): a person too close, the controller's own
+safety stop (someone touched the arm: it turns its servos off, "arm is not powered / enabled"), a move that stopped
+short or timed out. Once nobody has been within IDLE_CLEAR_M for ARM_STOP_CLEAR_S the arm waves again; servos the
+controller turned off are switched back on (enable only, never power: power off is a person's choice), at most
+AUTO_ENABLE_MAX times in AUTO_ENABLE_WINDOW_S, after that the switches are needed. The door's words go on meanwhile
+(owner review, 2026-12-11: the voice greeting re-arms by itself).
 """
 import itertools
 import json
@@ -66,11 +71,12 @@ GENTLE_EVERY_S = 8.0         # ... and between them (owner, 2026-12-17: one per 
 GENTLE_QUIET_S = 3.0         # ... and at least this long after Lumi's last line ended
 WAIST_MIN_DEG = 10.0         # deg; a person nearer the front than this: only the head turns
 WAIST_MAX_DEG = 30.0         # deg from the front the waist turns to a waving person at most, the head covers the rest
-                             # (owner: it faces the front, a little toward them is fine); estimate. Off the charger
-                             # only: resting toward the door it turns from that rest to WAIST_LEFT_DEG (_waist_span)
-WAIST_LEFT_DEG = 120.0       # deg from the front the waist turns left to people at most when it rests toward the door
-                             # (owner, 2026-12-17: nothing is in the way on the left; as fetch.WAIST_SCAN_MAX, the body
-                             # allows 168); every turn still checked by fetch._waist_to
+                             # (owner: it faces the front, a little toward them is fine); estimate. On the charger
+                             # to the left only WAIST_LEFT_DEG (_waist_span)
+WAIST_LEFT_DEG = 15.0        # deg from the front the waist turns left to people at most on the charger
+                             # (owner, 2026-12-21, new office: turned there by hand with the hand up, further left the
+                             # hand reaches the wall; the head covers the rest; old office 120); every turn still
+                             # checked by fetch._waist_to
 WAIST_FOLLOW_DEG = 20.0      # deg the waving person may move off the waist's front before it turns to them again ...
 FOLLOW_EVERY_S = 3.0         # ... at most this often (between swings)
 WAIST_PARTS = (1.0, 0.75, 0.5, 0.25)   # a blocked waist turn is tried again this much of the way (beside a wall)
@@ -94,24 +100,18 @@ KEEP_QUIET_S = 30.0          # s without a wave before keep alive (owner, 2026-1
                              # at home (Welcome) it waves every IDLE_WAVE_EVERY_S until someone comes or waves
 KEEP_ALIVE = False           # keep alive on or off, on the way and at home (owner, 2026-12-09: off for now, Lumi
                              # waves only at people it sees)
-DOOR = ((3.10, 1.72), (2.80, -0.18))  # m (right, ahead) from the base on its charger: the two ends of the glass door Lumi
-                             # faces there (hinge post, right post), from both cameras' depth 2026-12-17 after the
-                             # charger moved; the hinge end from the torso camera's depth at its post's foot, the waist
-                             # at its rest (the first measure, (2.42, 2.06), was the foot of the open leaf's free edge,
-                             # 0.75 m inside the room: the owner on the door line read 3.2 m and was counted 0.45 m
-                             # outside). The closed leaf's floor pivot lies on this line too; on it at -9 deg from the
-                             # torso camera's front the depth is 3.2 m (owner, live). 2026-12-09: (0.84, 3.63) to
-                             # (1.94, 1.61). Measure again when the charger moves, with DOOR_REST_DEG.
+DOOR = ((1.61, 2.42), (2.85, 2.39))  # m (right, ahead) from the base on its charger: the two ends of the glass door
+                             # Lumi faces there, new office (map new_office_mullue, 2026-12-21): the map's line "door"
+                             # (owner: the way in) from the home marker (-0.043, -0.064, 0.020 rad). Old office
+                             # 2026-12-17: ((3.10, 1.72), (2.80, -0.18)). Measure again when the charger moves: it
+                             # did (owner, 2026-12-28) and this is still the place before that.
                              # None: no door, nobody is greeted by voice and people behind the glass are waved at like
                              # the others
-DOOR_AIM = (2.61, 0.94)      # m (right, ahead) the head aims at on the charger (door_head, door_bearing): the way in
-                             # through the open leaf, as before DOOR's hinge end was measured again (2026-12-17: the
-                             # head rest stays where the owner saw it, -9.4 deg with the waist at its rest). None:
-                             # DOOR's middle
-DOOR_REST_DEG = -60.8        # deg from the front (+ left, fetch._waist_turn) the waist rests at on the charger, toward
-                             # the door: the owner turned it there by hand, 2026-12-17 (status waist -60.74), the head
-                             # aims the rest of the way at the door's middle (door_head). The right-hand limit of every
-                             # waist turn to people there (owner): it turns left from it as far as they need
+DOOR_AIM = (0.0, 2.0)        # m (right, ahead) the head aims at on the charger (door_head, door_bearing): straight
+                             # ahead, the base itself faces the door there (owner, 2026-12-28; the waist no longer turns
+                             # to it). None: DOOR's middle
+DOOR_PITCH_DEG = -5.0        # deg the head's pitch at the door rest (owner, 2026-12-21: its lowest); None: at the face
+                             # of someone in the door (FACE_H_M)
 DOOR_OUT_M = 0.6             # m inside the door line at most where someone coming in is first seen (the doorway;
                              # estimate), and where they were at most DOOR_ENTER_S before they are in (2026-12-17: 0.6,
                              # was 0.5: the old clips' 20th arrival found, no false one more)
@@ -213,6 +213,9 @@ INVITE_TAIL_S = 0.7          # s after the line has played before an answer coun
 INVITE_PATH = pathlib.Path("/dev/shm/lumi_greet_invite.json")   # the window for the talk, in another process
                              # (assistant/lumi.py) or the API's (GET /greet/invite)
 ARM_STOP_CLEAR_S = 10.0      # s nobody near after a too-close stop: the arm may wave again (owner, 2026-12-17)
+AUTO_ENABLE_MAX = 3          # times the servos are switched back on by themselves after a safety stop ...
+AUTO_ENABLE_WINDOW_S = 600.0 # ... within this many s; more: the arm keeps still until the switches (a loop of bumps)
+ARM_CHECK_S = 2.0            # s between two looks at the arm's state while a stop waits to clear
 ARM_STOP_PATH = pathlib.Path("/dev/shm/lumi_wave_arm_stop")   # the arm stopped: no arm move until the switches are off
 MODES_PATH = pathlib.Path("/dev/shm/lumi_modes.json")          # the dashboard's switches (api/server.py MODES_FILE)
 VOICE_EVERY_S = 0.1          # s between two looks of _voice_run at arrivals and leaves waiting for their word
@@ -290,7 +293,8 @@ def door_head(waist=0.0):
         return None
     right, ahead = _door_aim()
     yaw = math.degrees(math.atan2(-right, ahead)) - waist
-    pitch = math.degrees(math.atan2(FACE_H_M - HEAD_CAM_H_M, math.hypot(right, ahead)))
+    pitch = DOOR_PITCH_DEG if DOOR_PITCH_DEG is not None else \
+        math.degrees(math.atan2(FACE_H_M - HEAD_CAM_H_M, math.hypot(right, ahead)))
     lo, hi = head.PITCH_RANGE
     return (round(max(-head.YAW_LIMIT, min(head.YAW_LIMIT, yaw)), 1) + 0.0, round(max(lo, min(hi, pitch)), 1))   # no -0.0
 
@@ -312,28 +316,16 @@ def _door_aim():
     return (ax + bx) / 2, (ay + by) / 2
 
 
-def door_waist():
-    """The waist's rest toward the door (deg from the base's front, + left): DOOR_REST_DEG, where the owner turned it
-    by hand (2026-12-17), so that the torso camera faces the door too (owner, 2026-12-11); None without a door.
-    assistant/lumi.py rests the waist here on the charger (start's rest), turned like every waist turn (fetch._waist_to
-    checks the arm's sweep)."""
-    return None if DOOR is None else DOOR_REST_DEG
-
-
 def _waist_span():
-    """(right, left) limits (deg from the front, + left) of a waist turn to people: from the rest toward the door (the
-    right-hand limit, owner 2026-12-17) to WAIST_LEFT_DEG when it rests there, else within WAIST_MAX_DEG of the
-    front."""
-    rest = _rest()
-    if abs(rest) < 1.0:
-        return -WAIST_MAX_DEG, WAIST_MAX_DEG
-    return rest, max(rest, WAIST_LEFT_DEG)
+    """(right, left) limits (deg from the front, + left) of a waist turn to people: within WAIST_MAX_DEG of the front, on
+    the charger to the left WAIST_LEFT_DEG at most (the wall, owner 2026-12-21)."""
+    return -WAIST_MAX_DEG, min(WAIST_MAX_DEG, WAIST_LEFT_DEG) if _at_dock() else WAIST_MAX_DEG
 
 
 def _hold_s():
-    """s after the last wave before the waist and the head go back to their rest: HOME_HOLD_S when it rests toward the
-    door, else HOLD_S."""
-    return HOLD_S if abs(_rest()) < 1.0 else HOME_HOLD_S
+    """s after the last wave before the waist and the head go back to their rest: HOME_HOLD_S on the charger, else
+    HOLD_S."""
+    return HOME_HOLD_S if _at_dock() else HOLD_S
 
 
 def waist_now():
@@ -363,7 +355,7 @@ def rest_head(at_dock=None):
 
 
 def _back_to_door():
-    """On the charger with DOOR known: the waist to its rest (_rest(), toward the door with Welcome on; its sweep
+    """On the charger with DOOR known: the waist to its rest (_rest(), the front: the base faces the door; its sweep
     checked by fetch._waist_to, a refused turn logged and the head aiming alone), then the head (_head_home). False,
     and nothing moved, elsewhere."""
     if _door_rest() is None:
@@ -1166,7 +1158,7 @@ def _settle():
 
 def _face(bearing):
     """Waist turned to the person (they face each other), the head staying on them; only the head when they are
-    nearly in front. The waist stays within _waist_span (on the charger never right of its rest toward the door); a turn
+    nearly in front. The waist stays within _waist_span (on the charger less far to the left); a turn
     whose sweep is not clear is tried part of the way (WAIST_PARTS); the head covers the rest."""
     from tasks import fetch
     fetch._stop.clear()                  # no task runs: an old stop must not end this turn
@@ -1817,12 +1809,13 @@ def _back_to_start(now):
 def _stopped(e):
     """A stop or a failure of the arm: the arm never moves again by itself (ARM_STOP_PATH, for both processes) until
     Wave and Welcome are both switched off; the door's words go on (the switches stay on)."""
-    log(f"stopped ({e!r}) - no more arm moves until Wave and Welcome are switched off and on; the voice goes on")
+    kind = stop_kind(e, time.time() - _st.get("close_stop", 0) < 3)
+    log(f"stopped ({e!r}) - " + ("no more arm moves until Wave and Welcome are switched off and on" if kind == "stop"
+                                 else "the arm waves again once nobody is near") + "; the voice goes on")
     _busy.clear()
     _st["up"] = _st["held"] = False
-    close = time.time() - _st.get("close_stop", 0) < 3   # stopped because a person came too close
     try:
-        ARM_STOP_PATH.write_text(f"{time.time():.1f}" + (" close" if close else ""))
+        ARM_STOP_PATH.write_text(f"{time.time():.1f} {kind}")
     except OSError as e2:
         log(f"arm stop not written ({e2!r}): switched off instead")
         _off()
@@ -1845,26 +1838,64 @@ def _arm_stopped():
     return not _close_stop_over()
 
 
-_near = {"at": 0.0}                      # when a person was last seen within IDLE_CLEAR_M after a too-close stop
+def stop_kind(e, close=False):
+    """How a stop of the arm clears: "stop" (a STOP: the app's button or an order; only the switches), "close" (a
+    person came too close) or "auto" (the controller's safety stop or a failed move): both clear by themselves."""
+    if close:
+        return "close"
+    from tasks.fetch import Stopped
+    if isinstance(e, Stopped) or (isinstance(e, motion.MotionError) and e.args == ("stopped",)):
+        return "stop"
+    return "auto"
+
+
+_near = {"at": 0.0, "checked": 0.0}      # a person last seen within IDLE_CLEAR_M after a stop; the arm last looked at
+_enabled = []                            # when the servos were switched back on by themselves (AUTO_ENABLE_WINDOW_S)
+
+
+def _arm_ready(now):
+    """The arm can wave again: powered, its servos on (switched on here when only they are off, AUTO_ENABLE_MAX in
+    AUTO_ENABLE_WINDOW_S) and no protective or emergency stop. False while it is not, or after too many."""
+    try:
+        st = arm.cmd("get_robot_state")
+        if not st.get("power"):
+            return False                 # power off: someone switched it off, never switched on here
+        if not st.get("enable"):
+            _enabled[:] = [t for t in _enabled if now - t < AUTO_ENABLE_WINDOW_S]
+            if len(_enabled) >= AUTO_ENABLE_MAX:
+                return False
+            _enabled.append(now)
+            log("the controller had switched the arm's servos off (a safety stop): switching them on again")
+            arm.cmd("enable_robot")
+            return False                 # looked at again on the next check
+        d = arm.cmd("get_data")
+        return not (d.get("protective_stop") or d.get("emergency_stop"))
+    except Exception as e2:
+        log(f"arm state not read after a stop ({e2!r})")
+        return False
 
 
 def _close_stop_over(now=None):
-    """A too-close stop (ARM_STOP_PATH says "close") with nobody within IDLE_CLEAR_M for ARM_STOP_CLEAR_S since: the
-    stop is forgotten (the file removed). Any other stop stays until the switches."""
+    """A stop that clears by itself (ARM_STOP_PATH says "close" or "auto") with nobody within IDLE_CLEAR_M for
+    ARM_STOP_CLEAR_S since and the arm ready (_arm_ready): the stop is forgotten (the file removed). A STOP stays
+    until the switches."""
     now = time.time() if now is None else now
     try:
         parts = ARM_STOP_PATH.read_text().split()
-        since, close = float(parts[0]), "close" in parts[1:]
+        since, kind = float(parts[0]), (parts[1:] or ["stop"])[0]
     except (OSError, ValueError, IndexError):
         return False
-    if not close:
+    if kind not in ("close", "auto"):
         return False
     if _someone_within(IDLE_CLEAR_M):
         _near["at"] = now
-    if now - max(since, _near["at"]) < ARM_STOP_CLEAR_S:
+    if now - max(since, _near["at"]) < ARM_STOP_CLEAR_S or now - _near["checked"] < ARM_CHECK_S:
+        return False
+    _near["checked"] = now
+    if not _arm_ready(now):
         return False
     ARM_STOP_PATH.unlink(missing_ok=True)
-    log(f"nobody near for {ARM_STOP_CLEAR_S:.0f} s after a too-close stop: the arm may wave again")
+    log(f"nobody near for {ARM_STOP_CLEAR_S:.0f} s after a stop ({kind}) and the arm is ready: it may wave again")
     return True
 
 
