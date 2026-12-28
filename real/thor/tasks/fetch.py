@@ -155,6 +155,8 @@ ARM_CLEAR_M = 0.10           # m; flange, grasp point and finger tips kept this 
 SWEEP_STEP_DEG = 10.0        # shows while the base turns on the spot, checked every this many degrees (turn_hits)
 SELF_MM = 120.0              # depth this near the hand (flange -> grasp point -> tips) is the arm itself (depth_hits);
                              # a finger 122 mm from the grasp point stopped a waist turn (2026-10-20)
+HEAD_CHECK_MIN_DEG = 25.0    # deg; a base or waist swing smaller than this is checked by the lidar, the map and the
+                             # torso camera only (head_hits turns the head aside, owner 12-23: too often)
 HEAD_SIDE_DEG = 60.0         # head yaw (+ left) towards the side of a turn, to check the arm's sweep (head_hits)
 HEAD_LOW_PITCH = -5.0        # head pitch for those checks and the search: its lowest, where the camera is calibrated
 HEAD_AIM_DEG = 8.0           # deg the target (the object to pick, the table / spot to put on) may drift off the head's
@@ -814,13 +816,26 @@ def _aim_head(thing=None, wait=True):
 def head_hits(deg, pts=None):
     """depth_hits with the head camera turned towards the side of the turn: the torso camera sees only ahead, the arm
     sweeps to the side. None when clear, or when the head camera is not calibrated (then the other checks decide).
-    The head stays there: the next look or drive turns it where it needs it."""
+    The head turns back where it was after the check (owner 12-23: it stayed turned to the side while the base
+    drove and the arm worked, and a table was then looked for with it there)."""
     side = math.copysign(HEAD_SIDE_DEG, deg)
     T = head_cam.base_from_head(side, HEAD_LOW_PITCH)
     if T is None:
         return None
+    try:
+        before = head.status()
+    except Exception:
+        before = None
     _head_to(side, HEAD_LOW_PITCH)
-    return depth_hits(deg, "head", T, pts)
+    try:
+        return depth_hits(deg, "head", T, pts)
+    finally:
+        if before is not None:
+            try:
+                lift, waist, _, _ = head.status()
+                head.moveto([lift, waist, before[2], before[3]])
+            except Exception as e:
+                log(f"head back after the side check: {e}")
 
 
 def turn_hits(deg, pts=None, pose=None):
@@ -852,6 +867,9 @@ def _sweep_blocked(deg, what, pts=None, lidar=True):
         log(f"not {what} {deg:+.0f} deg: my arm would hit something at ({hit[0]:.2f}, {hit[1]:.2f})")
         return True
     for cam, check in (("camera", depth_hits), ("head camera", head_hits)):
+        if check is head_hits and abs(deg) < HEAD_CHECK_MIN_DEG:
+            continue                              # a small swing: the head is not turned aside to look (owner 12-23:
+                                                  # it turned right before every small turn and slowed the task)
         seen = check(deg, **kw)
         if seen is not None:
             log(f"not {what} {deg:+.0f} deg: the {cam} sees something in my arm's way at ({seen[0]:.0f}, "

@@ -133,4 +133,18 @@ heads.clear()
 L.turn_head(-40)
 time.sleep(0.2)
 assert heads == [-40], heads
+
+# a side check (head_hits) turns the head to the side and back where it was (owner 12-23: it stayed right)
+from tasks import fetch as F
+pose = [0.0, 0.0, 0.0, -5.0]
+moves = []
+own = F.head.status, F.head.moveto, F._head_to, F.head_cam.base_from_head, F.depth_hits
+F.head.status = lambda: list(pose)
+F.head.moveto = lambda v, **k: (moves.append(list(v)), pose.__setitem__(slice(0, 4), v))
+F._head_to = lambda yaw, pitch: pose.__setitem__(slice(2, 4), [yaw, pitch])
+F.head_cam.base_from_head = lambda yaw, pitch: object()
+F.depth_hits = lambda deg, cam, T, pts=None: None
+assert F.head_hits(-6) is None
+assert pose[2:] == [0.0, -5.0] and moves, (pose, moves)
+F.head.status, F.head.moveto, F._head_to, F.head_cam.base_from_head, F.depth_hits = own
 print("fetch head aim: ok")
