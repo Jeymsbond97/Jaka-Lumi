@@ -139,6 +139,8 @@ def _order(product, say, cfg, en, ko):
             fetch._lift_to(lift)                 # the camera sees the shelf as it did when the products were taught
         try:
             at_store = agv.pose()                # where the base stood at the store marker: back here with the
+            if cfg["pick"] and shop_pick.taught() and "hand" in products.taught()["products"].get(product, {}):
+                _stand_for(product, en)          # wherever it stands on the shelf
             hit, others, shelf = _find(product)  # product before the arm goes up
             if hit is None:
                 fetch._drive_pose()              # the hand up again
@@ -201,6 +203,17 @@ def _order(product, say, cfg, en, ko):
         fetch._fail(e, say)
 
 
+PARTIAL_SHARE = 0.7         # a product seen narrower than this share of its true width is partly hidden
+SWEET_SIDE_MM = 100.0        # sweet_spot: this far right of the taught grasp ...
+SWEET_DEPTH_MM = 50.0        # ... and this far deeper into the shelf
+STAND_BACK_M = 0.18          # the base stands this far back from where the grasp was taught (the lip about as far as
+                             # at the store marker), the hand up; the arm goes down to shop_look there and closes in
+STAND_TRIES = 3              # torso looks and drives to stand for the product at most
+STAND_POS_M = 0.015          # nearer than this: no drive
+STAND_DEG = 2.0              # a turn smaller than this: none
+STAND_RUN_M = 0.35           # a goal to a side less than this far ahead: the base backs first (small turns)
+STAND_BACK_MAX_M = 0.4       # ... at most this far
+TABLE_TRIES = 3             # looks for the table before the put down, the torso camera's taken first
 MARKER_TOL_M = 0.03         # the base this far from the store marker along its heading: driven straight onto it
 MARKER_FIX_MAX_M = 0.5       # ... at most this far
 ALIGN_DEG = 4.0              # the shelf further than this from its taught direction: the base turns first (hand up)
@@ -340,6 +353,109 @@ def _onto_marker(name):
     fetch._straight_clear(ahead)
 
 
+def _wrap(rad):
+    return (rad + math.pi) % (2 * math.pi) - math.pi
+
+
+def sweet_spot(taught):
+    """Where in the arm frame (mm) a product is grasped with the most room in the joints: SWEET_SIDE_MM to the right
+    of the taught grasp and SWEET_DEPTH_MM deeper along the taught shelf direction (offline IK, 12-23: every place
+    within 50 mm of it is reachable with 15-30 deg to the joints' limits; the taught grasp itself is 50 mm from the
+    edge, products further left of it out of reach)."""
+    g = np.array(taught["grasp_mm"][:2], float)
+    if "dir" not in taught:
+        return g
+    d = np.array(taught["dir"][:2], float)
+    d = d / np.linalg.norm(d)
+    return g + np.array([d[1], -d[0]]) * SWEET_SIDE_MM + d * SWEET_DEPTH_MM
+
+
+def stand_pose(g_mm, d, pose, yaw, t, taught, back_m=0.0):
+    """The base pose (x, y, theta; map) from which the product's grasp point `g_mm` (arm frame now, at base `pose`)
+    stands at sweet_spot() and the shelf's direction `d` (arm frame now) as when the grasp was taught (taught "dir"),
+    `back_m` further back along that heading. Nothing moves."""
+    turn = math.atan2(d[1], d[0]) - math.atan2(taught["dir"][1], taught["dir"][0])   # + left: things turn right
+    th = _wrap(pose[2] + turn)
+    w = np.array(pose[:2]) + fetch._rot(math.degrees(pose[2])) @ fetch.to_base(g_mm[:2], yaw, t)   # map, m
+    p = w - fetch._rot(math.degrees(th)) @ fetch.to_base(sweet_spot(taught), yaw, t)
+    return float(p[0] - back_m * math.cos(th)), float(p[1] - back_m * math.sin(th)), th
+
+
+def drive_plan(pose, goal, run_m):
+    """[("back", m), ("turn", deg), ("straight", m), ("turn", deg)] that bring the base from `pose` to `goal` (x, y,
+    theta): straight back first when the goal is less than `run_m` ahead and to a side (the turns stay small near
+    the shelf), then a turn, a straight drive and the last turn. Steps too small to drive are left out."""
+    steps = []
+    x, y, th = pose
+    u = np.array([math.cos(th), math.sin(th)])
+    v = np.array(goal[:2]) - [x, y]
+    along, side = float(v @ u), float(u[0] * v[1] - u[1] * v[0])
+    if abs(side) > STAND_POS_M and along < run_m:
+        b = min(run_m - along, STAND_BACK_MAX_M)
+        steps.append(("back", b))
+        x, y = x - b * u[0], y - b * u[1]
+        v = np.array(goal[:2]) - [x, y]
+    head = th
+    if float(np.linalg.norm(v)) > STAND_POS_M:
+        head = math.atan2(v[1], v[0])
+        dist = float(np.linalg.norm(v))
+        if abs(_wrap(head - th)) > math.pi / 2:          # behind: drive backwards
+            head, dist = _wrap(head + math.pi), -dist
+        if abs(math.degrees(_wrap(head - th))) >= STAND_DEG:
+            steps.append(("turn", math.degrees(_wrap(head - th))))
+        else:
+            head = th
+        steps.append(("straight", dist))
+    last = math.degrees(_wrap(goal[2] - head))
+    if abs(last) >= STAND_DEG:
+        steps.append(("turn", last))
+    return steps
+
+
+def _stand_for(product, en):
+    """The base to where the product stands for the arm as it stood when the grasp was taught (wherever it is on
+    the shelf, owner 12-23), STAND_BACK_M back from there: the torso camera finds it (the hand up), the base turns,
+    drives straight and turns, and the torso camera looks again, at most STAND_TRIES times. False when the torso
+    camera does not find it (the look from the store goes on as before)."""
+    taught = shop_pick.taught()
+    data = products.taught()
+    for i in range(STAND_TRIES):
+        try:
+            seen, shelf, color = products.capture(after=time.time() + products.FRAME_LAG_S, prior=data["shelf"])
+            if color is not None:
+                products.draw(color, seen, products.ROOT / "logs" / "shop_order_torso.jpg", lambda i, t: str(i))
+            hit = products.find(product, seen) if shelf.get("kind") == "lip" else None
+        except products.ProductError as e:
+            fetch.log(f"standing for the {en}: {e}")
+            return False
+        if hit is None:
+            fetch.log(f"the torso camera does not find the {en} to stand by it")
+            return False
+        g = shop_pick.grasp_point(dict(hit, id=product), shelf)
+        pose = agv.pose()
+        goal = stand_pose(g, shelf["dir"], pose, fetch.arm_yaw(), fetch.arm_xy(), taught, STAND_BACK_M)
+        steps = drive_plan(pose, goal, STAND_RUN_M)
+        fetch.log(f"torso camera: the {en} at {[round(float(v)) for v in g[:2]]} mm; standing for it at "
+                  f"({goal[0]:.3f}, {goal[1]:.3f}, {math.degrees(goal[2]):.1f} deg): "
+                  + (", ".join(f"{k} {v:+.2f}" for k, v in steps) or "here already"))
+        if not steps:
+            return True
+        while steps:                                    # each step from where the base really is: a drive cut
+            k, v = steps.pop(0)                         # short by an obstacle must not push the rest at the shelf
+            fetch._go_on()
+            if k == "turn":
+                if fetch._turn(v, why=f"to stand for the {en}") is False:
+                    raise fetch.FetchError(f"I can't turn to reach the {en}.", "상품 쪽으로 돌 수 없어요.")
+            elif k == "back":
+                fetch._straight_clear(-v)
+                steps = drive_plan(agv.pose(), goal, -math.inf)          # no second back
+            else:
+                fetch._straight_clear(v)
+                last = math.degrees(_wrap(goal[2] - agv.pose()[2]))
+                steps = [("turn", last)] if abs(last) >= STAND_DEG else []
+    return True
+
+
 def _align_turn(shelf):
     """The base's turn (deg, + left) that brings the shelf's lip to the direction it had when the grasp was taught
     (shop_look looks there), None when it is within ALIGN_DEG or nothing is taught."""
@@ -390,20 +506,43 @@ def _close_in(product, hit, others, shelf, en):
     f = _forward()
     d = np.array(shelf["dir"][:2], float)
     d = d / np.linalg.norm(d)
-    for s in np.arange(CLOSE_STEP_M, CLOSE_MAX_M + 1e-9, CLOSE_STEP_M):
-        shift = -f * s * 1000.0
+    t = shop_pick.taught() or {}
+    sweet = sweet_spot(t) if "grasp_mm" in t else np.array(g[:2], float)
+    fits = []                                    # every step that brings it into reach: the one nearest the sweet
+    for s in np.arange(CLOSE_STEP_M, CLOSE_MAX_M + 1e-9, CLOSE_STEP_M):   # spot, not the first (12-23: the first
+        shift = -f * s * 1000.0                  # left the grasp at the edge of the arm's reach)
         sup = dict(shelf, near_mm=float(shelf["near_mm"] + shift @ d))
         clear = shop_pick.look_clearance(sup)
         if clear is not None and clear < -shop_pick.TIPS_OVER_LIP_MM:
             break
-        if shop_pick.can_pick(np.array([g[0] + shift[0], g[1] + shift[1], g[2]]), sup, look):
-            fetch.log(f"the {en} comes into reach {s:.2f} m straight ahead: the base comes in, the arm stays down")
+        g2 = np.array([g[0] + shift[0], g[1] + shift[1], g[2]])
+        if shop_pick.can_pick(g2, sup, look):
+            fits.append((float(np.linalg.norm(g2[:2] - sweet)), float(s)))
+    if fits:
+        if True:
+            s = min(fits)[1]
+            shift = -f * s * 1000.0
+            fetch.log(f"the {en} comes into reach {s:.2f} m straight ahead (nearest the arm's sweet spot of "
+                      f"{len(fits)} steps): the base comes in, the arm stays down")
             fetch._go_on()
             went = fetch._straight_clear(float(s))
             shift = -f * float(went) * 1000.0
             sup = dict(shelf, near_mm=float(shelf["near_mm"] + shift @ d))
             seen = _moved([hit] + list(others), shift)   # the torso camera's things where they are now (its view
-            return _hand_find(product, seen, sup)        # is behind the arm): the hand camera looks again
+            got = _hand_find(product, seen, sup)         # is behind the arm): the hand camera looks again
+            if got[0] is None:                           # once more before anything else
+                got = _hand_find(product, seen, sup)
+            if got[0] is None and seen:                  # 12-23: the carton split in two narrow parts by its print
+                fetch.log(f"the hand camera did not make out the {en} from here: where the look before saw it, "
+                          f"moved with the base (the centring checks its colour)")
+                return seen[0], got[1], got[2]
+            true = products.TRUE_WIDTH_MM.get(product)
+            if (got[0] is not None and true and got[0].get("width_mm", true) < PARTIAL_SHARE * true
+                    and hit.get("width_mm", 0) > got[0]["width_mm"]):
+                fetch.log(f"the {en} seen only {got[0]['width_mm']:.0f} mm wide from here (behind a finger): where "
+                          f"the look before saw it, moved with the base")   # 12-23: its centre came out 17 mm off
+                return seen[0], got[1], got[2]
+            return got
     fetch.log(f"no straight step brings the {en} into reach from shop_look")
     return None
 
@@ -460,16 +599,24 @@ def _back_to(pose):
 def _put_down(en):
     """The held product onto the table: the base brings its spot (FAR_IN_MM in from the edge) into reach, then the
     arm puts it down there (tasks/shop_pick.py) and goes up again."""
-    far = fetch.far_table()
+    _head_ahead()                                # the head camera looks ahead too (12-23: turned right it found
+    far = None                                   # another table 1.6 m away when the torso camera missed once)
+    for _ in range(TABLE_TRIES):
+        far = fetch.far_table()
+        if far is not None and far["camera"] == "torso":
+            break
     if far is None:
         raise fetch.FetchError(*shop_pick.NO_TABLE)
+    w = fetch.map_xy(far)
+    fetch.log(f"the table at ({far['x']:.0f}, {far['y']:.0f}) mm, its top at {far['table']:.0f} mm ({far['camera']} "
+              f"camera)" + (f", map ({w[0]:.2f}, {w[1]:.2f})" if w is not None else ""))
     fetch._go_to(far, shop_pick.PLACE_GOAL_MM, set(), holding=True)
     far = fetch.far_table() or far
     shop_pick.put_down((far["x"], far["y"]), far["table"], en)
 
 
 def kiosk_state(st=None):
-    """The order as the kiosk shows it: {"product", "step" (0-4), "state" (running / stopped / failed / done / idle),
+    """The order as the kiosk shows it: {"product", "step" (0-4), "state" (running / paused / stopped / failed / done / idle),
     "reason" (why it failed), "since"}; product None when the last task was no shop order."""
     st = fetch.state() if st is None else st
     task = st.get("task") or {}
@@ -478,7 +625,7 @@ def kiosk_state(st=None):
         return {"product": None, "step": 0, "state": "idle", "reason": None, "since": None}
     state = STATES.get(st.get("status"), "running")
     if state == "running" and st.get("paused"):
-        state = "stopped"
+        state = "paused"                         # the kiosk shows Play: /tasks/resume goes on where it was
     step = DELIVERED_STEP if state == "done" else KIOSK_STEP.get(st.get("step"), _last_step(st.get("log") or []))
     reason = next((line.split(FAILED_PREFIX, 1)[1] for line in reversed(st.get("log") or []) if FAILED_PREFIX in line),
                   None) if state == "failed" else None

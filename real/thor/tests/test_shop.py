@@ -7,6 +7,7 @@ import no_robot                                     # noqa: F401  any connection
 import numpy as np
 from tasks import fetch
 from tasks import shop
+shop._stand_for = lambda product, en: False   # the order runs here as from the store marker (its own checks at the end)
 from vision import products
 
 tmp = Path(tempfile.mkdtemp())
@@ -47,7 +48,7 @@ assert shop.kiosk_state({**run, "step": shop.STEP_FIND})["step"] == 1
 assert shop.kiosk_state({**run, "step": shop.STEP_PICK})["step"] == 2
 assert shop.kiosk_state({**run, "step": shop.STEP_COUNTER}) == {"product": "soymilk", "step": 3, "state": "running",
                                                                "reason": None, "since": 5.0}
-assert shop.kiosk_state({**run, "step": shop.STEP_COUNTER, "paused": True})["state"] == "stopped"
+assert shop.kiosk_state({**run, "step": shop.STEP_COUNTER, "paused": True})["state"] == "paused"
 assert shop.kiosk_state({**run, "status": "done", "step": ""})["step"] == shop.DELIVERED_STEP
 log = ["10:00:00 shop order: Yonsei Soymilk", f"10:00:01 {shop.STEP_SHELF}", f"10:00:09 {shop.STEP_FIND}",
        "10:00:12 failed: I can't find the Yonsei Soymilk on the shelf."]
@@ -312,4 +313,14 @@ for setup, product in ((lambda: fetch._set(holding=True), "vitaCan"), (lambda: N
         pass
     fetch._set(holding=False)
 print("refusals ok")
+# standing for a product wherever it is (12-23): where it was taught -> no drive; 12 cm to the side -> back first,
+# then small turns
+T = {"grasp_mm": [-166.2, 542.0, 5.5], "dir": [-0.2848, 0.9586]}
+P0 = (1.0, 2.0, 0.3)
+at_sweet = np.array([*shop.sweet_spot(T), 5.5])   # a product at the arm's sweet spot: no drive
+assert shop.drive_plan(P0, shop.stand_pose(at_sweet, T["dir"], P0, -95.5, np.array([0.074, -0.085]), T), 0.35) == []
+side = at_sweet + [120.0, 0.0, 0.0]
+g = shop.stand_pose(side, T["dir"], P0, -95.5, np.array([0.074, -0.085]), T, 0.18)
+plan = shop.drive_plan(P0, g, 0.35)
+assert plan[0][0] == "back" and all(abs(v) < 30 for k, v in plan if k == "turn"), plan
 print("all shop checks passed")
