@@ -19,10 +19,12 @@ import numpy as np
 
 DIR = Path(__file__).resolve().parents[1] / "data" / "faces"
 KEEP_DAYS = 2
-MIN_W = 42                   # px of a face at least (about 2.2 m away)
-SCORE = 0.85                 # YuNet's score at least (vision/reid.py: below, embeddings are poor)
-TURN_MAX = 0.42              # nose off the middle of the eyes, in eye distances: more is a face turned away
-SHARP_MIN = 10.0             # variance of the Laplacian of the face at 112 px: below, blurred (5 at 39 px, 159-507 near)
+MIN_W = 34                   # px of a face at least (about 2.8 m away)
+SCORE = 0.72                 # YuNet's score at least
+TURN_MAX = 0.9               # nose off the middle of the eyes, in eye distances: more is a full profile
+SHARP_MIN = 5.0              # variance of the Laplacian of the face at 112 px: below, blurred (5 at 39 px, 159-507 near)
+GOOD = (42, 0.85, 0.42, 10.0)   # the same four of a good face: only these say who someone is once there is one of them;
+                             # the others (from the side, someone passing by) are photos until a better one comes
 EDGE = 0.1                   # of the face at most outside the picture
 EVERY_S = 0.2                # s between two looks: about one processor core with THREADS
 THREADS = 4
@@ -54,12 +56,12 @@ class People:
         t = np.asarray(total)
         return float(np.dot(e, t) / np.linalg.norm(t))
 
-    def add(self, e, quality, photo, now):
-        """A good face: embedding `e` (unit), its `quality` and `photo` (image). The person's number, None while unsure."""
+    def add(self, e, quality, photo, now, good=True):
+        """A face: embedding `e` (unit), its `quality` and `photo` (image), `good` as GOOD. The person's number, None while unsure."""
         best = max(self.people, key=lambda p: self._cos(e, p["sum"]), default=None)
         c = self._cos(e, best["sum"]) if best else -1.0
         if c >= SAME:
-            self._keep(best, e, quality, photo, now)
+            self._keep(best, e, quality, photo, good, now)
             self.save()
             return best["id"]
         if c >= NEW:
@@ -70,19 +72,23 @@ class People:
             mine = {"sum": np.zeros(len(e)), "faces": [], "t": now}
             self.pending.append(mine)
         mine["sum"], mine["t"] = mine["sum"] + e, now
-        mine["faces"].append((e, quality, photo))
+        mine["faces"].append((e, quality, photo, good))
         if len(mine["faces"]) < LOOKS:
             return None
         self.pending = [p for p in self.pending if p is not mine]
-        person = {"id": len(self.people) + 1, "sum": [0.0] * len(e), "n": 0, "first": now, "photos": []}
+        person = {"id": len(self.people) + 1, "sum": [0.0] * len(e), "n": 0, "good": 0, "first": now, "photos": []}
         self.people.append(person)
         for face in mine["faces"]:
             self._keep(person, *face, now)
         self.save()
         return person["id"]
 
-    def _keep(self, p, e, quality, photo, now):
-        p["sum"] = [round(float(x), 4) for x in np.asarray(p["sum"]) + e]
+    def _keep(self, p, e, quality, photo, good, now):
+        if good and not p["good"]:
+            p["sum"] = [0.0] * len(e)            # the first good face: the poor ones before it no longer count
+        if good or not p["good"]:
+            p["sum"] = [round(float(x), 4) for x in np.asarray(p["sum"]) + e]
+        p["good"] += good
         p["n"], p["last"] = p["n"] + 1, now
         shots = p["photos"]
         if len(shots) >= PHOTOS and quality <= shots[-1]["q"]:
@@ -105,7 +111,7 @@ class People:
 
 
 def good_faces(img, det, rec):
-    """[(embedding, quality, photo)] of the faces in `img` seen well: near, from the front, sharp."""
+    """[(embedding, quality, photo, good)] of the faces in `img`, also from the side; `good`: near, from the front, sharp."""
     det.setInputSize((img.shape[1], img.shape[0]))
     _, found = det.detect(img)
     out = []
@@ -122,7 +128,8 @@ def good_faces(img, det, rec):
         e = rec.feature(face).ravel()
         x1, y1 = max(0, int(x - 0.8 * w)), max(0, int(y - 0.6 * h))
         photo = img[y1:int(y + 1.9 * h), x1:int(x + 1.8 * w)].copy()
-        out.append((e / np.linalg.norm(e), w * f[-1] * (1 - turn(f)) * min(1.0, sharp / 200), photo))
+        out.append((e / np.linalg.norm(e), w * f[-1] * max(0.1, 1 - turn(f)) * min(1.0, sharp / 200),
+                    photo, bool(w >= GOOD[0] and f[-1] >= GOOD[1] and turn(f) <= GOOD[2] and sharp >= GOOD[3])))
     return out
 
 
@@ -155,9 +162,9 @@ def run():
                 continue
             last[cam] = m
             img = cv2.imread(str(camview.raw_path(cam)))
-            for e, quality, photo in good_faces(img, det, rec) if img is not None else []:
+            for e, quality, photo, good in good_faces(img, det, rec) if img is not None else []:
                 n = len(people.people)
-                who = people.add(e, quality, photo, time.time())
+                who = people.add(e, quality, photo, time.time(), good)
                 if len(people.people) > n:
                     print(f"{time.strftime('%H:%M:%S')} faces: someone new, number {who}", flush=True)
 
