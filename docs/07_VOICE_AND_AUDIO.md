@@ -52,6 +52,14 @@ Tunable values: [TUNING.md](TUNING.md#voice).
 
 ---
 
+### Morning greeting
+
+From Monday to Friday at 09:40 Lumi wishes the staff a good day in Korean, another line each day (`tasks/morning.py` `LINES`). It
+runs in the API, with the assistant on or off, and moves nothing; STOP ends it. It is said at 80 % volume, then the
+speaker is back at its usual one. Time, days, volume and on / off:
+`GET /morning`, `POST /morning` `{"on": true, "time": "09:40", "days": [0, 1, 2, 3, 4], "volume": 80}` (0 = Monday), kept in
+`data/morning.json`.
+
 ## 3. Sound direction
 
 The vendor code only records audio; it does not read a direction-of-arrival angle from the module. Lumi computes the direction itself from the six ring channels (`audio/doa.py`):

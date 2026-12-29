@@ -20,6 +20,7 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import Annotated
 
 ROOT = Path(__file__).resolve().parents[1]      # the project folder
 VENV_PY = ROOT / ".venv" / "bin" / "python"
@@ -43,6 +44,7 @@ from robot import rosbridge
 from manipulation import skills
 from manipulation import wave
 from tasks import wave_greet
+from tasks import morning
 from tasks import home_hand
 from api.control import jogger
 
@@ -760,6 +762,35 @@ def say(body: SayBody):
         t = time.time()
         mouth.say(body.text)
     return {"ok": True, "seconds": round(time.time() - t, 1)}
+
+
+class MorningBody(BaseModel):
+    on: bool | None = None
+    time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$", examples=["09:40"], description="HH:MM")
+    days: list[Annotated[int, Field(ge=0, le=6)]] | None = Field(None, description="0 = Monday ... 6 = Sunday")
+    volume: int | None = Field(None, ge=0, le=100, description="% of the speaker for the greeting only")
+
+
+@app.get("/morning", tags=["voice"], summary="The daily greeting to the staff: on, its time and days")
+def morning_get():
+    return morning.settings()
+
+
+@app.post("/morning", tags=["voice"], summary="Change the daily greeting (only what is given)")
+def morning_set(body: MorningBody):
+    changes = body.model_dump(exclude_none=True)
+    if "days" in changes:
+        changes["days"] = sorted(set(changes["days"]))
+    return morning.save(**changes)
+
+
+def _say_morning(text):
+    """The daily greeting on the speaker, also while the assistant runs (one sentence at a time across processes,
+    audio/mouth.py); a STOP meanwhile ends it."""
+    from audio import mouth
+    hold = _stop_hold["until"]
+    with _voice_lock, mouth.loud(morning.settings()["volume"]):
+        mouth.say(text, "ko", abort=lambda: _stop_hold["until"] != hold)
 
 
 @app.post("/ask", tags=["voice"], summary="Ask Lumi a question (knowledge base + LLM), optionally spoken")
@@ -2651,6 +2682,7 @@ if __name__ == "__main__":
     camview.ensure_running()                             # the camera service owns both cameras
     threading.Thread(target=start_services, daemon=True).start()
     threading.Thread(target=_drive_log, daemon=True).start()
+    threading.Thread(target=morning.run, args=(_say_morning,), daemon=True).start()
     # the supervisor here, not on import: a test importing this module started real lumi.py processes (2026-10-28)
     threading.Thread(target=_supervise, daemon=True).start()
     wave_greet.start(lambda: read_modes()["wave_greet"],
