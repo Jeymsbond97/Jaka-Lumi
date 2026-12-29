@@ -4,7 +4,9 @@ Wiring found 2026-12-28 (Cobo π → I/O → Tool(S), outputs set to NPN; the bo
     DO_1 (In1)  on -> the gripper opens (75 %), off -> it closes all the way (0 %)
     DO_2 (In2)  a second pair of positions (80 % / 20 %, never fully closed): not used, always off
 One output does both strokes, so DO_1 off, also when the arm loses power, means closed: keep hands away.
-No finger position comes back (AI_1 floats, ~489): `closed` is what DO_1 says, `holding` can't be told.
+No finger position comes back (AI_1 floats, ~489): `closed` is what DO_1 says. The box tells on two outputs how a stroke
+ended (maker's manual 4.7: Out1 = the set position reached, Out2 = stopped on something, both off = moving), wired to
+DI_1 and DI_2: `grip` "empty" / "held" from them, None when neither is on (moving, or the wires carry nothing).
 
 The Zimmer before it (FITTED True): PNP, DO_1 closed and DO_2 opened, AI_1 the finger position (~160 open, ~4100-4200
 closed on nothing, ~3500 closed on a cup), DI_1 an optical sensor under the gripper.
@@ -33,12 +35,21 @@ AI_OPEN, AI_SHUT = 140.0, 4160.0   # AI_1 fully open / closed on nothing (2026-1
 GAP_MM = {"tips": (100.0, 73.0), "belly": (102.0, 77.0), "neck": (57.0, 30.0), "shank": (66.0, 39.0)}
 MOVE_S = 1.5                 # s a full stroke takes (measured ~1 s)
 SENSOR_DI = 0                # DI_1
+REACHED_DI, HELD_DI = 0, 1   # the DH box's Out1 and Out2 on DI_1 and DI_2
 READ_TRIES, READ_GAP_S = 5, 0.1   # get_data now and then answers without the tool I/O: ask again
 
 
 def is_closed(d):
     """Closed, from a get_data reply: AI_1 when the gripper reports its fingers (FITTED), else the last command (DO_1)."""
     return d["tio_ain"][0] > CLOSED_AI if FITTED else not d["tio_dout"][OPEN_DO]
+
+
+def grip(d):
+    """"held" or "empty" after a closing stroke of the DH, from its box's outputs in a get_data reply; None when they
+    don't say (open, moving, not wired)."""
+    if FITTED or not is_closed(d):
+        return None
+    return {(1, 0): "empty", (0, 1): "held"}.get((int(bool(d["tio_din"][REACHED_DI])), int(bool(d["tio_din"][HELD_DI]))))
 
 
 def state():
@@ -50,7 +61,8 @@ def state():
     else:
         raise ConnectionError("the arm controller sends no tool I/O")
     ai = d["tio_ain"][0] if FITTED else AI_OPEN
-    return {"closed": is_closed(d), "holding": CLOSED_AI < ai < EMPTY_AI, "object_in_front": bool(d["tio_din"][SENSOR_DI]),
+    return {"closed": is_closed(d), "holding": CLOSED_AI < ai < EMPTY_AI or grip(d) == "held", "grip": grip(d),
+            "object_in_front": FITTED and bool(d["tio_din"][SENSOR_DI]),
             "ai": d["tio_ain"], "do": d["tio_dout"], "di": d["tio_din"], "gap_mm": round(gap_mm(ai))}
 
 
