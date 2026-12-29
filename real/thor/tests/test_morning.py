@@ -13,7 +13,8 @@ from tasks import morning
 morning.FILE = Path(tempfile.mkdtemp()) / "morning.json"
 T = datetime.datetime
 s = morning.settings()
-assert s == {"on": True, "time": "09:40", "days": [0, 1, 2, 3, 4], "volume": 80}
+assert s == {"on": True, "time": "09:40", "days": [0, 1, 2, 3, 4], "volume": 80,
+             "arrive_on": True, "arrive_from": "08:30", "arrive_to": "09:30"}
 assert not morning.due(T(2026, 12, 29, 9, 39, 59), s, "")
 assert morning.due(T(2026, 12, 29, 9, 40, 3), s, "2026-12-28")
 assert not morning.due(T(2026, 12, 29, 9, 40, 8), s, "2026-12-29")       # said already

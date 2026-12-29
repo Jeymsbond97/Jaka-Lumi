@@ -60,6 +60,14 @@ speaker is back at its usual one. Time, days, volume and on / off:
 `GET /morning`, `POST /morning` `{"on": true, "time": "09:40", "days": [0, 1, 2, 3, 4], "volume": 80}` (0 = Monday), kept in
 `data/morning.json`.
 
+### Morning arrivals
+
+On the same days from 08:30 to 09:30 each person who comes in through the door hears one short hello, once, whatever the
+switches (`tasks/wave_greet.py` `_arrival_voice`, lines in `tasks/morning.py` `ARRIVE`: Monday, Friday, other days, several
+people at once). Someone back again hears nothing. People are told apart by the face, or by the clothes when they went out
+in between; it is kept in memory only. Lumi must stand on its charger, facing the door. Outside these hours the door works
+as before, by the switches. `POST /morning` `{"arrive_on": true, "arrive_from": "08:30", "arrive_to": "09:30"}`.
+
 ## 3. Sound direction
 
 The vendor code only records audio; it does not read a direction-of-arrival angle from the module. Lumi computes the direction itself from the six ring channels (`audio/doa.py`):

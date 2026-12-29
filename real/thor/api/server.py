@@ -769,6 +769,9 @@ class MorningBody(BaseModel):
     time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$", examples=["09:40"], description="HH:MM")
     days: list[Annotated[int, Field(ge=0, le=6)]] | None = Field(None, description="0 = Monday ... 6 = Sunday")
     volume: int | None = Field(None, ge=0, le=100, description="% of the speaker for the greeting only")
+    arrive_on: bool | None = Field(None, description="greet each person who comes in in the morning, once")
+    arrive_from: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$", examples=["08:30"])
+    arrive_to: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$", examples=["09:30"])
 
 
 @app.get("/morning", tags=["voice"], summary="The daily greeting to the staff: on, its time and days")
@@ -782,6 +785,13 @@ def morning_set(body: MorningBody):
     if "days" in changes:
         changes["days"] = sorted(set(changes["days"]))
     return morning.save(**changes)
+
+
+def _arrive_free():
+    """The staff's morning greeting at the door may be said by this process: on the charger, nothing running."""
+    st = agv.status()
+    return bool(st.get("charge_state")) and st.get("move_status") != "running" and \
+        running_now() in (None, "wave_greet")
 
 
 def _say_morning(text):
@@ -2687,5 +2697,6 @@ if __name__ == "__main__":
     threading.Thread(target=_supervise, daemon=True).start()
     wave_greet.start(lambda: read_modes()["wave_greet"],
                      lambda: not assistant_pids() and running_now() in (None, "wave_greet"),
-                     lambda: modes_set(ModesBody(wave_greet=False, welcome=False)))
+                     lambda: modes_set(ModesBody(wave_greet=False, welcome=False)),
+                     arrive=_arrive_free, arrive_here=lambda: not assistant_pids())   # lumi.py greets while it runs
     uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")

@@ -22,6 +22,7 @@ controller turned off are switched back on (enable only, never power: power off 
 AUTO_ENABLE_MAX times in AUTO_ENABLE_WINDOW_S, after that the switches are needed. The door's words go on meanwhile
 (owner review, 2026-12-11: the voice greeting re-arms by itself).
 """
+import datetime
 import itertools
 import json
 import math
@@ -36,7 +37,7 @@ import numpy as np
 
 from manipulation import arm_route, wave
 from robot import head, motion
-from tasks import door_lines, wave_lines
+from tasks import door_lines, morning, wave_lines
 from robot import arm
 from vision import camview, pose, reid, waving
 
@@ -419,7 +420,7 @@ def _watch(cam):
     """Every frame of camera `cam` while the switch is on: who waves, where (_seen[cam])."""
     watcher, last, intr = waving.Watcher(), 0.0, None
     while True:
-        if not _on():
+        if not (_on() or _arriving()):
             watcher, intr = waving.Watcher(), None
             time.sleep(0.5)
             continue
@@ -1590,6 +1591,9 @@ def _door_voice(now):
     the arm (_task_running: a flower run, a fetch) only a log line. Elsewhere (off the charger, the switches off)
     nobody at the door is spoken to, later either."""
     st = _st
+    if any(not e["said"] for e in _door_events) and _arriving() and _arrive():
+        _arrival_voice(now)
+        return
     if _door_ok():
         if _talking():
             return
@@ -1630,6 +1634,85 @@ def _door_voice(now):
         e["said"] = True
 
 
+class _Arrivals:
+    """The staff greeted this morning, each once (owner, 2026-12-29). The face tells who it is; the clothes alone only
+    for someone who went out meanwhile: two people in like coats, one after the other, are both greeted. In RAM only."""
+
+    def __init__(self):
+        self.day, self.people = None, []         # people: [{"who": reid.Person, "out": went out since}]
+
+    def _alike(self, e, now):
+        if self.day != door_lines.day(now):
+            self.day, self.people = door_lines.day(now), []
+        k = e.get("track") or {}
+        hits = [(reid.likeness(k.get("look"), k.get("face"), p["who"].look, p["who"].face), p) for p in self.people
+                if reid.alike(k.get("look"), k.get("face"), p["who"].look, p["who"].face)]
+        return k.get("look"), k.get("face"), sorted(hits, key=lambda h: (h[0][0] == "face", h[0][1]), reverse=True)
+
+    def left(self, e, now):
+        for _, p in self._alike(e, now)[2][:1]:
+            p["out"] = True
+
+    def new(self, e, now):
+        """True when the one who came in (event `e`) was not greeted yet today; they are from now on."""
+        look, face, hits = self._alike(e, now)
+        for (by, _), p in hits:
+            if by == "face" or p["out"]:
+                p["who"].seen(look, face, now)
+                p["out"] = False
+                return False
+        if look is not None or face is not None:
+            self.people.append({"who": reid.Person(look, face, now), "out": False})
+        return True
+
+
+_arrivals = _Arrivals()
+_arrive = lambda: False              # the staff's morning greeting may be said now (on the charger, free); set by start()
+_arrive_here = lambda: False         # this process says it (the API, or lumi.py while it runs); set by start()
+_arriving_now = {"t": 0.0, "on": False}   # _arriving's last answer, kept ARRIVING_S
+ARRIVING_S = 2.0
+
+
+def _arriving():
+    """The hour the staff come in (tasks/morning.py), greeted by this process: whatever the switches."""
+    a = _arriving_now
+    if time.time() - a["t"] > ARRIVING_S:
+        a["on"] = bool(morning.arriving(datetime.datetime.now(), morning.settings()) and _arrive_here())
+        a["t"] = time.time()
+    return a["on"]
+
+
+def _arrival_voice(now):
+    """The staff come in (_arriving): a hello to each person once, one line for several at once; nothing to someone
+    back again. Someone leaving gets the usual goodbye only with the switches on for it. Words only; with Welcome on the
+    hand waves to them as always (_st "hello")."""
+    if _talking():
+        return
+    out = _door_take("out", now)
+    for e in out:
+        _arrivals.left(e, now)
+    if out:
+        if _on() and _door_ok():
+            if _bye(_lang(), now, n=len(out), events=out):
+                _st["bye"], _st["held_at"] = (out[0]["bearing"], now), 0.0
+                return
+        else:
+            _door_staff(out, "out", now)
+    ins = _door_take("in", now)
+    if not ins:
+        return
+    _door_staff(ins, "in", now)                  # remembered for the rest of the day
+    _door_said["in"] = max(e["t"] for e in ins)
+    new = [e for e in ins if _arrivals.new(e, now)]
+    log(f"morning: {len(ins)} came in, {len(new)} not greeted yet today")
+    if new:
+        _say(morning.arrive_lines(datetime.datetime.fromtimestamp(now), len(new)), 1, True)
+        if _on():
+            _st["hello"], _st["held_at"] = (new[0]["bearing"], now), 0.0
+            _mark_passed()
+            _st["people_wave"] = _st["idle_at"] = now
+
+
 _voice_lock = threading.Lock()       # one _door_voice at a time: step's and _voice_run's
 
 
@@ -1651,7 +1734,7 @@ def _voice_run(stop=None):
     while stop is None or not stop.is_set():
         time.sleep(VOICE_EVERY_S)
         try:
-            if _on is not None and _on() and any(not e["said"] for e in _door_events):
+            if _on is not None and (_on() or _arriving()) and any(not e["said"] for e in _door_events):
                 _door_voice_once(time.time())
         except Exception as e:           # never the arm's stop (_stopped): only words here
             log(f"door voice: {e!r}")
@@ -1982,7 +2065,7 @@ def lower(wait_s=10.0, speed=None):
 
 def start(on, free, off, free_every=FREE_EVERY_S, rest=None, rest_arm=None, idle=None, talk=None, welcome=None,
           home=None, drive_on=None, lang=None, at_dock=None,
-          door_home=None, chat=None):
+          door_home=None, chat=None, arrive=None, arrive_here=None):
     """`on()`: the switch is on; `free()`: nothing else has the robot (asked every `free_every` s); `off()`: turn the
     switch off; `rest()`: the waist's angle when the hand is down (the front unless given); `rest_arm()`: the arm's
     pose then (arm_route.rest_pose unless given); `idle()`: nothing asked for a while, a wave every IDLE_WAVE_EVERY_S
@@ -1991,7 +2074,10 @@ def start(on, free, off, free_every=FREE_EVERY_S, rest=None, rest_arm=None, idle
     `lang()`: 0 English / 1 Korean to greet in (Korean unless given); `at_dock()`: on the charger facing the door, the
     head rests toward DOOR (never unless given); `door_home()`: the door's hello and goodbye (`home` unless given);
     `chat()`: Lumi is in its own conversation, someone coming in gets a short word between its sentences (docked with
-    Welcome on and not door_home, unless given)."""
+    Welcome on and not door_home, unless given); `arrive()`: the staff's morning greeting may be said now, `arrive_here()`:
+    by this process (both never unless given)."""
+    global _arrive, _arrive_here
+    _arrive, _arrive_here = arrive or _arrive, arrive_here or _arrive_here
     global _on, _free, _off, FREE_EVERY_S, _rest, _rest_arm, _idle, _talk, _welcome, _home
     global _drive_on, _lang, _at_dock, _door_home, _chat
     _lang, _at_dock, _door_home, _chat = lang or _lang, at_dock or _at_dock, door_home, chat or _chat
