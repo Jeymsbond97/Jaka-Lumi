@@ -1,0 +1,85 @@
+"""A table found by the front of its top: a thin level slab with nothing right above or below it. A shiny white top gives
+the depth camera hardly any points, only its rim does; the level top search then took the wall behind for it (12-29)."""
+import numpy as np
+
+COL_MM = 20.0                # the view is cut into columns this wide across the arm's y
+NEAR_MM = (350.0, 1250.0)    # the rim is looked for this far in front of the arm base ...
+SIDE_MM = 700.0              # ... and at most this far to a side
+DEEP_MM = 25.0               # a column's front: its points within this of the nearest one
+SLAB_MM = (12.0, 60.0)       # the rim is this tall (30 measured)
+OVER_MM = (25.0, 150.0)      # nothing stands this far above the rim's top at its front (a person, a box) ...
+UNDER_MM = (30.0, 150.0)     # ... nor this far under its foot (a cupboard, a seat)
+COL_POINTS = 5               # a column's front has at least this many points
+STRAY = 0.05                 # ... but for this share of its points (stray ones)
+LEVEL_MM = 20.0              # neighbouring columns' tops differ less than this
+GAP_COLS = 6                 # ... at most this many columns apart (a cup at the edge hides some)
+STEP_MM = 45.0               # ... and their fronts less than this (a round table curves away)
+WIDE_MM = 160.0              # the rim is at least this wide
+IN_MM = 150.0                # a spot lies this far in from the front there
+THING_MM = 15.0              # what is this far above the top stands on it
+FREE_SIDE_MM = 100.0         # a spot keeps this from it sideways, as far as the hand comes in ...
+EDGE_MM = (50.0, 50.0)       # ... but this near the rim only what is this tall (12-29: the bare edge read 27 mm high)
+THING_POINTS = 8             # ... seen with at least this many points
+FREE_BEHIND_MM = 200.0       # ... and this behind the spot (a laptop: its keyboard is too flat to tell, its screen is not)
+
+
+def find(p, band):
+    """The nearest rim in the points `p` (N, 3; mm, arm frame) with its top within `band`: {"table" (its top, mm),
+    "front" [(x, y) of each column], "things" (N, 2) of what stands on it}; None when there is none."""
+    p = p[~np.isnan(p[:, 2])]
+    p = p[(np.abs(p[:, 0]) < SIDE_MM) & (p[:, 1] > NEAR_MM[0]) & (p[:, 1] < NEAR_MM[1])]
+    low, high = band[0] - SLAB_MM[1], band[1]
+    col = np.floor(p[:, 0] / COL_MM).astype(int)
+    cols = {}
+    for c in np.unique(col):
+        q = p[col == c]
+        r = q[(q[:, 2] > low) & (q[:, 2] < high)]
+        if len(r) < COL_POINTS:
+            continue
+        y = np.sort(r[:, 1])
+        y0s = [y[0]]                                      # each depth where something begins, the nearest first (the
+        for v in y:                                       # arm's own cable or a stray point may hang before the rim)
+            if v - y0s[-1] > DEEP_MM:
+                y0s.append(v)
+        for y0 in y0s[:6]:
+            f = q[(q[:, 1] >= y0) & (q[:, 1] < y0 + 2 * DEEP_MM)]
+            s = f[(f[:, 2] > low) & (f[:, 2] < high)]
+            if len(s) < COL_POINTS:
+                continue
+            top, foot = np.percentile(s[:, 2], (95, 5))
+            over = (f[:, 2] > top + OVER_MM[0]) & (f[:, 2] < top + OVER_MM[1])
+            under = (f[:, 2] < foot - UNDER_MM[0]) & (f[:, 2] > foot - UNDER_MM[1])
+            if SLAB_MM[0] <= top - foot <= SLAB_MM[1] and band[0] <= top <= band[1] and max(over.sum(), under.sum()) < max(2, STRAY * len(s)):
+                cols[int(c)] = (float(top), float(np.median(s[:, 1])))
+                break
+    best = []
+    for ref, _ in cols.values():                          # a column at another height (a stray one) is passed over
+        run = []
+        for c in [c for c in sorted(cols) if abs(cols[c][0] - ref) <= LEVEL_MM / 2] + [None]:
+            if c is None or run and (c - run[-1] > GAP_COLS or abs(cols[c][1] - cols[run[-1]][1]) > STEP_MM * (c - run[-1])):
+                best = max(best, run, key=len)
+                run = []
+            run.append(c)
+    if not best or (best[-1] - best[0] + 1) * COL_MM < WIDE_MM or len(best) < WIDE_MM / COL_MM / 2:
+        return None
+    top = float(np.median([cols[c][0] for c in best]))
+    front = [((c + 0.5) * COL_MM, cols[c][1]) for c in best]
+    on = (p[:, 2] > top + THING_MM) & (p[:, 2] < top + 300.0) & (p[:, 0] > front[0][0] - FREE_SIDE_MM) & \
+        (p[:, 0] < front[-1][0] + FREE_SIDE_MM) & (p[:, 1] < min(y for _, y in front) + IN_MM + FREE_BEHIND_MM + 200.0)
+    in_by = p[:, 1] - np.interp(p[:, 0], *zip(*front))    # before the rim: the arm's own parts; right at it the glare
+    on &= (in_by > -DEEP_MM) & ((in_by > EDGE_MM[0]) | (p[:, 2] > top + EDGE_MM[1]))   # of the edge reads higher
+    return {"table": top, "front": front, "things": p[on][:, :2]}
+
+
+def spots(rim):
+    """Free (x, y) on the table IN_MM in from its front, the middle of the rim first: nothing stands where the hand comes in."""
+    f, t = rim["front"], rim["things"]
+    mid = (f[0][0] + f[-1][0]) / 2
+    out = []
+    for x, y in sorted(f, key=lambda q: abs(q[0] - mid)):
+        if x - f[0][0] < FREE_SIDE_MM / 2 or f[-1][0] - x < FREE_SIDE_MM / 2:
+            continue                                      # too near the rim's end
+        y = y + IN_MM
+        if ((np.abs(t[:, 0] - x) < FREE_SIDE_MM) & (t[:, 1] < y + FREE_BEHIND_MM)).sum() < THING_POINTS:
+            out.append((float(x), float(y)))
+    return out

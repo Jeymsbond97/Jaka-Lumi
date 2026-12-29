@@ -25,7 +25,7 @@ from robot import agv
 from robot import motion
 from tasks import fetch
 from tasks import shop_pick
-from vision import products
+from vision import camview, products, table_rim
 
 ROOT = Path(__file__).resolve().parents[1]      # the project folder
 CONFIG_FILE = ROOT / "data" / "shop.json"
@@ -102,6 +102,8 @@ def _run(product, say):
                                                  # closer (the torso camera finds it again): it faces where Lumi drives
 
     def straight(*a, **k):                       # a turn's check looks the way it turns: ahead again before driving
+        if len(a) < 2:
+            k.setdefault("speed", STRAIGHT_M_S)
         _head_ahead()                            # straight (owner 12-23: it drove looking left)
         return own[2](*a, **k)
     fetch._straight_clear = straight
@@ -133,16 +135,18 @@ def _order(product, say, cfg, en, ko):
         fetch._step(STEP_SHELF)
         fetch._drive_pose()
         fetch._drive_to({"marker": cfg["shelf"]}, say)
+        fetch._waist_front()                     # the shelf is looked at and measured from the front only
         _onto_marker(cfg["shelf"])
         fetch._step(STEP_FIND)
         lift = (products.taught()["shelf"] or {}).get("lift_mm")
         if lift is not None:
             fetch._lift_to(lift)                 # the camera sees the shelf as it did when the products were taught
         try:
+            planned = False
             at_store = agv.pose()                # where the base stood at the store marker: back here with the
             if cfg["pick"] and shop_pick.taught() and "hand" in products.taught()["products"].get(product, {}):
-                _stand_for(product, en)          # wherever it stands on the shelf
-            hit, others, shelf = _find(product)  # product before the arm goes up
+                planned = _stand_for(product, en) == HERE   # wherever it stands on the shelf
+            hit, others, shelf = _find(product, face=not planned)   # product before the arm goes up
             if hit is None:
                 fetch._drive_pose()              # the hand up again
                 raise fetch.FetchError(f"I can't find the {en} on the shelf.", f"선반에서 {ko}를 찾을 수 없어요.")
@@ -197,7 +201,7 @@ def _order(product, say, cfg, en, ko):
             if any(r is not None and r < products.FINGER_ROOM_MM for r in (left, right)):
                 raise fetch.FetchError(f"Something stands too close to the {en}: my fingers would touch it.",
                                        f"{ko} 옆에 다른 상품이 너무 가까워서 집을 수 없어요.")
-            shop_pick.pick(product, hit, shelf, en, ko, step_back=lambda: _back_to(at_store))
+            shop_pick.pick(product, hit, shelf, en, ko, step_back=lambda: _back_to(at_store, shelf), others=others)
         else:
             fetch.log("picking is off (data/shop.json): going on with an empty hand")
             fetch._drive_pose()                  # the hand up from the look
@@ -218,6 +222,7 @@ SWEET_SIDE_MM = 100.0        # sweet_spot: this far right of the taught grasp ..
 SWEET_DEPTH_MM = 50.0        # ... and this far deeper into the shelf
 STAND_BACK_M = 0.18          # the base stands this far back from where the grasp was taught (the lip about as far as
                              # at the store marker), the hand up; the arm goes down to shop_look there and closes in
+STAND_LOOKS = 3              # looks of the torso camera for it from one place
 STAND_TRIES = 3              # torso looks and drives to stand for the product at most
 STAND_POS_M = 0.015          # nearer than this: no drive
 STAND_SIDE_OK_M = 0.03       # this near to a side (and facing within ALIGN_DEG): no turn, the hand centres it
@@ -227,6 +232,7 @@ LOW_SWEEP_STEPS = 8          # a turn is checked at this many angles
 STAND_DEG = 2.0              # a turn smaller than this: none
 STAND_RUN_M = 0.35           # a goal to a side less than this far ahead: the base backs first (small turns)
 STAND_BACK_MAX_M = 0.4       # ... at most this far
+SIDE_TURN_MAX_DEG = 60.0     # never backwards from the store place (_never_back): to the side by a turn of at most this
 TABLE_TRIES = 3             # looks for the table before the put down, the torso camera's taken first
 MARKER_TOL_M = 0.03         # the base this far from the store marker along its heading: driven straight onto it
 MARKER_FIX_MAX_M = 0.5       # ... at most this far
@@ -281,13 +287,19 @@ def _refind(product, world, last):
     return {**last, "centre_mm": [round(float(x), 1), round(float(y), 1)]}, seen, shelf
 
 
-def _find(product):
+def _find(product, face=True):
     """Where `product` stands: the torso camera finds the shelf's lip (and what has depth), then, when the product's
     hand look is taught and the app pose products.HAND_POSE is saved, the arm goes there and the hand camera finds it
     from close (a brown glass bottle gives the torso camera no depth). Returns (hit or None, the other things there,
-    the shelf's lip)."""
+    the shelf's lip). `face`: the base first turns to the shelf as taught; not when _stand_for found the way from how it
+    stands (12-29: the turn put the soymilk out of the reach that had just been worked out)."""
     data = products.taught()
-    seen, shelf, color = products.capture(after=time.time() + products.FRAME_LAG_S, prior=data["shelf"])
+    known = list(_seen_here) if not face else []
+    _seen_here.clear()
+    if known:
+        (seen, shelf), color = known, None
+    else:
+        seen, shelf, color = products.capture(after=time.time() + products.FRAME_LAG_S, prior=data["shelf"])
     if color is not None:
         products.draw(color, seen, products.ROOT / "logs" / "shop_order_torso.jpg", lambda i, t: str(i))
     fetch.log(f"torso camera: shelf {shelf.get('kind')} z {shelf.get('z_mm')} front {shelf.get('near_mm')}, "
@@ -298,7 +310,11 @@ def _find(product):
         return hit, _others(hit, seen), shelf
     if shelf.get("kind") != "lip":
         raise products.ProductError("I can't see the shelf's front edge.")
-    turn = _align_turn(shelf)
+    turn = _align_turn(shelf) if face else None
+    if turn is not None:
+        hit = products.find(product, seen)               # in reach as the base stands: turned away from it the waist had
+        if hit is not None and _ahead_and_turn(product, hit, _others(hit, seen), shelf) is not None:   # to go 30 deg (12-29)
+            turn = None
     if turn is not None:                                 # shop_look looks where the shelf stood when the grasp was
         fetch.log(f"the shelf stands {-turn:+.1f} deg from where shop_look looks: the base turns {turn:+.1f} deg first, "
                   f"the hand up")                        # taught (12-23: at the new store marker it looked at the wall)
@@ -318,20 +334,59 @@ def _find(product):
         fetch.log(f"shop_look from here: {why}; backing {LOOK_BACK_M:.2f} m first")
         fetch._go_on()
         fetch._straight_clear(-LOOK_BACK_M)
+        known = []
         seen, shelf, color = products.capture(after=time.time() + products.FRAME_LAG_S, prior=data["shelf"])
         if shelf.get("kind") != "lip":
             raise products.ProductError("I can't see the shelf's front edge.")
     fetch._go_on()
     fetch.log(f"arm to {products.HAND_POSE} slowly: the hand camera looks at the shelf")
-    arm_route.goto_saved(products.HAND_POSE, holding=False, speed=shop_pick.MOVE_SPEED, seq=seq)
+    arm_route.goto_saved(products.HAND_POSE, holding=False, speed=LOOK_SPEED, seq=seq, last_speed=shop_pick.MOVE_SPEED)
+    hit = products.find(product, seen) if known else None
+    if hit is not None:                                  # seen from right here before the arm came down: no second look
+        return hit, _others(hit, seen), shelf
     return _hand_find(product, seen, shelf)
 
 
-def _hand_find(product, seen, shelf):
-    """The hand camera's look from where the arm is (shop_look), its things paired with the torso camera's `seen`:
-    (hit or None, the others, shelf)."""
-    time.sleep(HAND_SETTLE_S)                            # the arm still and its pose read anew before the picture
+LOOK_SPEED = "normal"        # the arm's way to shop_look, its last move down by the shelf shop_pick.MOVE_SPEED (12-29: 106 s
+                             # when all of it was slow)
+LOOK_TRIES_MOVED = 2         # ... and after a step straight in: where the base brought it is known (12-29: 16 s of looks)
+LOOK_TRIES = 3               # looks of the torso camera for a product before the hand camera is asked
+
+
+def _torso_find(product, seen, shelf, moved):
+    """`product` by its kept looks with the torso camera, the arm at shop_look: (hit, others, shelf), None when it has no
+    looks or is not made out in LOOK_TRIES looks. `seen`: the things of the look before, `moved` when the base or the
+    waist moved since (then only for what stands beside it)."""
+    if not products.taught()["products"].get(product, {}).get("looks"):
+        return None
+    now, sup = ([], shelf) if moved else (seen, shelf)
+    for _ in range(LOOK_TRIES_MOVED if moved else LOOK_TRIES):
+        fetch._go_on()
+        try:
+            new, lip, _ = products.capture(after=time.time() + products.FRAME_LAG_S, prior=shelf)
+        except products.ProductError as e:
+            fetch.log(f"torso camera: {e}")
+            continue
+        if lip.get("kind") != "lip":
+            continue
+        now, sup = products.together(now, new), lip
+        hit = products.find(product, now)
+        if hit is not None:
+            fetch.log(f"torso camera: the {PRODUCTS[product][0]} at {hit['centre_mm']}, cost {hit['cost']}, "
+                      f"{len(now)} things there")
+            return hit, _others(hit, products.together(seen, now)), sup
+    return None
+
+
+def _hand_find(product, seen, shelf, moved=False):
+    """Where the product is, the arm at shop_look: the torso camera by the product's kept looks first (the gripper's
+    fingers cover much of the hand camera's view since 12-28: a can stood wholly behind one), else the hand camera, its
+    things paired with the torso camera's `seen`: (hit or None, the others, shelf)."""
     fetch._go_on()
+    got = _torso_find(product, seen, shelf, moved)
+    if got is not None:
+        return got
+    time.sleep(HAND_SETTLE_S)                            # the arm still and its pose read anew before the picture
     hand, img = products.hand_look(shelf, seen)
     products.draw(img, [dict(t, round=False) for t in hand], products.HAND_PICTURE, lambda i, t: str(i))
     fetch.log(f"hand camera: {len(hand)} things on the shelf: " + ", ".join(
@@ -430,6 +485,31 @@ def drive_plan(pose, goal, run_m, side_ok_m=0.0):
     return steps
 
 
+_seen_here = []              # [things, shelf] of that look: _find goes on with it, the base has not moved since
+HERE = "here"                # _stand_for: the product is taken from where the base stands (a step ahead and the waist at most)
+
+
+def _never_back(steps, pose, goal, en):
+    """`steps` without backing away: the base never goes behind the store place (what stands there is right behind it;
+    owner, 12-29). A way that starts backwards is planned again as a turn, straight ahead and the last turn; the order
+    ends and says so when that would go backwards too or turn further than SIDE_TURN_MAX_DEG."""
+    if not any(k == "back" or k == "straight" and v < 0 for k, v in steps):
+        return steps
+    steps = drive_plan(pose, goal, -math.inf, STAND_SIDE_OK_M)
+    if any(k == "straight" and v < 0 or k == "turn" and abs(v) > SIDE_TURN_MAX_DEG for k, v in steps):
+        fetch.log(f"the {en} only by backing away from the store place: not done")
+        raise fetch.FetchError(f"I can't reach the {en} from here.", "여기서는 상품에 손이 닿지 않아요.")
+    return steps
+
+
+def _likeness(product, seen):
+    """How like `product` each thing seen is, for the log."""
+    known = products.taught()["products"].get(product, {})
+    if not known.get("looks"):
+        return f"{len(seen)} things"
+    return ", ".join(f"{t.get('colour')} {products.look_cost(t, known)[0]:.2f}" for t in seen if "hist" in t) or "nothing there"
+
+
 def _stand_for(product, en):
     """The base to where the product stands for the arm as it stood when the grasp was taught (wherever it is on
     the shelf, owner 12-23), STAND_BACK_M back from there: the torso camera finds it (the hand up), the base turns,
@@ -443,6 +523,13 @@ def _stand_for(product, en):
             if color is not None:
                 products.draw(color, seen, products.ROOT / "logs" / "shop_order_torso.jpg", lambda i, t: str(i))
             hit = products.find(product, seen) if shelf.get("kind") == "lip" else None
+            for _ in range(STAND_LOOKS - 1):             # missed in one look: once more before the way without it (12-29)
+                if hit is not None or shelf.get("kind") != "lip":
+                    break
+                fetch.log(f"the {en} not made out, looking again: " + _likeness(product, seen))
+                new, shelf, _ = products.capture(after=time.time() + products.FRAME_LAG_S, prior=data["shelf"])
+                seen = products.together(seen, new)
+                hit = products.find(product, seen) if shelf.get("kind") == "lip" else None
         except products.ProductError as e:
             fetch.log(f"standing for the {en}: {e}")
             return False
@@ -454,6 +541,15 @@ def _stand_for(product, en):
             shop_pick.use(shop_pick.nearest(g))
             taught = shop_pick.taught()
             fetch.log(f"grasp taught at {taught.get('slot', 'first')} ({taught['grasp_mm'][:2]}) for the {en}")
+            if _in_reach_here(product, hit, _others(hit, seen), shelf):
+                fetch.log(f"the {en} is in reach from here: the base stays")
+                _seen_here[:] = [seen, shelf]
+                return HERE
+            both = _ahead_and_turn(product, hit, _others(hit, seen), shelf)
+            if both is not None:
+                fetch.log(f"the {en} is in reach {both[0]:.2f} m straight ahead with the waist turned {both[1]:+.0f} deg")
+                _seen_here[:] = [seen, shelf]
+                return HERE
         pose = agv.pose()
         goal = stand_pose(g, shelf["dir"], pose, fetch.arm_yaw(), fetch.arm_xy(), taught, STAND_BACK_M)
         steps = drive_plan(pose, goal, STAND_RUN_M, STAND_SIDE_OK_M)
@@ -462,6 +558,7 @@ def _stand_for(product, en):
                   + (", ".join(f"{k} {v:+.2f}" for k, v in steps) or "here already"))
         if not steps:
             return True
+        steps = _never_back(steps, pose, goal, en)
         while steps:                                    # each step from where the base really is: a drive cut
             k, v = steps.pop(0)                         # short by an obstacle must not push the rest at the shelf
             fetch._go_on()
@@ -573,6 +670,12 @@ def _reposition_low(product, hit, others, shelf, en):
                                                              or "here already") + (f" refused: {why}" if why else ""))
     if why is not None or not steps:
         return None
+    ahead = _never_back(steps, start, goal, en)
+    if ahead is not steps:
+        steps, why = ahead, low_plan_problem(ahead, start, shelf, yaw, t)
+        if why is not None or not steps:
+            fetch.log(f"standing for the {en} with the arm down, never backwards, refused: {why}")
+            return None
     while steps:
         k, v = steps.pop(0)
         fetch._go_on()
@@ -593,9 +696,9 @@ def _reposition_low(product, hit, others, shelf, en):
             last = math.degrees(_wrap(goal[2] - agv.pose()[2]))
             steps = [("turn", last)] if abs(last) >= STAND_DEG else []
     seen, sup = carried([hit] + list(others), shelf, start, agv.pose(), yaw, t)
-    got = _hand_find(product, seen, sup)
+    got = _hand_find(product, seen, sup, moved=True)
     if got[0] is None:
-        got = _hand_find(product, seen, sup)
+        got = _hand_find(product, seen, sup, moved=True)
     if got[0] is None:
         fetch.log(f"the hand camera did not make out the {en} after standing for it: where it was, moved with the base")
         got = (seen[0], got[1], got[2])
@@ -639,6 +742,210 @@ def _moved(things, shift):
     return out
 
 
+WAIST_TURNS_DEG = tuple(float(k * a) for a in range(5, 31, 5) for k in (1, -1))   # the waist carries the arm to a product to its side: tried in
+                             # this order before the base comes closer (owner, 12-29: with 20 deg all three were in reach
+                             # from where only the middle one was)
+WAIST_CLEAR_MM = 20.0        # the fingertips stay this far in front of the lip all the way of such a turn, at shop_look
+WAIST_SPARE_MM = 15.0        # ... and the product could stand this much deeper: not at the very end of the reach
+WAIST_STEP_DEG = 5.0
+LIP_NEAR_MM = 90.0           # the base comes in only until the fingertips at shop_look are this far from the lip (_ahead_and_turn)
+WAIST_ASIDE_MM = 150.0        # a product further than this to one side: only turns to that side are tried
+ELBOW_LEFT_DEG = 30.0       # the elbow this much bent through the whole pick is room enough (12-29: the soymilk at the
+                             # tray's left end left 3 deg with the waist at 20, 53 at 30)
+WAIST_BACK_M = 0.15          # backed less than this after a pick with the waist turned: it turns back only when clear of the shelf
+
+
+def _waist_carried(things, shelf, deg):
+    """(things, shelf) in the arm frame after the waist turned `deg` (+ left): the arm goes round the column with it, so
+    they go round the other way."""
+    c, R = np.asarray(fetch.head_cam.head_centre()[:2], float), fetch._rot(-deg)
+    turn = lambda p: c + R @ (np.asarray(p[:2], float) - c)
+    d = np.array(shelf["dir"][:2], float)
+    d = d / np.linalg.norm(d)
+    side, e = np.array([d[1], -d[0]]), R @ d
+    sup = dict(shelf, dir=[float(v) for v in e], near_mm=float(turn(d * shelf["near_mm"]) @ e))
+    if shelf.get("side_mm"):
+        sup["side_mm"] = [float(turn(d * shelf["near_mm"] + side * s) @ np.array([e[1], -e[0]])) for s in shelf["side_mm"]]
+    out = []
+    for t in things:
+        t = dict(t)
+        for k in ("centre_mm", "front_mm", "grasp_mm"):
+            if k in t:
+                t[k] = [*(round(float(v), 1) for v in turn(t[k])), *t[k][2:]]
+        out.append(t)
+    return out, sup
+
+
+def _left_after(product, hit, others, shelf, deg):
+    """How far the elbow stays bent (deg) while the arm takes the product with the waist turned `deg` (+ left) from the
+    front; None when it does not reach it or the hand at shop_look would come too near the lip on the way. Nothing moves."""
+    look = motion.saved_poses()[products.HAND_POSE]
+    d = np.array(shelf["dir"][:2], float)
+    if deg:
+        f = _forward()
+        aside = float(np.array([-f[1], f[0]]) @ np.array(hit["centre_mm"][:2]))   # + the product to the left
+        if abs(aside) > WAIST_ASIDE_MM and aside * deg < 0:              # away from it: not worth the second it takes
+            return None
+        way = np.linspace(0.0, deg, int(abs(deg) / WAIST_STEP_DEG) + 1)
+        clear = [shop_pick.look_clearance(_waist_carried([], shelf, a)[1]) for a in way]
+        if any(c is None or c < WAIST_CLEAR_MM for c in clear):
+            return None
+    deeper = dict(hit, centre_mm=[*(np.array(hit["centre_mm"][:2]) + d / np.linalg.norm(d) * WAIST_SPARE_MM),
+                                  *hit["centre_mm"][2:]])
+    moved, sup = [hit, deeper] + list(others), shelf
+    if deg:
+        moved, sup = _waist_carried(moved, shelf, deg)
+    left = shop_pick.elbow_left(shop_pick.grasp_point(dict(moved[0], id=product), sup), sup, look, moved[2:], product)
+    if left is None or not shop_pick.can_pick(shop_pick.grasp_point(dict(moved[1], id=product), sup), sup, look,
+                                              moved[2:], product):
+        return None
+    return left
+
+
+def _waist_turn_for(product, hit, others, shelf):
+    """The waist turn (deg, + left) after which the arm takes the product from where the base stands, None when none of
+    WAIST_TURNS_DEG does: the smallest that leaves the elbow ELBOW_LEFT_DEG bent, else the one that leaves it bent the
+    most. Nothing moves."""
+    if fetch.head_cam.head_centre() is None or abs(fetch._waist_turn()) > 1.0:
+        return None
+    best = None
+    for deg in WAIST_TURNS_DEG:
+        left = _left_after(product, hit, others, shelf, deg)
+        if left is None:
+            continue
+        if left >= ELBOW_LEFT_DEG:
+            return deg
+        if best is None or left > best[0]:
+            best = (left, deg)
+    return best and best[1]
+
+
+def _waist_in(product, hit, others, shelf, en):
+    """With the arm at shop_look: the waist turned to the product when that brings it into reach (_waist_turn_for), the
+    hand going to before the product meanwhile (owner, 12-29). (hit, others, shelf) as _close_in, where the look
+    before saw them, turned with the waist: the torso camera sees no shelf then (three looks for it took 17 s, 12-29), and
+    the hand camera centres the product (0-2 mm off). None when no turn does or the way is not clear."""
+    deg = _waist_turn_for(product, hit, others, shelf)
+    if deg is None:
+        return None
+    fetch.log(f"the {en} comes into reach with the waist turned {deg:+.0f} deg: the base stays")
+    fetch._go_on()
+    if not _turn_and_reach(product, hit, others, shelf, deg) and \
+            not fetch._waist_to(deg, in_place=True, vel=fetch.WAIST_SLOW_VEL, lidar=False):
+        return None
+    seen, sup = _waist_carried([hit] + list(others), shelf, fetch._waist_turn())
+    return seen[0], seen[1:], sup
+
+
+def _turn_and_reach(product, hit, others, shelf, deg):
+    """The waist to `deg` and the arm from shop_look to before the product at the same time. Checked first: the
+    fingertips stay in front of the lip at every arm point with every waist angle of the turn (whichever is
+    ahead), and the depth cameras see nothing in the sweep. False (nothing moved) when a check refuses."""
+    seen, sup = _waist_carried([hit] + list(others), shelf, deg)
+    if any(r is not None and r < products.FINGER_ROOM_MM for r in products.room(hit, others, shelf)):
+        return False                                     # _order says so, the arm still at shop_look
+    now = skills._joints()
+    try:
+        g = shop_pick.grasp_point(dict(seen[0], id=product), sup)
+        plan = shop_pick.pick_plan(g, sup, now, seen[1:], product)
+    except fetch.FetchError:
+        return False
+    to = plan["joints"]["before"]
+    for a in np.linspace(0.0, deg, int(abs(deg) / WAIST_STEP_DEG) * 2 + 1):
+        why = shop_pick.shelf_problem([now, to], _waist_carried([], shelf, float(a))[1])
+        if why:
+            fetch.log(f"the waist first, then the arm: together {why}")
+            return False
+    if not fetch.waist_with_arm(deg, to, shop_pick.MOVE_SPEED, vel=fetch.WAIST_SLOW_VEL):
+        return False
+    shop_pick.ready(plan, g)
+    return True
+
+
+def _in_reach_here(product, hit, others, shelf):
+    """The arm takes the product from where the base stands, the waist turned or not: no drive to stand for it."""
+    clear = shop_pick.look_clearance(shelf)
+    if clear is None or clear < WAIST_CLEAR_MM:
+        return False
+    g = shop_pick.grasp_point(dict(hit, id=product), shelf)
+    return shop_pick.can_pick(g, shelf, motion.saved_poses()[products.HAND_POSE], others, product) or \
+        _waist_turn_for(product, hit, others, shelf) is not None
+
+
+def _free_ahead(most):
+    """m the base can go straight ahead from here (at most `most`) before fetch._straight_clear stops it for an obstacle: a
+    step longer than that is no way to the product (12-29: 0.27 m planned, 0.15 m driven, the soymilk out of reach)."""
+    x, y, th = agv.pose()
+    free, last, k = 0.0, agv.clearance(x, y), 1
+    while free < most - 1e-9:
+        at = min(k * fetch.PROBE_STEP_M, most)
+        c = agv.clearance(x + at * math.cos(th), y + at * math.sin(th))
+        if c < fetch.BASE_HALF_M + fetch.CLEAR_M and c < last:
+            break
+        free, last, k = at, c, k + 1
+    return free
+
+
+def _ahead_and_turn(product, hit, others, shelf):
+    """(m, deg): the base's straight step and the waist turn that bring the product into reach with the smallest turn
+    (owner, 12-29: at 30 deg the hand swung far past the soymilk and the torso camera lost the shelf; 12 cm further in
+    10 deg are enough), then the shortest step and one CLOSE_STEP_M more when that is as good (a drive cut a little
+    short). The hand at shop_look stays LIP_NEAR_MM in front of the lip. None when nothing does. Nothing moves."""
+    f, d = _forward(), np.array(shelf["dir"][:2], float)
+    d = d / np.linalg.norm(d)
+    ways = []
+    for m in np.arange(0.0, _free_ahead(CLOSE_MAX_M) + 1e-9, CLOSE_STEP_M):
+        shift = -f * m * 1000.0
+        sup = dict(shelf, near_mm=float(shelf["near_mm"] + shift @ d))
+        clear = shop_pick.look_clearance(sup)
+        if clear is None or m and clear < LIP_NEAR_MM:
+            break
+        there = _moved([hit] + list(others), shift)
+        ways.append((float(m), there[0], there[1:], sup))
+    turns = WAIST_TURNS_DEG if fetch.head_cam.head_centre() is not None and abs(fetch._waist_turn()) <= 1.0 else ()
+    best = None
+    for deg in (0.0, *turns):
+        for k, (m, h, o, sup) in enumerate(ways):
+            left = _left_after(product, h, o, sup, deg)
+            if left is None:
+                continue
+            if left >= ELBOW_LEFT_DEG:
+                if m and k + 1 < len(ways) and (_left_after(product, *ways[k + 1][1:], deg) or 0.0) >= ELBOW_LEFT_DEG:
+                    m = ways[k + 1][0]
+                return m, deg
+            if best is None or left > best[0]:
+                best = (left, m, deg)
+    return best and best[1:]
+
+
+def _step_in(product, hit, others, shelf, en, s):
+    """With the arm at shop_look: the base `s` m straight ahead, then the hand camera looks again: (hit, others, shelf)."""
+    f = _forward()
+    d = np.array(shelf["dir"][:2], float)
+    d = d / np.linalg.norm(d)
+    shift = -f * s * 1000.0
+    fetch.log(f"the {en} comes into reach {s:.2f} m straight ahead: the base comes in, the arm stays down")
+    fetch._go_on()
+    went = fetch._straight_clear(float(s), speed=STEP_IN_M_S)
+    shift = -f * float(went) * 1000.0
+    sup = dict(shelf, near_mm=float(shelf["near_mm"] + shift @ d))
+    seen = _moved([hit] + list(others), shift)   # the torso camera's things where they are now (its view
+    got = _hand_find(product, seen, sup, moved=True)         # is behind the arm): the hand camera looks again
+    if got[0] is None and not products.taught()["products"].get(product, {}).get("looks"):   # once more before anything else
+        got = _hand_find(product, seen, sup, moved=True)
+    if got[0] is None and seen:                  # 12-23: the carton split in two narrow parts by its print
+        fetch.log(f"the hand camera did not make out the {en} from here: where the look before saw it, "
+                  f"moved with the base (the centring checks its colour)")
+        return seen[0], got[1], got[2]
+    true = products.TRUE_WIDTH_MM.get(product)
+    if (got[0] is not None and true and got[0].get("width_mm", true) < PARTIAL_SHARE * true
+            and hit.get("width_mm", 0) > got[0]["width_mm"]):
+        fetch.log(f"the {en} seen only {got[0]['width_mm']:.0f} mm wide from here (behind a finger): where "
+                  f"the look before saw it, moved with the base")   # 12-23: its centre came out 17 mm off
+        return seen[0], got[1], got[2]
+    return got
+
+
 def _close_in(product, hit, others, shelf, en):
     """With the arm at shop_look: the base straight ahead (no turn, the arm stays down) by the least of
     CLOSE_STEP_M steps that brings the product into the pick's reach, the fingertips never more than
@@ -646,49 +953,22 @@ def _close_in(product, hit, others, shelf, en):
     shelf) when the product is in reach (no move when it is already), None when no straight step brings it."""
     look = motion.saved_poses()[products.HAND_POSE]
     g = shop_pick.grasp_point(dict(hit, id=product), shelf)
-    if shop_pick.can_pick(g, shelf, look):
+    if shop_pick.can_pick(g, shelf, look, others, product):
         fetch.log(f"the {en} is in reach from shop_look: no step closer, the arm stays down")
         return hit, others, shelf
-    f = _forward()
-    d = np.array(shelf["dir"][:2], float)
-    d = d / np.linalg.norm(d)
-    t = shop_pick.taught() or {}
-    sweet = sweet_spot(t) if "grasp_mm" in t else np.array(g[:2], float)
-    fits = []                                    # every step that brings it into reach: the one nearest the sweet
-    for s in np.arange(CLOSE_STEP_M, CLOSE_MAX_M + 1e-9, CLOSE_STEP_M):   # spot, not the first (12-23: the first
-        shift = -f * s * 1000.0                  # left the grasp at the edge of the arm's reach)
-        sup = dict(shelf, near_mm=float(shelf["near_mm"] + shift @ d))
-        clear = shop_pick.look_clearance(sup)
-        if clear is not None and clear < -shop_pick.TIPS_OVER_LIP_MM:
-            break
-        g2 = np.array([g[0] + shift[0], g[1] + shift[1], g[2]])
-        if shop_pick.can_pick(g2, sup, look):
-            fits.append((float(np.linalg.norm(g2[:2] - sweet)), float(s)))
-    if fits:
-        if True:
-            s = min(fits)[1]
-            shift = -f * s * 1000.0
-            fetch.log(f"the {en} comes into reach {s:.2f} m straight ahead (nearest the arm's sweet spot of "
-                      f"{len(fits)} steps): the base comes in, the arm stays down")
-            fetch._go_on()
-            went = fetch._straight_clear(float(s))
-            shift = -f * float(went) * 1000.0
-            sup = dict(shelf, near_mm=float(shelf["near_mm"] + shift @ d))
-            seen = _moved([hit] + list(others), shift)   # the torso camera's things where they are now (its view
-            got = _hand_find(product, seen, sup)         # is behind the arm): the hand camera looks again
-            if got[0] is None:                           # once more before anything else
-                got = _hand_find(product, seen, sup)
-            if got[0] is None and seen:                  # 12-23: the carton split in two narrow parts by its print
-                fetch.log(f"the hand camera did not make out the {en} from here: where the look before saw it, "
-                          f"moved with the base (the centring checks its colour)")
-                return seen[0], got[1], got[2]
-            true = products.TRUE_WIDTH_MM.get(product)
-            if (got[0] is not None and true and got[0].get("width_mm", true) < PARTIAL_SHARE * true
-                    and hit.get("width_mm", 0) > got[0]["width_mm"]):
-                fetch.log(f"the {en} seen only {got[0]['width_mm']:.0f} mm wide from here (behind a finger): where "
-                          f"the look before saw it, moved with the base")   # 12-23: its centre came out 17 mm off
-                return seen[0], got[1], got[2]
-            return got
+    both = _ahead_and_turn(product, hit, others, shelf)
+    if both is not None and not both[0]:
+        return _waist_in(product, hit, others, shelf, en)
+    if both is not None:
+        fetch.log(f"the {en} comes into reach {both[0]:.2f} m straight ahead with the waist turned {both[1]:+.0f} deg")
+        near = _step_in(product, hit, others, shelf, en, both[0])
+        if (_left_after(product, *near, 0.0) or 0.0) < ELBOW_LEFT_DEG:    # looked at again from there: the waist does
+            g = shop_pick.grasp_point(dict(near[0], id=product), near[2])   # the rest, rather than a stretched arm
+            stay = near if shop_pick.can_pick(g, near[2], look, near[1], product) else None
+            near = _waist_in(product, *near, en) or stay
+        if near is None:                         # the base moved: what was seen before does not hold any more
+            raise fetch.FetchError(f"I can't get close enough to the {en}.", "상품에 충분히 가까이 갈 수 없어요.")
+        return near
     fetch.log(f"no straight step brings the {en} into reach from shop_look")
     return None
 
@@ -725,40 +1005,154 @@ def _at_counter(say, en=""):
 
 
 BACK_MAX_M = 0.5             # the base backs from the shelf at most this far after a pick (it stepped ~0.25 m closer)
+STRAIGHT_M_S = 0.10          # m/s of the straight moves of an order (fetch.AXIS_SPEED 0.05: the owner found it slow, 12-29)
+STEP_IN_M_S = 0.07           # ... of the step to the shelf
+BACK_SLOW_M = 0.05           # ... back from the shelf this far at fetch.AXIS_SPEED first
 BACK_MIN_M = 0.03            # ... short of that by more than this: logged
-BACK_ALWAYS_M = 0.10         # ... and at least this far, also when it took the product from where it stood (owner 12-23:
-                             # the store marker moved close to the shelf)
+BACK_ALWAYS_M = 0.10         # ... backed less than this, the arm goes up only when it stays clear of the shelf
 
 
-def _back_to(pose):
-    """The base straight back (slowly, no turn: the hand is still low in front of the shelf) by how far it stands
-    from `pose` (x, y, theta: where it was at the store marker), BACK_ALWAYS_M at least, the arm where the pick left
-    it (owner 12-23)."""
+def _clear_from(shelf, back_m):
+    """Why the held hand must not turn to the front with the waist and go up to shop_carry after the base backed `back_m`
+    from the shelf `shelf` (arm frame, as before backing); None when the fingertips stay in front of the lip."""
+    d = np.array(shelf["dir"][:2], float)
+    sup = dict(shelf, near_mm=float(shelf["near_mm"] + back_m * 1000 * (_forward() @ (d / np.linalg.norm(d)))))
+    js, w = skills._joints(), fetch._waist_turn()
+    tip = np.asarray(shop_pick.tips(motion.tcp())[:2], float)
+    for a in np.linspace(0.0, -w, max(2, int(abs(w) / WAIST_STEP_DEG) + 1)):
+        turned = _waist_carried([], sup, float(a))[1]
+        gap = turned["near_mm"] - float(tip @ np.array(turned["dir"]))
+        if gap < WAIST_CLEAR_MM:
+            return f"the fingertips {gap:.0f} mm from the lip with the waist at {w + a:.0f} deg"
+    return shop_pick.shelf_problem([js, motion.saved_poses()[shop_pick.CARRY_POSE]], turned)
+
+
+def _slow_first():
+    """A speed for fetch._straight: AXIS_SPEED for the first BACK_SLOW_M, then STRAIGHT_M_S."""
+    t = []
+
+    def now():
+        t.append(t[0] if t else time.time())
+        return fetch.AXIS_SPEED if time.time() - t[0] < BACK_SLOW_M / fetch.AXIS_SPEED else STRAIGHT_M_S
+    return now
+
+
+def _back_to(pose, shelf=None):
+    """The base straight back (slowly, no turn: the hand is still low in front of the shelf) to `pose` (x, y, theta:
+    where it was at the store marker) and never behind it (owner, 12-29), the arm where the pick left it. Shorter than
+    BACK_ALWAYS_M (WAIST_BACK_M with the waist turned): the waist and the arm move only when _clear_from() the shelf."""
     x, y, _ = agv.pose()
-    dist = min(max(math.hypot(x - pose[0], y - pose[1]), BACK_ALWAYS_M), BACK_MAX_M)
-    fetch.log(f"backing {dist:.2f} m away from the shelf before the arm goes up")
-    got = fetch._straight_clear(-dist)           # AXIS_SPEED, 5 cm/s
-    if got is not None and abs(got) + BACK_MIN_M < dist:
-        fetch.log(f"backed only {abs(got):.2f} m: something behind")
+    dist = min(math.hypot(x - pose[0], y - pose[1]), BACK_MAX_M)
+    turned = abs(fetch._waist_turn()) > 1.0
+    got = 0.0
+    if dist >= BACK_MIN_M:
+        fetch.log(f"backing {dist:.2f} m to where I stood at the store, before the arm goes up")
+        got = fetch._straight_clear(-dist, speed=_slow_first(), **({"front": False} if turned else {}))
+        if got is not None and abs(got) + BACK_MIN_M < dist:
+            fetch.log(f"backed only {abs(got):.2f} m: something behind")
+    if abs(got or 0.0) < (WAIST_BACK_M if turned else BACK_ALWAYS_M):
+        why = "no shelf known" if shelf is None else _clear_from(shelf, abs(got or 0.0))
+        if why:
+            fetch.log(f"too near the shelf to go on: {why}")
+            raise fetch.FetchError("I can't back away from the shelf.", "선반에서 뒤로 물러날 수 없어요.")
+    if turned:
+        _tuck(shelf, abs(got or 0.0))            # not swinging the stretched arm round (owner, 12-29)
+        fetch._waist_to(0.0, in_place=True, vel=fetch.WAIST_SLOW_VEL, lidar=False)
+
+
+def _tuck(shelf, back_m):
+    """The held product slowly to shop_look, in front of the body, before the waist turns to the front. Left where it is
+    when that way, the turn there or the way on to shop_carry does not pass."""
+    look, carry = (motion.saved_poses()[k] for k in (products.HAND_POSE, shop_pick.CARRY_POSE))
+    try:
+        to = shop_pick.joint_move(skills._joints(), look, holding=True)
+        shop_pick.joint_move(to, carry, holding=True)
+    except fetch.FetchError:
+        fetch.log("no way to shop_look with the product: the waist turns with the arm as it is")
+        return
+    if shelf is not None:
+        d = np.array(shelf["dir"][:2], float)
+        sup = dict(shelf, near_mm=float(shelf["near_mm"] + back_m * 1000 * (_forward() @ (d / np.linalg.norm(d)))))
+        w = fetch._waist_turn()
+        why = shop_pick.shelf_problem([skills._joints(), to], sup) or next(filter(None, (
+            shop_pick.shelf_problem([to, to], _waist_carried([], sup, float(a))[1]) for a in np.linspace(0.0, -w, 7))), None)
+        if why:
+            fetch.log(f"not to shop_look with the product: {why}")
+            return
+    fetch.log("the product to shop_look, then the waist to the front")
+    fetch._go_on()
+    motion.move_joints(to, shop_pick.CARRY_SPEED)
+
+
+RIM_FRAMES = 5               # the table's rim is looked for in this many torso depth frames together
+RIM_EXTRA_MM = 3.0           # ... and its top taken this much higher (the rim is rounded): let go just above, never pressed on (8: the
+                             # product dropped audibly, owner 12-29)
+TABLE_FAR_MM = 1300.0        # a level top further than this from the arm is not the counter's table
+COUNTER_MOVES = 3            # the base moves at most this often to bring a free spot of the table into reach
 
 
 def _put_down(en):
     """The held product onto the table: the base brings its spot (FAR_IN_MM in from the edge) into reach, then the
     arm puts it down there (tasks/shop_pick.py) and goes up again."""
     _head_ahead()                                # the head camera looks ahead too (12-23: turned right it found
-    far = None                                   # another table 1.6 m away when the torso camera missed once)
-    for _ in range(TABLE_TRIES):
-        far = fetch.far_table()
-        if far is not None and far["camera"] == "torso":
+    rim = None                                   # another table 1.6 m away when the torso camera missed once)
+    for _ in range(TABLE_TRIES):                 # a hand over the table for a moment: looked at again
+        rim = _table_rim() or rim
+        if rim is not None and table_rim.spots(rim):
             break
-    if far is None:
-        raise fetch.FetchError(*shop_pick.NO_TABLE)
-    w = fetch.map_xy(far)
-    fetch.log(f"the table at ({far['x']:.0f}, {far['y']:.0f}) mm, its top at {far['table']:.0f} mm ({far['camera']} "
-              f"camera)" + (f", map ({w[0]:.2f}, {w[1]:.2f})" if w is not None else ""))
-    fetch._go_to(far, shop_pick.PLACE_GOAL_MM, set(), holding=True)
-    far = fetch.far_table() or far
-    shop_pick.put_down((far["x"], far["y"]), far["table"], en)
+    if rim is not None:
+        spots, table = table_rim.spots(rim), rim["table"] + RIM_EXTRA_MM
+        if not spots:
+            fetch.log("the table is full where I can put something down")
+            raise fetch.FetchError(*shop_pick.NO_TABLE)
+    else:
+        far = None
+        for _ in range(TABLE_TRIES):
+            far = fetch.far_table()
+            if far is not None and far["camera"] == "torso":
+                break
+        if far is None or math.hypot(far["x"], far["y"]) > TABLE_FAR_MM:      # the wall behind it (12-29)
+            raise fetch.FetchError(*shop_pick.NO_TABLE)
+        spots, table = [(far["x"], far["y"])], far["table"]
+    kept = [fetch.map_xy({"x": x, "y": y}) for x, y in spots]      # on the map: the table is out of view up close
+    fetch.log(f"the table's {'rim' if rim is not None else 'top'} seen: a free spot at ({spots[0][0]:.0f}, "
+              f"{spots[0][1]:.0f}) mm, its top at {table:.0f} mm")
+    tried = set()
+    for _ in range(COUNTER_MOVES):
+        x, y = (float(v) for v in fetch.arm_frame(kept[0]))
+        moved = fetch._go_to({"x": x, "y": y}, shop_pick.PLACE_GOAL_MM, tried, holding=True)
+        now = [tuple(float(v) for v in fetch.arm_frame(w)) for w in kept]
+        spot = next((p for p in now if _can_put(p, table)), None)
+        if spot is not None or moved is False:
+            break
+    shop_pick.put_down(spot or now[0], table, en)
+
+
+def _can_put(spot, table):
+    try:
+        shop_pick.place_plan(spot, table, skills._joints())
+        return True
+    except fetch.FetchError:
+        return False
+
+
+def _table_rim():
+    """The table by its rim (vision/table_rim.py) in RIM_FRAMES torso frames together; None when none is in view."""
+    camview.want(products.CAMERA)
+    intr, T = camview.intrinsics(products.CAMERA), skills.objects.base_from_camera()
+    if intr is None or T is None:
+        return None
+    pts, last = [], time.time()
+    for _ in range(RIM_FRAMES * 6):
+        d = camview.depth(products.CAMERA)
+        at = camview.depth_path(products.CAMERA).stat().st_mtime if d is not None else 0.0
+        if at > last:
+            last = at
+            pts.append(products.cloud(d, intr, T)[0].reshape(-1, 3))
+            if len(pts) == RIM_FRAMES:
+                break
+        time.sleep(0.05)
+    return table_rim.find(np.vstack(pts), fetch.place_band()) if pts else None
 
 
 def kiosk_state(st=None):
