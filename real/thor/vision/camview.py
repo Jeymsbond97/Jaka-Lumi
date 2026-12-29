@@ -46,7 +46,7 @@ DEFAULTS = {"box_color": "#22c55e", "thickness": 2, "boxes": True, "labels": Tru
 FOCUS_COLOR = (68, 68, 239)  # BGR red: the person Lumi talks to
 DEPTH_MIN_MBPS = 5000        # head depth only at USB 3 speed: at USB 2, depth + the speaker playing (same hub) = disconnects
 FOCUS_FRESH_S = 3.0          # s; an older focus file (lumi.py gone) is ignored
-DEPTH_EVERY_S = 0.5          # s between torso depth frames written for the skills (is the table there?)
+DEPTH_EVERY_S = 0.25         # s between torso depth frames written for the skills (is the table there?)
 MATCH_DEG = 8.0              # a torso-camera person within this angle gives the head person's distance
 
 _last = {}
