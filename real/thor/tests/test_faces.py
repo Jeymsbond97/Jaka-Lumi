@@ -31,7 +31,16 @@ assert faces.sheet("2026-12-29").exists() and faces.sheet("2026-12-28") is None
 front = np.array([0, 0, 60, 80, 20, 30, 40, 30, 30, 45, 22, 60, 38, 60, 0.95])
 side = front.copy()
 side[8] = 42
-assert faces.turn(front) == 0 and faces.turn(side) > faces.TURN_MAX
+assert faces.turn(front) == 0 and faces.GOOD[2] < faces.turn(side) < faces.TURN_MAX
+
+# seen from the side first: a person with photos; from the first good face on only good ones say who they are
+Q = faces.People(faces.DIR / "2026-12-29b")
+assert [Q.add(A, 5, img, t, False) for t in (0.0, 0.2, 0.4)] == [None, None, 1]
+near = 0.8 * A + 0.6 * B
+assert Q.add(near, 60, img, 1.0) == 1 and np.allclose(Q.people[0]["sum"], near, atol=1e-3)
+assert Q.add(A, 5, img, 2.0, False) == 1 and np.allclose(Q.people[0]["sum"], near, atol=1e-3)
+assert Q.people[0]["photos"][0]["q"] == 60
+faces.shutil.rmtree(Q.folder)
 
 for d in ("2026-12-27", "2026-12-28"):
     (faces.DIR / d).mkdir()
