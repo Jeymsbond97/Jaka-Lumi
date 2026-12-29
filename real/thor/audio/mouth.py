@@ -11,6 +11,7 @@ While Lumi talks the microphone is muted (mic.speaking), so it never hears itsel
 "stop"): what the speaker played is kept for ECHO_KEEP_S, and own_voice() tells Lumi's voice in a clip-mic utterance
 from a visitor's by comparing the two sounds at the same time (echo()).
 """
+import contextlib
 import collections
 import fcntl
 import os
@@ -98,6 +99,19 @@ def set_volume(percent=None):
     if percent is not None:
         VOLUME_FILE.write_text(str(int(max(0, min(100, percent)))))
     subprocess.run(["amixer", "-q", "-c", "Device", "sset", "Speaker", f"{volume()}%"], check=False)
+
+
+@contextlib.contextmanager
+def loud(percent):
+    """The speaker at `percent` % inside the block, unmuted, then back at Lumi's own volume (nothing is stored)."""
+    def mixer(p):
+        subprocess.run(["amixer", "-q", "-c", "Device", "sset", "Speaker", f"{p}%", "unmute"], check=False)
+    _load()                                  # sets the usual volume the first time: before, not inside
+    mixer(percent)
+    try:
+        yield
+    finally:
+        mixer(volume())
 
 
 SPEED_FILE = ROOT / "data" / "speech_speed.txt"        # set by voice ("speak slower", assistant/voice_words.py)
