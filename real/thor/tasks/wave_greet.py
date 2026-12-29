@@ -100,11 +100,12 @@ KEEP_QUIET_S = 30.0          # s without a wave before keep alive (owner, 2026-1
                              # at home (Welcome) it waves every IDLE_WAVE_EVERY_S until someone comes or waves
 KEEP_ALIVE = False           # keep alive on or off, on the way and at home (owner, 2026-12-09: off for now, Lumi
                              # waves only at people it sees)
-DOOR = ((1.61, 2.42), (2.85, 2.39))  # m (right, ahead) from the base on its charger: the two ends of the glass door
-                             # Lumi faces there, new office (map new_office_mullue, 2026-12-21): the map's line "door"
-                             # (owner: the way in) from the home marker (-0.043, -0.064, 0.020 rad). Old office
-                             # 2026-12-17: ((3.10, 1.72), (2.80, -0.18)). Measure again when the charger moves, with
-                             # DOOR_REST_DEG: it did (2026-12-28), this is still the place before that.
+DOOR = ((0.45, 2.26), (2.31, 2.39))  # m (right, ahead) from the base on its charger: the two ends of the glass door
+                             # as the head camera's depth has them (its frame, 2026-12-29), the way _floor places people;
+                             # the owner's line "door" on the map new_office has the same ends 0.3 m further.
+                             # The frame starts at 0.11: the first end is 0.34 m inside it, as DOOR_SIDE_M reaches past the
+                             # ends and someone walking along the shelf there "left through the door" (live). Measure
+                             # again when the charger moves, with DOOR_REST_DEG
                              # None: no door, nobody is greeted by voice and people behind the glass are waved at like
                              # the others
 DOOR_AIM = (0.97, 1.75)      # m (right, ahead) the head aims at on the charger (door_head, door_bearing): 2 m along
