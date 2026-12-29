@@ -71,7 +71,7 @@ head.status = lambda: [0.0, 0.0, 0.0, 10.0]
 head.moveto = lambda pos, **k: done.append(f"head {pos[2]:+.0f}" + (" rest" if pos[3] == head.HEAD_REST_PITCH else "")
                                            + (" timeout" if k.get("timeout") != g.HEAD_TIMEOUT_S else ""))
 fetch._waist_turn = lambda: 0.0
-fetch._waist_to = lambda rel, in_place=False, look=None: done.append(f"waist {rel:+.0f} look {look}") or True
+fetch._waist_to = lambda rel, in_place=False, look=None, **k: done.append(f"waist {rel:+.0f} look {look}") or True
 g._head_yaw = lambda: 0.0
 g._too_close = lambda: False
 g._waver = lambda: waver["w"]
@@ -175,21 +175,21 @@ waver["w"] = W(30.0)
 run(150.0, 150.0)
 waver["w"] = None
 blocked = {"n": 1}
-fetch._waist_to = lambda rel, in_place=False, look=None: done.append(f"waist {rel:+.0f}") or (
+fetch._waist_to = lambda rel, in_place=False, look=None, **k: done.append(f"waist {rel:+.0f}") or (
     blocked.update(n=blocked["n"] - 1) or False if blocked["n"] > 0 else True)
 done.clear()
 run(150.5 + g.HOLD_S, 150.5 + g.HOLD_S + g.REFUSED_S * 2.5)
 assert done == ["waist +0"] and g._st["held"] and g._st["waist_out"], done
-fetch._waist_to = lambda rel, in_place=False, look=None: done.append(f"waist {rel:+.0f} look {look}") or True
+fetch._waist_to = lambda rel, in_place=False, look=None, **k: done.append(f"waist {rel:+.0f} look {look}") or True
 
 # beside a wall the waist turn (cut to WAIST_MAX_DEG) is blocked: it turns as far as its sweep is clear, the head on
 # the person; the same cut turn is not tried twice
 fresh()
 waver["w"] = W(-66.0)
-fetch._waist_to = lambda rel, in_place=False, look=None: done.append(f"waist {rel:+.0f} look {look}") or abs(rel) < 20
+fetch._waist_to = lambda rel, in_place=False, look=None, **k: done.append(f"waist {rel:+.0f} look {look}") or abs(rel) < 20
 run(160.0, 160.0)
 assert done[-2:] == ["waist -30 look -66.0", "waist -16 look -66.0"], done
-fetch._waist_to = lambda rel, in_place=False, look=None: done.append(f"waist {rel:+.0f} look {look}") or True
+fetch._waist_to = lambda rel, in_place=False, look=None, **k: done.append(f"waist {rel:+.0f} look {look}") or True
 
 # a wave nearly in front: only the head turns, the waist stays
 fresh()
@@ -1184,7 +1184,7 @@ waist = {"at": 0.0, "refuse": False}
 real_wto, real_wturn, real_rest = fetch._waist_to, fetch._waist_turn, g._rest
 
 
-def waist_to(rel, in_place=False, look=None):
+def waist_to(rel, in_place=False, look=None, **k):
     done.append(f"waist {rel:+.0f} look {look}")
     if waist["refuse"]:
         return False
@@ -1306,7 +1306,7 @@ real_rest4, real_wto4, real_wturn4 = g._rest, fetch._waist_to, fetch._waist_turn
 waist = {"at": -60.8}
 
 
-def waist_to4(rel, in_place=False, look=None):
+def waist_to4(rel, in_place=False, look=None, **k):
     done.append(f"waist {rel:+.1f} look {look}")
     waist["at"] = rel
     return True
@@ -1353,7 +1353,7 @@ said_fake = g._say
 g._say = lambda lines, lang, always=False, bearing=None: said.append(g._pick(lines)[lang]) or True
 
 
-def slow_waist_to(rel, in_place=False, look=None):
+def slow_waist_to(rel, in_place=False, look=None, **k):
     time.sleep(2.5)
     return waist_to4(rel, in_place, look)
 
