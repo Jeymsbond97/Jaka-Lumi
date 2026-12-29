@@ -319,7 +319,7 @@ turned, arm_at = [], {"now": "rest"}
 real_waist_to, real_at_pose, real_state = fetch._waist_to, fetch._at_pose, fetch.state
 real_plan, real_move, real_rest = lumi.arm_route.plan, lumi.arm_route.move, lumi.arm_route.rest_pose
 real_where, lumi.arm_route.where = lumi.arm_route.where, (lambda now=None: arm_at["now"])
-fetch._waist_to = lambda rel, in_place=False, look=None, vel=None: turned.append(("waist", rel)) or True
+fetch._waist_to = lambda rel, in_place=False, look=None, vel=None, **k: turned.append(("waist", rel)) or True
 real_waist_now, real_head_turn = lumi.wave_greet.waist_now, lumi.head.turn
 lumi.wave_greet.waist_now = lambda: lumi.home_waist()   # never the body API
 lumi.head.turn = lambda *a, **k: None
