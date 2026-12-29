@@ -895,13 +895,39 @@ def _dock_span(rel):
     return bool(st.get("charge_state")) and st.get("move_status") != "running"
 
 
-def _waist_to(rel, in_place=False, look=None, vel=None):
+_waist_turning = threading.RLock()   # one waist turn at a time
+
+
+class _waist_alone:
+    """Holds _waist_turning; a STOP ends the wait for it (a turn takes up to ~6 s)."""
+    def __enter__(self):
+        while not _waist_turning.acquire(timeout=0.1):
+            if _stop.is_set():
+                raise Stopped()
+
+    def __exit__(self, *_):
+        _waist_turning.release()
+
+
+def _waist_to(rel, in_place=False, look=None, vel=None, lidar=True, idle=False):
+    """_waist_turn_to, one turn at a time: a task's turn waits for the one under way and then starts from where the
+    waist really is. `idle`: a rest turn, not made once a task runs. 12-29: an order began while the charger's rest turn was
+    being checked, read the waist at the front and drove off; the rest turn then took it to -29 deg all the way."""
+    with _waist_alone():
+        if idle and (_busy() or _state.get("status") == "running"):
+            log("no rest turn of my waist: a task runs")
+            return False
+        return _waist_turn_to(rel, in_place, look, vel, lidar)
+
+
+def _waist_turn_to(rel, in_place=False, look=None, vel=None, lidar=True):
     """Turn the waist to `rel` deg from the front (the waist of measure-axis), lift and head stay; the arm keeps its
     pose; `rel` is cut to the body's limit. False when the arm's sweep is not clear (_sweep_blocked), or with Patrol
     off (stay_put) unless `in_place` (reach: turning to the person in front of Lumi, the base stays). `look`: the
     waist-frame angle (deg, + left, as before the turn) the head keeps facing: it sits on the waist, so its yaw goes to
     look minus the turn (cut to head.YAW_LIMIT) in the same body move. Without it the head keeps its yaw and turns
-    with the waist. `vel`: the speed (%, WAIST_VEL unless given; WAIST_SLOW_VEL for a slow one)."""
+    with the waist. `vel`: the speed (%, WAIST_VEL unless given; WAIST_SLOW_VEL for a slow one). `lidar` False: the depth
+    cameras alone check the sweep (over a shelf whose lower tray stands out: the lidar takes it for the hand's height)."""
     waist = head.status()[1]
     lo, hi = head.AXIS_LIMITS[1]
     d = max(lo, min(hi, waist - _waist_turn() + rel)) - waist
@@ -912,7 +938,7 @@ def _waist_to(rel, in_place=False, look=None, vel=None):
         return False
     _go_on()
     yaw, pitch = head.status()[2:]               # head_hits turns the head to the side: it comes back with the waist
-    if _sweep_blocked(d, "turning my waist", lidar=not _dock_span(rel)):
+    if _sweep_blocked(d, "turning my waist", lidar=lidar and not _dock_span(rel)):
         return False
     lift, waist = head.status()[:2]
     if look is not None:
@@ -1447,12 +1473,13 @@ def set_speed(factor):
     return factor
 
 
-def _straight_clear(dist, speed=None, stop=True):
+def _straight_clear(dist, speed=None, stop=True, front=True):
     """Drive straight by `dist` m (+ forward), only as far as the base keeps BASE_HALF_M + CLEAR_M from every obstacle
     the sensors and the map show (checked every PROBE_STEP_M before it starts; getting further from one is fine).
     Returns the distance driven (m). stop=False: the base is left rolling (_straight) when the way is clear also
     rolling_lead() further, the most it rolls on while the next piece is checked."""
-    _waist_front()
+    if front:                                    # False: straight back from a shelf with the waist as it took the thing
+        _waist_front()
     x, y, th = agv.pose()
     sign = 1.0 if dist > 0 else -1.0
     reach = abs(dist) + (0.0 if stop else rolling_lead(speed))
@@ -2846,6 +2873,18 @@ def _forget_held():
     skills._held.clear()
 
 
+def hand_opened():
+    """The gripper was opened by hand (the app, the dashboard) while no task runs: nothing is held any more, so the
+    app's "Holding it" with its STOP goes away and the next order is not refused (owner, 12-29)."""
+    _adopt()
+    with _lock:
+        if _busy() or not (_state["holding"] or _state["status"] == "holding"):
+            return
+        log("the gripper was opened by hand: nothing is held")
+        _set(holding=False, **({"status": "idle", "step": ""} if _state["status"] == "holding" else {}))
+        skills._held.clear()
+
+
 def held_by_skill(what):
     """Record a hold made outside a fetch (assistant/lumi.py's voice pick: skills.pick directly): `what` {"object",
     "colour"} becomes the held object, so the state file, the dashboard and every reply name it ("the white cup")."""
@@ -3459,6 +3498,49 @@ def _route_points(seq):
         js += [[(a + b) / 2 for a, b in zip(prev, j)], j]
         prev = j
     return [p for j in js for p in arm_points_3d(j)]
+
+
+def waist_with_arm(rel, joints, speed, vel=None):
+    """The waist to `rel` deg from the front (in place) and the arm to `joints` (one joint move the caller checked) at the
+    same time, both waited for. False, nothing moved, when the depth cameras see something in the sweep of the arm
+    between here and there. A STOP or a failed arm move ends the waist turn after the WAIST_STEP_DEG move it is in."""
+    with _waist_alone():
+        return _waist_with_arm(rel, joints, speed, vel)
+
+
+def _waist_with_arm(rel, joints, speed, vel):
+    lift, waist, yaw, pitch = head.status()
+    lo, hi = head.AXIS_LIMITS[1]
+    d = max(lo, min(hi, waist - _waist_turn() + rel)) - waist
+    _go_on()
+    if _sweep_blocked(d, "turning my waist with my arm", pts=_route_points([("there", list(joints))]), lidar=False):
+        return False
+    _go_on()
+    n, halt, out = max(1, math.ceil(abs(d) / WAIST_STEP_DEG)), threading.Event(), {}
+    log(f"waist {waist:.0f} -> {waist + d:.0f} deg together with the arm")
+
+    def turn():
+        try:
+            for k in range(1, n + 1):
+                if halt.is_set():
+                    return
+                _body_move([lift, waist + d * k / n, yaw, pitch], vel=vel or WAIST_VEL, acc=20, timeout=60)
+        except Exception as e:
+            out["error"] = e
+    t = threading.Thread(target=turn, name="waist", daemon=True)
+    t.start()
+    try:
+        motion.move_joints(joints, speed)
+        while t.is_alive():
+            if _stop.wait(0.05):
+                raise Stopped()
+    finally:
+        halt.set()
+    if "error" in out:
+        raise out["error"]
+    skills.moved()
+    _go_on()
+    return True
 
 
 def _give_turning(rel, look):
