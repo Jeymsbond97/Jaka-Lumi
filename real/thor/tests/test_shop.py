@@ -62,11 +62,14 @@ print("kiosk state ok")
 calls = []
 shop.agv.markers = lambda: MARKERS
 shop.agv.pose = lambda: (0.0, 0.0, 0.0)
+shop._free_ahead = lambda most: most                 # nothing in the base's way
 fetch._drive_pose = lambda holding=False: calls.append("arm to drive pose") or poses_seen.append(fetch.drive_arm())
 poses_seen = []
 fetch._drive_to = lambda place, say, watch_holding=False: calls.append(f"drive {place['marker']}")
 fetch._lift_to = lambda mm: calls.append(f"lift {mm:.0f}")
 fetch.head_ahead = lambda: None
+fetch._waist_turn = lambda: 0.0                       # the waist at the front
+fetch._waist_to = lambda *a, **k: True                   # ... and no body to turn it
 fetch.far_table = lambda around=None, band=None: {"x": -150.0, "y": 700.0, "table": -230.0, "camera": "torso",
                                                   "points": []}
 fetch.skills.cancel = lambda: calls.append("arm stop")   # fetch.stop() must not reach the arm or the base
@@ -113,9 +116,10 @@ hand_can = {"front_mm": [-120.0, 425.0], "width_mm": 53.0, "height_mm": 60.0, "h
             "colour": "orange"}
 TAUGHT["vitaCan"] = {**TAUGHT["vitaCan"], "round": True, "hand": dict(hand_can, along_mm=-120.0)}
 shop.motion.saved_poses = lambda: {products.HAND_POSE: [0.0] * 6}
-shop.arm_route.goto_saved = lambda name, holding=False, speed=None, seq=None: calls.append(f"arm to {name}")
+shop.arm_route.goto_saved = lambda name, holding=False, speed=None, seq=None, last_speed=None: calls.append(f"arm to {name}")
 shop.arm_route.plan_saved = lambda name, holding=False, now=None: [(name, [0.0] * 6)]
 shop.skills._joints = lambda: [0.0] * 6
+shop._clear_from = lambda shelf, back_m: None            # its own check: tests/test_shop_waist.py
 seen_by_hand = [dict(hand_can, front_mm=[-110.0, 426.0], centre_mm=[-110.0, 426.0], grasp_mm=[-110.0, 426.0, 10.0], box=[0, 0, 9, 9],
                      along_mm=-110.0, torso=None)]
 products.hand_look = lambda sup, torso=(), frames=3: (seen_by_hand, np.zeros((8, 8, 3), np.uint8))
@@ -195,7 +199,7 @@ own_straight = fetch._straight_clear
 fetch._straight_clear = lambda dist, speed=None, stop=True: calls.append(f"straight {dist:+.2f}") or dist
 
 
-def fake_pick(product, hit, sup, en, ko, step_back=None):
+def fake_pick(product, hit, sup, en, ko, step_back=None, others=()):
     calls.append("pick")
     fetch._set(holding=True, held_object=product)
     base_at[0] = (0.25, 0.0, 0.0)
@@ -222,7 +226,7 @@ assert fetch._grip_holds() is False                      # put back after the or
 own_taught, own_can = shop.shop_pick.taught, shop.shop_pick.can_pick
 shop._at_look = lambda: True
 shop.shop_pick.taught = lambda: {"offset_mm": [0, 0, 178]}
-shop.shop_pick.can_pick = lambda g, sup, start: True
+shop.shop_pick.can_pick = lambda g, sup, start, others=(), product=None: True
 own_clear, own_fwd = shop.shop_pick.look_clearance, shop._forward
 shop.shop_pick.look_clearance = lambda sup, t=None: 100.0
 shop._forward = lambda: np.array([0.0, 1.0])
@@ -235,7 +239,8 @@ wait_end()
 assert shop.kiosk_state()["state"] == "done", fetch.state()["log"][-5:]
 assert "base closer" not in calls and calls[3:5] == [f"arm to {products.HAND_POSE}", "pick"], calls
 assert any("in reach from shop_look" in x for x in fetch.state()["log"])
-shop.shop_pick.can_pick = lambda g, sup, start: False   # out of reach: hand up, closer, a new look (_at_look False)
+shop.shop_pick.elbow_left = lambda *a: None              # no waist turn brings it into reach either
+shop.shop_pick.can_pick = lambda g, sup, start, others=(), product=None: False   # out of reach: hand up, closer, a new look (_at_look False)
 look_seq = iter([True, False])
 shop._at_look = lambda: next(look_seq, None)
 own_frame = fetch.arm_frame
