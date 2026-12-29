@@ -1545,7 +1545,7 @@ def _rest_waist():
         if arm_route.where() is None:
             _settle()
         fetch._stop.clear()
-        _st["waist_out"] = not fetch._waist_to(_rest(), in_place=True)
+        _st["waist_out"] = not fetch._waist_to(_rest(), in_place=True, idle=True)
         if _st["waist_out"] and _door_rest() is not None:
             log("the waist's rest turn toward the door was refused: the head aims at the door alone")
         _head_home()                     # on the charger the head back toward the door too
