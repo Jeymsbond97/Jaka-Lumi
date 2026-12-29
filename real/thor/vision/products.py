@@ -12,6 +12,8 @@ looks most like it, also when it was moved a little or another product stands wh
     python vision/products.py look                          # what stands on the shelf now, numbered left to right
                                                             # (picture: logs/shop_look.jpg)
     python vision/products.py teach 1=vitaCan 2=soymilk     # name the numbers of the last look and keep them
+    python vision/products.py learn 1=vitaCan 2=soymilk     # one more look of them with the torso camera (other light,
+                                                            # another distance), numbered left to right
     python vision/products.py find vitaCan                  # where that product is now (picture: logs/shop_find.jpg)
     python vision/products.py list                          # what is taught
     python vision/products.py handfix [reset]               # measure (or remove) the hand camera's shop tilt
@@ -26,6 +28,7 @@ Only the camera is read: nothing moves. Positions are mm in the arm base frame (
 level, z up; the products are taught and found with the robot at the same shelf marker and lift, so their places
 compare.
 """
+import collections
 import json
 import math
 import sys
@@ -56,6 +59,9 @@ LIP_WIDE_MM = 200.0          # ... a cell of the lip's front spans at least this
 LIP_CELL_POINTS = 20         # ... with at least this many points
 LIP_GAP_MM = 20.0            # ... and no gap wider than this across it (three products in a row are not a lip)
 LIP_FILLED = 0.85            # ... at least this share of its width has points
+LIP_FRONT_MM = 10.0          # _whole: the front's points lie this near its line (3 mm measured, 12-29; a post beside it 50)
+LIP_FRONT_DOWN_MM = 45.0     # ... from its top down to this
+LIP_GAP_POINTS = 10          # ... and it goes on where the next LIP_GAP_MM of it has this many points (150 measured)
 LIP_TURNS_DEG = range(-30, 31, 5)   # the lip is looked for across the view turned this much from the arm's y
 LIP_TALL_MM = (25.0, 120.0)  # ... and the lip's front is this tall (a wall: taller; the floor, a board's top: one cell)
 LIP_SAME_MM = (40.0, 40.0)   # lips this near (along the view, in height) are the same one, seen in two cells
@@ -105,6 +111,13 @@ SIZE_TOL = 0.25              # width and height may differ this much (share) fro
 SIZE_WEIGHT = 2.0            # a size off by SIZE_TOL costs half as much as no colour in common
 PLACE_MM = 300.0             # a thing this far from where the product was taught costs as much as a wrong colour
 PLACE_WEIGHT = 0.3
+LOOKS_MAX = 12               # looks kept of one product (other light, another distance): it is told by the nearest one
+LOOK_NEW = 0.2               # a look at least this unlike the kept ones is worth keeping (the same light: up to 0.18)
+LOOK_COLOUR_MAX = 0.40       # soft_distance to the nearest look: more is another product (12-29: own 0.04-0.18, in the
+                             # evening light ~0.33; other 0.46-0.79)
+LOOK_MARGIN = 0.08           # a thing must be this much more like the product than like any other one
+BEHIND_MM = 60.0             # a thing whose front stands this far behind the product's: the fingers (~36 mm past its
+                             # front) end before it, so it takes no room beside the product (owner, 12-29: tea boxes)
 SHAPE_COST = 0.15            # round taught, flat seen (or the other way)
 LOOK_MAX_AGE_S = 600.0       # teach takes the numbers of a look at most this old
 
@@ -278,7 +291,30 @@ def support(pts, prior=None):
         lip = best_lip(pts, lips(flat))
         if lip is None:
             return board(pts, level_mask(pts))
-    return _with_wall(lip, flat)
+    return _with_wall(_whole(lip, flat[~np.isnan(flat[:, 2])]), flat)
+
+
+def _whole(lip, p):
+    """`lip` along its whole length: from the piece found it goes on both ways along its own line while the front has
+    points there. Seen a little askew the front falls into two depth cells and only one was kept: 28 cm of 40, and
+    the soymilk behind the rest was not on the shelf any more (12-29)."""
+    for _ in range(2):                                    # the second time along the line of the longer piece
+        d = np.array(lip["dir"])
+        across = p[:, :2] @ np.array([d[1], -d[0]])
+        m = (np.abs(p[:, :2] @ d - lip["near_mm"]) < LIP_FRONT_MM) & (p[:, 2] < lip["z_mm"] + LIP_FRONT_MM) & \
+            (p[:, 2] > lip["z_mm"] - LIP_FRONT_DOWN_MM)
+        cell = np.floor(across / LIP_GAP_MM).astype(int)
+        n = collections.Counter(cell[m].tolist())
+        lo, hi = (int(np.floor(v / LIP_GAP_MM)) for v in lip["side_mm"])
+        while n[lo - 1] >= LIP_GAP_POINTS:
+            lo -= 1
+        while n[hi + 1] >= LIP_GAP_POINTS:
+            hi += 1
+        got = _lip(p[m & (cell >= lo) & (cell <= hi)])
+        if got is None or got["side_mm"][1] - got["side_mm"][0] <= lip["side_mm"][1] - lip["side_mm"][0]:
+            break
+        lip = {**got, "z_mm": lip["z_mm"]}
+    return lip
 
 
 def _with_wall(lip, flat):
@@ -392,6 +428,9 @@ def measure(p, cam, board_z):
     u = (band[:, :2] - c[:2]) @ side
     s = (band[:, :2] - c[:2]) @ view
     lo, hi = np.percentile(u, EDGE_PCT)
+    if hi - lo < LIP_MIN_WIDTH_MM and len(band) < len(p):   # glass halfway up gives a few points only: then the width of
+        u, s = (p[:, :2] - c[:2]) @ side, (p[:, :2] - c[:2]) @ view   # all of it (a bottle's label; a post stays thin)
+        lo, hi = np.percentile(u, EDGE_PCT)
     width = float(hi - lo)
     if not MIN_WIDTH_MM <= width <= MAX_WIDTH_MM:
         return None
@@ -472,6 +511,23 @@ def steady(per_frame):
     return out
 
 
+FUSE_LEAST = 2               # a pixel of the joined depth needs a depth in this many of the frames
+
+
+def joined(depths):
+    """The depth frames of one look as one (each pixel's median): brown glass and dark print give depth in some frames
+    only. The camera and the shelf stand still during a look."""
+    a = np.array(depths, np.float32)
+    a[a == 0] = np.nan
+    some = (~np.isnan(a)).sum(axis=0) >= FUSE_LEAST
+    out = np.zeros(a.shape[1:], np.uint16)
+    out[some] = np.nanmedian(a[:, some], axis=0).astype(np.uint16)
+    return out
+
+
+on_lip = None                # called with every shelf lip capture() finds (the API: shop_pick.remember_lip)
+
+
 def capture(frames=FRAMES, after=0.0, prior=None):
     """The things on the shelf over `frames` depth frames written after `after` (time.time(), e.g. when a lift move
     ended), the support line (near `prior`, the taught shelf) and the last colour picture. ProductError when the
@@ -480,7 +536,7 @@ def capture(frames=FRAMES, after=0.0, prior=None):
     intr, T = camview.intrinsics(CAMERA), objects.base_from_camera()
     if intr is None or T is None:
         raise ProductError("The torso camera is not calibrated.")
-    per_frame, shelf, color, last = [], None, None, after
+    per_frame, depths, shelf, color, last = [], [], None, None, after
     for _ in range(frames * 3):
         depth = camview.depth(CAMERA)
         mtime = camview.depth_path(CAMERA).stat().st_mtime if depth is not None else 0.0
@@ -490,6 +546,7 @@ def capture(frames=FRAMES, after=0.0, prior=None):
             if color is not None and color.shape[:2] == depth.shape:
                 found, shelf = things(color, depth, intr, T, shelf, prior)
                 per_frame.append(found)
+                depths.append(depth.copy())
                 if len(per_frame) == frames:
                     break
         time.sleep(FRAME_GAP_S / 2)
@@ -497,7 +554,13 @@ def capture(frames=FRAMES, after=0.0, prior=None):
         raise ProductError("My camera isn't working right now.")
     if shelf is None:
         raise ProductError("I can't see the shelf.")
-    return steady(per_frame), shelf, color
+    out = steady(per_frame)
+    more = things(color, joined(depths), intr, T, shelf, prior)[0]   # what too few single frames made out
+    out = together([{**t, "seen": len(depths), "spread": 0.0} for t in more], out)
+    out.sort(key=lambda t: t["box"][0])
+    if on_lip is not None and shelf.get("kind") == "lip":
+        on_lip(shelf)
+    return out, shelf, color
 
 
 # ---------- the hand camera ----------
@@ -862,7 +925,21 @@ def out_mm(grasp_y_mm, sup):
     return max(0.0, grasp_y_mm - sup["near_mm"]) + TIP_BEYOND_GRASP_MM + OUT_CLEAR_MM
 
 
-TRUE_WIDTH_MM = {"vitaCan": 50.0, "soymilk": 50.0}   # owner measured with tape (12-22); the cameras read 48 and 59
+TRUE_WIDTH_MM = {"vitaCan": 50.0, "soymilk": 50.0,   # owner measured with tape (12-22); the cameras read 48 and 59
+                 "vitaBottle": 46.0}   # its label beside the can in the hand picture (12-29), not measured with tape
+
+
+SHALLOW_MM = {"vitaBottle": 10.0}   # the hand goes this much less far in: the fingertips came ~15 mm out behind the
+                                    # thinner bottle, the can and the carton were good (owner, 12-29)
+DEPTH_MM = {"soymilk": 40.0}  # a carton's size into the shelf (~38 mm, 12-23): across the fingers when the hand comes turned
+TIP_FLANGE_MM = 245.0        # the fingertips from the flange (owner measured, 2026-12-28)
+
+
+def across(product, turn_deg):
+    """How wide (mm) `product` is between the fingers of a hand turned `turn_deg` from straight ahead: a round one
+    always the same, a carton wider the more it is turned. Only the hand turns, the product stands as it stood."""
+    w, a = TRUE_WIDTH_MM.get(product, 50.0), abs(math.radians(turn_deg))
+    return w if ROUND_NAMES.get(product, False) else w * math.cos(a) + DEPTH_MM.get(product, w) * math.sin(a)
 
 
 def fits(width_mm):
@@ -880,6 +957,8 @@ def room(hit, others, sup):
     for o in others:
         a = float(np.array(o["centre_mm"][:2]) @ side)
         if abs(a - a0) < SAME_MM:
+            continue
+        if float(np.subtract(o.get("front_mm", o["centre_mm"])[:2], hit.get("front_mm", hit["centre_mm"])[:2]) @ d) > BEHIND_MM:
             continue
         gap = abs(a - a0) - w0 - o["width_mm"] / 2
         if a < a0:
@@ -908,6 +987,87 @@ def match_cost(thing, product):
     return cost, colour <= COLOUR_MAX and size <= SIZE_TOL
 
 
+def soft_distance(a, b):
+    """colour_distance with each histogram spread a little over its neighbour bins: a hue on a bin's edge jumps between
+    two bins from picture to picture, which alone made a can 0.3 unlike itself."""
+    def soft(h):
+        h = np.array(h, np.float32).reshape(HUE_BINS, SAT_BINS, VAL_BINS)
+        h = (2 * h + np.roll(h, 1, 0) + np.roll(h, -1, 0)) / 4            # hue goes round
+        for ax in (1, 2):
+            q = np.pad(h, [(1, 1) if i == ax else (0, 0) for i in range(3)], mode="edge")
+            n = h.shape[ax]
+            h = (2 * h + np.take(q, range(n), ax) + np.take(q, range(2, n + 2), ax)) / 4
+        return h.ravel()
+    return colour_distance(soft(a), soft(b))
+
+
+def look_cost(thing, product):
+    """match_cost against the nearest of the product's kept `looks` (learn): colours (soft_distance) and width. The height counts only when the looks agree on
+    it (brown glass gives depth now and then: a bottle read 26-87 mm tall). Where it stands does not count."""
+    looks = product["looks"]
+    colour = min(soft_distance(thing["hist"], k["hist"]) for k in looks)
+    off = lambda key: min(abs(thing[key] - k[key]) / k[key] for k in looks)
+    size, tall = off("width_mm"), [k["height_mm"] for k in looks]
+    if max(tall) - min(tall) <= SIZE_TOL * max(tall):
+        size = max(size, off("height_mm"))
+    return colour + SIZE_WEIGHT * size / 4, colour <= LOOK_COLOUR_MAX and size <= SIZE_TOL
+
+
+def find_by_looks(pid, seen):
+    """Product `pid` among the torso camera's things by its kept looks; None when nothing is like it, or when the most
+    alike thing is nearly as much like another product (never the wrong one)."""
+    known = {k: v for k, v in taught()["products"].items() if v.get("looks")}
+    best = None
+    for t in seen:
+        cost, ok = look_cost(t, known[pid])
+        if ok and all(look_cost(t, v)[0] >= cost + LOOK_MARGIN for k, v in known.items() if k != pid) \
+                and (best is None or cost < best[0]):
+            best = (cost, t)
+    if best is None:
+        return None
+    hit = {**best[1], "product": pid, "cost": round(best[0], 3), "by": "torso"}
+    if "front_mm" not in hit:
+        return hit
+    if known[pid].get("round"):                          # the shape as taught, not as this look's depth says: the
+        return placed({**hit, "round": True}, known[pid])   # bottle's centre jumped 15 mm with it
+    hit = {**hit, "round": False, "centre_mm": list(hit["front_mm"])}
+    if "grasp_mm" in hit:
+        hit["grasp_mm"] = hit["centre_mm"] + hit["grasp_mm"][2:]
+    return hit
+
+
+def learn(names, seen, shelf):
+    """Keep one more look of products: `names` {number in `seen` (1 = leftmost): product id}. Looks like one already
+    kept are not kept again. Returns {product id: how many looks it has}."""
+    data = taught()
+    for n, pid in names.items():
+        if not 1 <= n <= len(seen):
+            raise ProductError(f"There is no thing {n}: the camera saw {len(seen)}.")
+        t = seen[n - 1]
+        rec = data["products"].setdefault(pid, {"round": bool(ROUND_NAMES.get(pid, t["round"])), "colour": t["colour"]})
+        looks = rec.setdefault("looks", [])
+        if not looks:                                    # the first look: the record's own sizes and place with it
+            rec.update({k: t[k] for k in ("centre_mm", "front_mm", "width_mm", "height_mm", "top_mm", "colour", "hist")})
+        new = min((soft_distance(t["hist"], k["hist"]) for k in looks), default=1.0) >= LOOK_NEW or \
+            all(abs(t["height_mm"] - k["height_mm"]) > SIZE_TOL * k["height_mm"] for k in looks)
+        if new and len(looks) < LOOKS_MAX:
+            looks.append({**{k: t[k] for k in ("hist", "width_mm", "height_mm")}, "time": time.strftime("%Y-%m-%d %H:%M")})
+        rec["taught"] = time.strftime("%Y-%m-%d %H:%M")
+    data["shelf"] = {**(data.get("shelf") or {}), **shelf}
+    TAUGHT_FILE.parent.mkdir(exist_ok=True)
+    tmp = TAUGHT_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    tmp.replace(TAUGHT_FILE)
+    return {pid: len(data["products"][pid]["looks"]) for pid in names.values()}
+
+
+def together(first, second):
+    """The things of two looks from one place: the second's, and the first's the second missed (a brown bottle gives
+    depth in most looks, not in all)."""
+    return list(second) + [t for t in first if all(np.hypot(*np.subtract(t["centre_mm"], o["centre_mm"])) >= SAME_MM
+                                                   for o in second)]
+
+
 def identify(seen, products, cost_of=match_cost):
     """{product id: the thing seen that is it} : each thing goes to the product it is most like (when it can be one),
     each product takes the most alike of the things given to it. `cost_of`: match_cost, or hand_cost with the products'
@@ -931,6 +1091,8 @@ def find(pid, seen=None, after=0.0):
         raise ProductError(f"I haven't learned the product {pid} yet.")
     if seen is None:
         seen = capture(after=after, prior=taught()["shelf"])[0]
+    if products[pid].get("looks"):
+        return find_by_looks(pid, seen)
     with_hist = {k: v for k, v in products.items() if "hist" in v}
     if pid in with_hist:
         return identify(seen, with_hist).get(pid)
@@ -1074,9 +1236,12 @@ def _main(args):
         names = {int(a.split("=")[0]): a.split("=")[1] for a in args[1:]}
         data = teach(names)
         print(f"taught: {', '.join(sorted(data['products']))}")
+    elif cmd == "learn":                             # 1=vitaCan 2=soymilk 3=vitaBottle: the torso camera's, left to right
+        seen, shelf, color = capture(prior=taught()["shelf"])
+        print("looks kept:", learn({int(a.split("=")[0]): a.split("=")[1] for a in args[1:]}, seen, shelf))
     elif cmd == "find":
         seen, shelf, color = capture(prior=taught()["shelf"])
-        if hand_ready() and "hand" in taught()["products"].get(args[1], {}):
+        if not taught()["products"].get(args[1], {}).get("looks") and hand_ready() and "hand" in taught()["products"].get(args[1], {}):
             hand, color = hand_look(shelf, seen)
             hit = find_by_hand(args[1], hand)
             if hit is not None:
