@@ -85,3 +85,6 @@ tests/data/flower_*.jpg
 tests/data/door_clips/
 # the venue's facility sheet (assistant/bank_words/ko_talk.py), filled per site
 data/facility.json
+
+# Photos of the staff for their names: on this robot only, never commit
+data/faces/
