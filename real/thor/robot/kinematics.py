@@ -103,6 +103,47 @@ def _rotvec(R):
     return a * v / (2 * math.sin(a))
 
 
+def _rotvecs(R):
+    """_rotvec of each of R (n, 3, 3)."""
+    a = np.arccos(np.clip((np.trace(R, axis1=1, axis2=2) - 1) / 2, -1.0, 1.0))
+    v = np.stack([R[:, 2, 1] - R[:, 1, 2], R[:, 0, 2] - R[:, 2, 0], R[:, 1, 0] - R[:, 0, 1]], axis=1)
+    odd = (a < 1e-9) | (math.pi - a < 1e-6)
+    out = v * (a / np.where(odd, 1.0, 2 * np.sin(a)))[:, None]
+    for k in np.flatnonzero(odd):
+        out[k] = _rotvec(R[k])
+    return out
+
+
+_reach = None
+REACH_SPARE_MM = 5.0         # out_of_reach only when further than the arm can stretch by this
+
+
+def _reach_data():
+    """(shoulder point on J1's axis, mm from the flange back along its axis to the wrist, the furthest that wrist point gets
+    from the shoulder), from the model itself: every arm shape round the stretched ones is tried once."""
+    global _reach
+    if _reach is None:
+        T = chain([0.0] * 6)
+        z1, o1, o2 = T[1][:3, 2], T[1][:3, 3], T[2][:3, 3]
+        shoulder = o1 + z1 * float(z1 @ (o2 - o1))
+        back = float((T[6][:3, 3] - T[5][:3, 3]) @ T[6][:3, 2])
+        far = 0.0
+        for j3 in np.arange(-24.0, 25.0, 4.0):               # J1 and J6 do not change it
+            for j4 in np.arange(0.0, 360.0, 15.0):
+                for j5 in np.arange(0.0, 360.0, 30.0):
+                    F = chain([0.0, -90.0, j3, j4, j5, 0.0])[-1]
+                    far = max(far, float(np.linalg.norm(F[:3, 3] - back * F[:3, 2] - shoulder)))
+        _reach = shoulder, back, far
+    return _reach
+
+
+def out_of_reach(target):
+    """True when the flange pose `target` is further than the arm can stretch, whatever its shape."""
+    shoulder, back, far = _reach_data()
+    F = _frame(target[:3], [math.radians(v) for v in target[3:]])
+    return float(np.linalg.norm(F[:3, 3] - back * F[:3, 2] - shoulder)) > far + REACH_SPARE_MM
+
+
 def ik(target, seed):
     """Joints (deg) putting the flange at `target` [x, y, z, rx, ry, rz], found from `seed` by Newton steps (so the
     answer is the solution of the seed's arm configuration, like the controller's nearest-to-reference answer);
@@ -125,6 +166,39 @@ def ik(target, seed):
         dq = np.degrees(np.linalg.lstsq(J, e, rcond=None)[0])
         q = q + dq * min(1.0, IK_STEP_DEG / max(np.abs(dq).max(), 1e-9))
     return None
+
+
+def ik_many(target, seeds):
+    """ik(target, seed) for every seed at once: [joints or None]. The same Newton steps on all of them together, so a
+    pose out of reach is told in ms instead of the 0.6 s that 225 seeds took one by one (12-29)."""
+    base, joint_frames, offsets = _load()
+    goal = _frame(target[:3], [math.radians(v) for v in target[3:]])
+    q = np.array(seeds, float)
+    out, live = [None] * len(q), np.arange(len(q))
+    for _ in range(IK_ITERS):
+        T, frames = np.broadcast_to(base, (len(q), 4, 4)), []
+        for i, F in enumerate(joint_frames):
+            T = T @ F
+            a = np.radians(q[:, i]) + offsets[i]
+            c, s = np.cos(a)[:, None], np.sin(a)[:, None]
+            x, y = T[:, :, 0].copy(), T[:, :, 1].copy()
+            T[:, :, 0], T[:, :, 1] = c * x + s * y, c * y - s * x
+            frames.append(T)
+        P, R = T[:, :3, 3], T[:, :3, :3]
+        e = np.concatenate([goal[:3, 3] - P, np.einsum("nij,nj->ni", R, _rotvecs(R.transpose(0, 2, 1) @ goal[:3, :3]))], axis=1)
+        done = (np.linalg.norm(e[:, :3], axis=1) < IK_TOL_MM) & (np.linalg.norm(e[:, 3:], axis=1) < IK_TOL_RAD)
+        for k in np.flatnonzero(done):
+            out[live[k]] = [float(v) for v in (q[k] + 180.0) % 360.0 - 180.0]
+        if done.all():
+            break
+        F = np.stack(frames, axis=1)[~done]
+        q, e, live, P = q[~done], e[~done], live[~done], P[~done]
+        Z, O = F[:, :, :3, 2], F[:, :, :3, 3]
+        J = np.concatenate([np.cross(Z, P[:, None] - O), Z * 100.0], axis=2).transpose(0, 2, 1)   # 1 rad as 100 mm
+        e[:, 3:] *= 100.0
+        dq = np.degrees(np.einsum("nij,nj->ni", np.linalg.pinv(J), e))
+        q = q + dq * np.minimum(1.0, IK_STEP_DEG / np.maximum(np.abs(dq).max(axis=1), 1e-9))[:, None]
+    return out
 
 
 def ask(name, **args):
