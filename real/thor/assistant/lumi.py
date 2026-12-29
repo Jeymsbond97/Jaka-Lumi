@@ -366,7 +366,7 @@ def waist_home_rest(why, slow=False):
                 else:
                     log(f"  arm stays ({why}): Wave is off")
             rest = home_waist()
-            turned = fetch._waist_to(rest, in_place=True, **({"vel": fetch.WAIST_SLOW_VEL} if slow else {}))
+            turned = fetch._waist_to(rest, in_place=True, idle=True, **({"vel": fetch.WAIST_SLOW_VEL} if slow else {}))
             door = wave_greet.door_head(wave_greet.waist_now()) if rest != HOME_WAIST_DEG else None
             if door is not None:                      # the head toward the door from where the waist is now (a
                 safe(head.turn, *door)                # refused turn: the head aims alone)
