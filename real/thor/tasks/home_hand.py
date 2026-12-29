@@ -19,6 +19,8 @@ SPEED = "slow"                  # motion.JOINT_SPEED of the way up (owner: slowl
 CHECK_EVERY_M = 0.3             # m driven in look between two checks of the way up (estimate)
 NEAR_DOCK_M = 1.0               # m from the charger within which the base is not stopped to raise: it docks (estimate)
 STOP_WAIT_S = 10.0              # s at most for the base to stand after a cancel before raising
+HAND_POINTS = 3                 # fetch._route_points: flange, grasp point, finger tips of every arm pose
+NEARER_M = 0.02                 # m nearer than the hand is now counts as nearer
 POLL_S = 0.5                    # s between two looks at the base on a leg driven here
 
 
@@ -47,12 +49,30 @@ def check(full=True):
     except Exception as e:           # the arm or the controller did not answer: never up unchecked
         return None, repr(e)
     pts = fetch._route_points(seq)
+    near = fetch.turn_hits(0.0, pts=_nearer(pts))
+    if near is not None:
+        log(f"the way up comes near something at ({near[0]:.2f}, {near[1]:.2f})")
+        return None, "blocked"
     if not full:
-        return (seq, "") if fetch.turn_hits(0.0, pts=pts) is None else (None, "blocked")
+        return seq, ""
     fetch._stop.clear()              # no task runs here: an old stop must not end the camera looks
-    if fetch._sweep_blocked(0.0, "raising my hand for the way home", pts=pts):
+    if fetch._sweep_blocked(0.0, "raising my hand for the way home", pts=pts, lidar=False):
         return None, "blocked"
     return seq, ""
+
+
+def _nearer(pts):
+    """The points of the way up (fetch._route_points: the hand now first) but those no nearer to what the lidar and the
+    map show than the hand is already: it leaves that, not hits it (12-29: low at the table's edge the hand stayed
+    down for its own place, and the base could not get home with it)."""
+    from tasks import fetch
+    x, y, th = agv.pose()
+    R = fetch._rot(math.degrees(th))
+
+    def room(p):
+        return agv.clearance(*(R @ fetch.to_base(p[:2], fetch.arm_yaw(), fetch.arm_xy()) + [x, y]))
+    here = min(room(p) for p in pts[:HAND_POINTS])
+    return [p for p in pts[HAND_POINTS:] if room(p) < here - NEARER_M]
 
 
 def _raise(seq):
