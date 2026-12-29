@@ -50,6 +50,8 @@ print("taught grasp ok")
 # ---------- the grasp point: the middle, the fingers' middle above the lip ----------
 gp = shop_pick.grasp_point({"centre_mm": [-100.0, 620.0], "by": "hand + torso"}, SHELF)
 assert np.allclose(gp, [-100.0, 620.0, SHELF["z_mm"] + products.GRASP_ABOVE_LIP_MM])
+gb = shop_pick.grasp_point({"centre_mm": [-100.0, 620.0], "by": "hand + torso", "id": "vitaBottle"}, SHELF)
+assert np.allclose(gb[:2], gp[:2] - 10.0 * np.array(SHELF["dir"])) and gb[2] == gp[2], gb     # the thin bottle: 1 cm less far in
 gh = shop_pick.grasp_point({"centre_mm": [-100.0, 620.0], "by": "hand", "id": "soymilk"}, SHELF)
 assert np.allclose(gh[:2], np.array([-100.0, 620.0]) + D * 25.0)   # a front seen: half its 50 mm further in
 print("grasp point ok")
@@ -145,4 +147,84 @@ assert not shop_pick.still_there(np.array([0.0, 605.0, 8.0]), None)
 shop_pick.products.capture = lambda **k: ([{"centre_mm": [5.0, 585.0]}], None, None)
 assert shop_pick.still_there(np.array([0.0, 605.0, 8.0]), None)
 shop_pick.products.capture, shop_pick._dir = _cap, _d
+
+# ---------- the hand may come turned (owner, 2026-12-29) ----------
+sh = dict(SHELF, side_mm=[-300.0, 300.0])
+for a in (0.0, 20.0, -30.0):
+    tt = shop_pick.turned(sh, a, g)
+    e = np.array(tt["dir"])
+    assert abs(math.degrees(math.acos(min(1.0, float(e @ D)))) - abs(a)) < 1e-6
+    at_lip = g[:2] - e * (g[:2] @ e - tt["near_mm"])                 # where the way in crosses the lip's line
+    assert abs(at_lip @ D - sh["near_mm"]) < 1e-6
+assert products.across("vitaCan", 30.0) == 50.0
+assert shop_pick.way_problem(g, sh, 20.0, [], "soymilk") is None
+assert "across" in shop_pick.way_problem(g, sh, 30.0, [], "soymilk")  # a carton turned that far is too wide
+side = np.array([D[1], -D[0]])
+def thing(right_mm, deep_mm, w=50.0):
+    return {"centre_mm": [*(g[:2] + side * right_mm + D * deep_mm), 0.0], "width_mm": w}
+assert shop_pick.way_problem(g, sh, 20.0, [], "vitaCan") is None
+assert shop_pick.way_problem(g, sh, 20.0, [thing(0, 0)], "vitaCan") is None        # itself
+assert "beside" in shop_pick.way_problem(g, sh, 20.0, [thing(60, -10)], "vitaCan") # a neighbour the turned hand meets
+assert shop_pick.way_problem(g, sh, 20.0, [thing(0, 130)], "vitaCan") is None      # the next one of the row, behind
+g_side = float(g[:2] @ side)
+assert "end" in shop_pick.way_problem(g, dict(sh, side_mm=[g_side - 40.0, 300.0]), 10.0, [], "vitaCan")
+shop_pick.shelf_problem = lambda js, sup, t=None: None
+own_plan, tried = shop_pick._plan, []
+def only(turn_ok):
+    def plan_(g_, sup_, start_, turn):
+        tried.append(turn)
+        if turn != turn_ok:
+            raise fetch.FetchError(*shop_pick.UNSAFE)
+        return {"turn_deg": turn}
+    return plan_
+shop_pick._plan = only(-10.0)
+assert shop_pick.pick_plan(g, sh, None, [], "vitaCan")["turn_deg"] == -10.0 and tried == [0.0, 10.0, -10.0]
+shop_pick._plan = own_plan
+base = shop_pick.pick_plan(g, sh, motion.saved_poses()["shop_look"], [], "vitaCan")
+assert base["turn_deg"] == 0.0                                        # straight in whenever that passes
+tp = shop_pick.pick_plan(g, sh, motion.saved_poses()["shop_look"], [], "vitaCan", (10.0,))
+assert np.allclose(shop_pick.grasp_offset(tp["poses"]["grasp"], g), OFF, atol=1e-6)   # the same grasp, turned
+assert abs(calib.angle_between(calib.rpy_matrix(*tp["poses"]["grasp"][3:]),
+                               calib.rpy_matrix(*base["poses"]["grasp"][3:])) - 10.0) < 0.01
+short = dict(T, offset_mm=[0.0, 0.0, 178.0])                          # taught with shorter fingers: the tips where
+assert abs(np.linalg.norm(np.subtract(shop_pick.tips(f_t, short), f_t[:3])) - products.TIP_FLANGE_MM) < 1e-6   # they are now
+shop_pick.shelf_problem = own_shelf
+print("turned hand ok")
+
+# ---------- a hand shown askew: kept square to the shelf, the product in the fingers' middle ----------
+straight = shop_pick.squared(T)
+side = np.array([D[1], -D[0], 0.0])
+Rk = shop_pick._rz(6.0) @ calib.rpy_matrix(*straight["flange"][3:])   # 6 deg askew, the product 20 mm off the middle
+Rs = shop_pick.squared(dict(T, flange=list(f_t[:3]) + list(skills.rpy_of(Rk)), offset_mm=list(OFF + Rk.T @ side * 20.0)))
+z = calib.rpy_matrix(*Rs["flange"][3:])[:, 2]
+assert abs(z @ side) < 1e-6 and z[:2] @ D > 0.99, z                   # the fingers point along the way in
+assert abs(calib.rpy_matrix(*Rs["flange"][3:]) @ np.array(Rs["offset_mm"]) @ side) < 0.2, Rs["offset_mm"]
+assert abs(Rs["offset_mm"][2] - OFF[2]) < 3.0                          # as deep as shown
+again = shop_pick.squared(Rs)
+assert np.allclose(again["offset_mm"], Rs["offset_mm"], atol=0.15) and np.allclose(again["flange"][3:], Rs["flange"][3:], atol=0.01)
+
+fing = np.full((720, 1280, 3), 235, np.uint8)                         # the fingers' middle is read in the picture
+assert shop_pick.fingers_middle(fing) is None and shop_pick.fingers_middle(None) is None
+for a_, b_ in ((420, 553), (867, 1000)):
+    fing[415:, a_:b_] = (25, 25, 25)
+mid = shop_pick.fingers_middle(fing)
+assert abs(mid - 710) <= 2, mid
+
+# the can before boxes that touch it in the picture (12-29: taken as one thing, the hand went 80 mm aside): found by its
+# width and colours, near where it was seen, and not the like-coloured bottle further off
+shelf_ = np.full((720, 1280, 3), 205, np.uint8)
+shelf_[150:440, 560:700] = (40, 40, 180)                              # a red box behind, a pink one beside
+shelf_[150:440, 800:960] = (190, 170, 235)
+shelf_[215:470, 660:830] = (30, 160, 240)                             # the can
+shelf_[300:380, 680:810] = (160, 60, 30)
+shelf_[215:470, 1040:1210] = (30, 160, 240)                           # the bottle's label
+for a_, b_ in ((420, 553), (867, 1000)):
+    shelf_[415:, a_:b_] = (25, 25, 25)
+can_hist = products.hist_of(shelf_[215:445, 660:830])
+for near_u in (708, 640, 800):
+    got = shop_pick.product_window(shelf_, near_u, 170, 150, can_hist)
+    assert got is not None and abs(got[0] - 660) <= 3 and abs(got[1] - 830) <= 3, (near_u, got)
+shelf_[215:470, 660:830] = 205                                        # gone: nothing there
+assert shop_pick.product_window(shelf_, 708, 170, 150, can_hist) is None
+print("square hand ok")
 print("all shop pick checks passed")
