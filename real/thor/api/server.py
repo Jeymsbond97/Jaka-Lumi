@@ -65,9 +65,14 @@ DASHBOARD = ROOT / "api" / "dashboard.html"
 
 
 # ---------- helpers ----------
+# python running it, not a shell or an editor with its name on the command line (12-29: a test run over ssh named it, and
+# Lumi, home on the charger, left the waist's rest turn to an assistant that was not there)
+ASSISTANT_CMD = r"^[^ ]*python[0-9.]*( -[^ ]+)* ([^ ]*/)?assistant/lumi[.]py( |$)"
+
+
 def assistant_pids():
     """PIDs of running lumi.py processes (started from here or from a terminal)."""
-    out = subprocess.run(["pgrep", "-f", "assistant/lumi[.]py"], capture_output=True, text=True).stdout
+    out = subprocess.run(["pgrep", "-f", ASSISTANT_CMD], capture_output=True, text=True).stdout
     return [int(p) for p in out.split() if int(p) != os.getpid()]
 
 
@@ -473,7 +478,7 @@ def home_rest(stop):
         if stop.is_set():
             return
         try:
-            if fetch._waist_to(rest, in_place=True, vel=fetch.WAIST_SLOW_VEL):
+            if fetch._waist_to(rest, in_place=True, vel=fetch.WAIST_SLOW_VEL, idle=True):
                 head.turn(*wave_greet.door_head(rest))
             else:
                 print(f"{time.strftime('%H:%M:%S')} home: the waist stays, the turn to {rest:+.0f} deg is not clear", flush=True)
@@ -1798,6 +1803,19 @@ def arm_pose(body: PoseBody):
     _posing.set()
     try:
         holding = gripper.state()["holding"]
+        out = saved or body.name == arm_route.GIVE    # poses with the hand out in front
+        if out or arm_route.where() is None:         # or put somewhere by hand: the shelf in front, when there is one
+            from tasks import shop_pick
+            from vision import products
+            products.on_lip = shop_pick.remember_lip
+            lip = shop_pick.lip_here()
+            arm_route.in_the_way = lambda js: shop_pick.way_by_shelf(js, lip)
+            if out and lip is not None:
+                seq = arm_route.plan_saved(body.name, holding) if saved else arm_route.plan(body.name, holding)
+                why = arm_route.in_the_way([motion.joints()] + [j for _, j in seq]) if seq else None
+                if why is not None:
+                    arm_route.log(f"arm route to {body.name} refused by the shelf: {why}")
+                    raise arm_route.RouteError(*arm_route.BY_SHELF)
         route = (arm_route.goto_saved(body.name, holding) if saved
                  else arm_route.goto(body.name, holding, speed=body.speed))
         return {"ok": True, "route": route,
@@ -1807,6 +1825,7 @@ def arm_pose(body: PoseBody):
     except motion.MotionError as e:
         raise HTTPException(409, str(e))
     finally:
+        arm_route.in_the_way = None
         _posing.clear()
 
 
@@ -1845,7 +1864,11 @@ def gripper_state():
 @app.post("/gripper/open", tags=["gripper"], summary="Open the gripper; returns the state after the stroke (~1.5 s)")
 def gripper_open():
     robot_free(manual=True)
-    return gripper.open_()
+    st = gripper.open_()
+    if not st.get("closed"):
+        from tasks import fetch
+        fetch.hand_opened()
+    return st
 
 
 @app.post("/gripper/close", tags=["gripper"], summary="Close the gripper (keep hands away); returns the state after")
