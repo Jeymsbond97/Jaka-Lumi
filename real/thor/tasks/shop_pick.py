@@ -46,6 +46,7 @@ CARRY_POSE = "shop_carry"    # the app pose a held product drives in (owner 12-2
 UP_POSE = "wave_start"       # the empty arm after the product is down (tasks/shop.py drives in it)
 IN_MM_S = 20.0               # mm/s the open hand goes in around the product (slow: 4.5 mm of room each side)
 MOVE_SPEED = "slow"          # every other move of a pick or a put down, joint and straight
+CARRY_SPEED = "carry"        # ... but the moves away from the shelf and the table (owner, 12-29: faster)
 LEAN_DEG = 25.0              # deg the held product's axis may lean on a move (sealed cans and cartons; a cup: 15)
 LINE_STEPS = 10              # points a straight move is checked at (IK, joint jumps, lean, head)
 LINE_STEP_DEG = 25.0         # ... no joint turning more than this between two
@@ -58,13 +59,15 @@ CENTRE_MAX_MM = 40.0         # mm; a larger error is no product seen (12-23: 20 
                              # the look before; the hand moves sideways only in front of the lip, out_mm)
 BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held product's bottom below the grasp point
                              # (it stands on the tray, the lip's height under the lip's top edge)
-PLACE_EXTRA_MM = 3.0         # put down this much above the table seen
+PLACE_EXTRA_MM = 1.0         # put down this much above the table seen
 PLACE_ABOVE_MM = 60.0        # the hand comes over the spot this high, then straight down
-SETTLE_S = 1.0               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
-PLACE_GOAL_MM = (-100.0, 540.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
+SETTLE_S = 0.5               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
+PLACE_GOAL_MM = (-70.0, 645.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
                              # this low only near it (offline, a 230 mm grasp offset: x -140 yes, -160 no; fetch's
                              # PLACE_GOAL for cups, (-160, 670), is out of reach). Check again once taught: reach
-LEAVE_UP_MM = 50.0           # after letting go and backing off: straight up this much before the way home
+PLACE_BODY_MM = 40.0         # no part of the arm nearer than this to Lumi's own body on the put down (at (-70, 645): 80 mm;
+                             # 45 mm nearer in 43 mm; the hand comes back toward the body after letting go)
+LEAVE_UP_MM = 110.0           # after letting go and backing off: straight up this much before the way home
 
 NOT_TAUGHT = ("I haven't learned how to hold the shop products yet.", "아직 상품 잡는 법을 배우지 못했어요.")
 UNSAFE = ("I can't move my arm there safely.", "팔을 거기로 안전하게 움직일 수 없어요.")
@@ -173,13 +176,19 @@ def product_axis(t=None):
     return calib.rpy_matrix(*t["flange"][3:]).T @ np.array([0.0, 0.0, 1.0])
 
 
+def tip_beyond(t):
+    """mm the fingertips are past the grasp point of the taught grasp `t`, along the fingers: from the fingers' measured
+    length (a grasp taught with shorter fingers put the tips 4 cm too near, 2026-12-29)."""
+    return max(products.TIP_BEYOND_GRASP_MM, products.TIP_FLANGE_MM - float(t["offset_mm"][2]))
+
+
 def tips(flange, t=None):
-    """Where the fingertips are (mm, arm frame) with the flange at `flange`: TIP_BEYOND_GRASP_MM past the taught
+    """Where the fingertips are (mm, arm frame) with the flange at `flange`: tip_beyond() past the taught
     grasp point along the fingers (the flange's z axis)."""
     t = t or _need()
     R = calib.rpy_matrix(*flange[3:])
     return np.asarray(flange[:3], float) + R @ (np.asarray(t["offset_mm"], float)
-                                                 + [0.0, 0.0, products.TIP_BEYOND_GRASP_MM])
+                                                 + [0.0, 0.0, tip_beyond(t)])
 
 
 SHELF_FRONT_MM = 10.0        # on every arm move by the shelf the fingertips and the grasp point stay this far in front
@@ -207,6 +216,44 @@ def shelf_problem(js, sup, t=None):
     return None
 
 
+SAME_PLACE_MM, SAME_TURN_DEG = 20.0, 1.0   # a shelf seen before is still there with the base and the waist this near
+_lip = None                  # (the lip seen last, the base's pose, the waist) in this process
+
+
+def _stand():
+    from robot import agv
+    return agv.pose(), fetch._waist_turn()
+
+
+def remember_lip(sup):
+    global _lip
+    try:
+        _lip = (dict(sup), *_stand())
+    except Exception as e:
+        log(f"shop pick: the shelf's place not kept: {e}")
+
+
+def lip_here():
+    """The shelf's lip in front of Lumi: seen now, else (the arm in the camera's view) as seen last from this very
+    place; None when there is none."""
+    try:
+        products.capture(prior=products.taught()["shelf"])   # keeps what it sees (remember_lip)
+    except products.ProductError:
+        pass
+    if _lip is None:
+        return None
+    sup, (x, y, th), waist = _lip
+    (x1, y1, th1), waist1 = _stand()
+    turned_by = abs((np.degrees(th1 - th) + 180.0) % 360.0 - 180.0)
+    same = np.hypot(x1 - x, y1 - y) * 1000.0 <= SAME_PLACE_MM and max(turned_by, abs(waist1 - waist)) <= SAME_TURN_DEG
+    return sup if same else None
+
+
+def way_by_shelf(js, sup):
+    """arm_route.in_the_way: why the joint moves `js` must not run by the shelf `sup`; None without a shelf."""
+    return None if sup is None or taught() is None else shelf_problem(js, sup)
+
+
 def look_problem(seq, now, sup):
     """Why the way `seq` (arm_route.plan_saved to shop_look, from the joints `now`) must not run by the shelf
     `sup`, None when it may (no taught grasp: nothing checked)."""
@@ -229,21 +276,35 @@ def look_clearance(sup, t=None):
     return float(sup["near_mm"] - tips(look, t)[:2] @ _dir(sup))
 
 
-def can_pick(g, sup, start):
-    """True when the pick's moves for the grasp point `g` pass from the joints `start` (nothing moves)."""
+def elbow_left(g, sup, start, others=(), product=None):
+    """deg the elbow (J3) stays bent at least while the product at `g` is taken, lifted and drawn back: how far the arm
+    is from fully stretched. None when it can't be taken from here."""
+    if taught() is None:
+        return None
     try:
-        pick_plan(g, sup, start)
+        plan = pick_plan(g, sup, start, others, product)
+    except fetch.FetchError:
+        return None
+    return min(abs(plan["joints"][k][2]) for k in ("grasp", "up"))
+
+
+def can_pick(g, sup, start, others=(), product=None):
+    """True when the pick's moves for the grasp point `g` pass from the joints `start`, from any of TURNS_DEG (nothing
+    moves)."""
+    try:
+        pick_plan(g, sup, start, others, product)
         return True
     except fetch.FetchError:
         return False
 
 
 def grasp_point(hit, sup):
-    """Where the hand holds the product (mm, arm frame): its middle, GRASP_ABOVE_LIP_MM above the lip. A place seen
+    """Where the hand holds the product (mm, arm frame): its middle (SHALLOW_MM before it), GRASP_ABOVE_LIP_MM above the lip. A place seen
     by the hand camera alone is its front: half its width further in."""
     xy = np.array(hit["centre_mm"][:2], float)
     if hit.get("by") == "hand":
         xy = xy + _dir(sup) * products.TRUE_WIDTH_MM.get(hit.get("id"), hit.get("width_mm", 50.0)) / 2
+    xy = xy - _dir(sup) * products.SHALLOW_MM.get(hit.get("id"), 0.0)
     return np.array([*xy, sup["z_mm"] + products.GRASP_ABOVE_LIP_MM])
 
 
@@ -306,6 +367,8 @@ def solve(pose, near):
     else from a grid of arm shapes around it (one seed alone misses: shop_look's J2 stands at -119.8 by its limit).
     None when out of reach."""
     from robot import kinematics
+    if kinematics.out_of_reach(pose):
+        return None
     r = skills.ik_chain([("to", pose)], near)[-1]
     if not r[3]:
         return r[2]
@@ -313,8 +376,7 @@ def solve(pose, near):
     bases = [near] + [j for j in ((taught() or {}).get("joints"), motion.saved_poses().get(products.HAND_POSE)) if j]
     seeds = [[b[0] + dj1, j2, j3, *b[3:]] for b in bases for dj1 in (0.0, -20.0, 20.0)   # the wrist of the taught
              for j2 in (-40.0, -60.0, -80.0, -100.0, -115.0) for j3 in (-20.0, -50.0, -80.0, -110.0, -140.0)]   # grasp too
-    for seed in seeds:
-        j = kinematics.ik(pose, seed)
+    for j in kinematics.ik_many(pose, seeds):
         if j is None:
             continue
         j = motion.nearest(j, near)
@@ -327,13 +389,72 @@ def solve(pose, near):
     return best
 
 
-def pick_plan(g, sup, start):
-    """The pick's poses and joints for the grasp point `g` from the joints `start` (shop_look), all checked:
-    {"dir", "out_mm", "poses": {before, grasp, up, back}, "joints": {same + carry}}. fetch.FetchError when one
-    move must not run (nothing has moved)."""
-    t = _need()
+TURNS_DEG = (0.0, 10.0, -10.0, 20.0, -20.0, 30.0, -30.0)   # the ways the hand may come to a product, turned about the
+                             # vertical from straight into the shelf: the first whose every move passes (owner, 12-29: one
+                             # way only gave up as soon as a product stood a little aside)
+TURN_ROOM_MM = 5.0           # the open fingers leave this much in all around a product they come to turned
+SIDE_CLEAR_MM = 3.0          # the open hand's outside stays this far from other things and inside the tray
+
+
+def turned(sup, turn_deg, g):
+    """The shelf `sup` as a hand turned `turn_deg` about the vertical meets it on its way to the grasp point `g`: "dir"
+    its way in, "near_mm" the lip along it."""
+    if not turn_deg:
+        return sup
     d = _dir(sup)
-    out = products.out_mm(float(np.asarray(g[:2]) @ d), sup)
+    e = _rz(turn_deg)[:2, :2] @ d
+    g = np.asarray(g[:2], float)
+    return dict(sup, dir=[float(v) for v in e],
+                near_mm=float(g @ e - (g @ d - sup["near_mm"]) / math.cos(math.radians(turn_deg))))
+
+
+def way_problem(g, sup, turn_deg, others=(), product=None):
+    """Why the open hand must not come to `g` turned `turn_deg`: the product too wide across the fingers, another thing
+    of `others` in the hand's way or beside it, or the tray's end; None when it may."""
+    if product is not None and products.across(product, turn_deg) > products.FINGERS["open_mm"] - TURN_ROOM_MM:
+        return f"{products.across(product, turn_deg):.0f} mm across the fingers"
+    t, d = _need(), _dir(sup)
+    e, g = _dir(turned(sup, turn_deg, g)), np.asarray(g[:2], float)
+    right, half = np.array([e[1], -e[0]]), products.FINGERS["open_mm"] / 2 + products.FINGERS["thick_mm"] + SIDE_CLEAR_MM
+    for o in others:
+        v = np.asarray(o["centre_mm"][:2], float) - g
+        r = float(o["width_mm"]) / 2
+        if np.linalg.norm(v) >= products.SAME_MM and float(v @ e) < tip_beyond(t) + r and abs(float(v @ right)) < half + r:
+            return f"a thing {float(v @ right):+.0f} mm beside the way in"
+    if sup.get("side_mm"):
+        along = np.array([d[1], -d[0]])
+        ends = [float((g + e * k + right * s) @ along) for k in (0.0, tip_beyond(t)) for s in (-half, half)]
+        if min(ends) < sup["side_mm"][0] or max(ends) > sup["side_mm"][1]:
+            return "the tray's end"
+    return None
+
+
+def pick_plan(g, sup, start, others=(), product=None, turns=TURNS_DEG):
+    """The pick's poses and joints for the grasp point `g` from the joints `start` (shop_look), all checked, the hand
+    turned by the first of `turns` that passes: {"dir", "out_mm", "turn_deg", "poses": {before, grasp, up, back},
+    "joints": {same + carry}}. fetch.FetchError when none does (nothing has moved). `others`: what else stands there."""
+    _need()
+    for turn in turns:
+        why = way_problem(g, sup, turn, others, product) if turn else None   # straight: the order checked the room
+        if why:
+            log(f"shop pick: turned {turn:+.0f} deg: {why}")
+            continue
+        try:
+            plan = _plan(g, sup, start, turn)
+        except fetch.FetchError:
+            continue
+        if turn:
+            log(f"shop pick: the hand comes turned {turn:+.0f} deg")
+        return plan
+    raise fetch.FetchError(*UNSAFE)
+
+
+def _plan(g, sup, start, turn):
+    """pick_plan() with the hand turned `turn` deg."""
+    t = _need()
+    lip, sup = sup, turned(sup, turn, g)
+    d = _dir(sup)
+    out = products.out_mm(float(np.asarray(g[:2]) @ d), sup) + tip_beyond(t) - products.TIP_BEYOND_GRASP_MM
     back2 = np.array([*(-d * out), 0.0])
     pts = {"before": g + back2, "grasp": np.array(g, float), "up": g + [0.0, 0.0, products.LIFT_CLEAR_MM]}
     pts["back"] = pts["up"] + back2
@@ -343,7 +464,7 @@ def pick_plan(g, sup, start):
         log("shop pick: no way to before the product (out of reach)")
         raise fetch.FetchError(*UNSAFE)
     j = {"before": joint_move(start, seed)}
-    why = shelf_problem([start, j["before"]], sup, t)
+    why = shelf_problem([start, j["before"]], lip, t)
     if why:
         log(f"shop pick: the way down before the product: {why}")
         raise fetch.FetchError(*UNSAFE)
@@ -351,7 +472,7 @@ def pick_plan(g, sup, start):
     j["up"] = line(poses["grasp"], j["grasp"], poses["up"], holding=True, label="up")
     j["back"] = line(poses["up"], j["up"], poses["back"], holding=True, label="back")
     j["carry"] = joint_move(j["back"], motion.saved_poses()[CARRY_POSE], holding=True)
-    return {"dir": d, "out_mm": out, "poses": poses, "joints": j}
+    return {"dir": d, "out_mm": out, "turn_deg": turn, "poses": poses, "joints": j}
 
 
 def place_plan(spot, table_z, start):
@@ -363,7 +484,7 @@ def place_plan(spot, table_z, start):
     s = np.array(spot[:2], float)
     d = _dir(t["shelf"])
     g = np.array([*s, table_z + BOTTOM_MM + PLACE_EXTRA_MM])
-    off = g + [*(-d * (products.TIP_BEYOND_GRASP_MM + products.OUT_CLEAR_MM)), 0.0]
+    off = g + [*(-d * (tip_beyond(t) + products.OUT_CLEAR_MM)), 0.0]
     pts = {"over": g + [0.0, 0.0, PLACE_ABOVE_MM], "down": g, "off": off, "leave": off + [0.0, 0.0, LEAVE_UP_MM]}
     poses = {k: flange_at(v, d, t) for k, v in pts.items()}
     seed = solve(poses["over"], start)
@@ -374,6 +495,11 @@ def place_plan(spot, table_z, start):
     j["down"] = line(poses["over"], j["over"], poses["down"], holding=True, label="down")
     j["off"] = line(poses["down"], j["down"], poses["off"], label="off")
     j["leave"] = line(poses["off"], j["off"], poses["leave"], label="leave")
+    from manipulation import flower
+    near = min(flower.body_path(j[a], j[b])[0] for a, b in (("over", "down"), ("down", "off"), ("off", "leave")))
+    if near < PLACE_BODY_MM:
+        log(f"shop pick: putting it down there brings my arm {near:.0f} mm from my own body")
+        raise fetch.FetchError(*UNSAFE)
     return {"poses": poses, "joints": j}
 
 
@@ -385,6 +511,12 @@ COOL_HUE_MAX = 140           # ... above it too; pale between them is the wall o
 GREY_SAT = 15                # ... and below this saturation it is grey whatever its hue
 COLUMN_COLOUR_MAX = 0.8      # ... and no part less like the product than this (a post edge, 0.97)
 POST_ROWS = 80               # ... columns filled in this many top rows are a shelf post
+FINGERS_EVEN_PX = 12         # fingers_middle: the middle wanders less than this along the fingers (2 px, 12-29)
+WINDOW_REACH_MM = 45.0       # product_window: the product at most this far from where the torso camera put it (10-12 mm, 12-29)
+WINDOW_ROWS = (205, 30)      # ... looked at from this far over the fingers' tips to this far below them
+WINDOW_SEEN = 0.5            # ... with this much of it not behind a finger or too dark
+WINDOW_FAR = 0.1             # ... what being that far away costs, in colour distance
+WINDOW_MAX = 0.5             # ... and at most this unlike (can 0.35, soymilk 0.40-0.44, 12-29)
 CLOSE_MIN_AREA_PX = 3000     # a product this close covers far more (the soymilk's print ~26 000, 12-23)
 
 
@@ -431,7 +563,59 @@ def product_column(img, near_u, hist=None, others=()):
     return int(st[i][0]), int(st[i][0] + st[i][2])
 
 
-def centre_error(img, flange, g, sup, calib_=None, bias_px=0.0, hist=None, others=()):
+def fingers_middle(img):
+    """The pixel column midway between the open fingers in a hand picture, None when both are not seen. The hand goes in
+    along its fingers, so what stands at this column at any depth ends between them; measured in the picture itself, no
+    camera calibration needed (it was 7 mm off here, 12-29)."""
+    if img is None:
+        return None
+    m = products.finger_mask(img)
+    h, w = m.shape
+    mids = []
+    for y in range(int(h * 0.6), int(h * 0.88), 8):
+        left, right = np.flatnonzero(m[y, :w // 2]), np.flatnonzero(m[y, w // 2:])
+        if len(left) and len(right):
+            mids.append((left[-1] + w // 2 + right[0]) / 2)
+    if len(mids) < 10 or np.ptp(np.percentile(mids, (10, 90))) > FINGERS_EVEN_PX:
+        return None
+    return float(np.median(mids))
+
+
+def product_window(img, near_u, wide_px, reach_px, hist):
+    """(left, right) columns `wide_px` apart, their middle at most `reach_px` from `near_u`, whose picture looks most
+    like the product's colours `hist`; None when none does (WINDOW_MAX). Found by its known width and not as one part of
+    the picture: the tray's white end and the boxes behind joined the soymilk and the can, and the hand went 10 and 80 mm
+    aside (12-29)."""
+    import cv2
+    fingers = products.finger_mask(img)
+    rows = np.flatnonzero(fingers.any(axis=1))
+    if not len(rows):
+        return None
+    a, b = max(0, int(rows[0]) - WINDOW_ROWS[0]), int(rows[0]) + WINDOW_ROWS[1]
+    hsv = cv2.cvtColor(img[a:b], cv2.COLOR_BGR2HSV).astype(int)
+    seen = (hsv[..., 2] >= products.DARK_V) & ~fingers[a:b]
+    bins = products.HUE_BINS, products.SAT_BINS, products.VAL_BINS       # as products.hist_of
+    k = [np.minimum(hsv[..., 0] * bins[0] // 180, bins[0] - 1), np.minimum(hsv[..., 1] * bins[1] // 256, bins[1] - 1),
+         np.minimum((hsv[..., 2] - products.DARK_V) * bins[2] // (256 - products.DARK_V), bins[2] - 1)]
+    at = np.broadcast_to(np.arange(img.shape[1]), seen.shape)
+    count = np.zeros((img.shape[1] + 1, *bins), np.float32)              # colours of every column, summed from the left
+    np.add.at(count, (at[seen] + 1, *(c[seen] for c in k)), 1.0)
+    count = count.cumsum(axis=0)
+    w, best = int(round(wide_px)), None
+    for left in range(max(0, int(near_u - reach_px - w / 2)), min(img.shape[1] - w, int(near_u + reach_px - w / 2)) + 1):
+        h = count[left + w] - count[left]
+        if h.sum() < WINDOW_SEEN * w * (b - a):
+            continue
+        d = products.soft_distance(h / h.sum(), hist)
+        cost = d + WINDOW_FAR * abs(left + w / 2 - near_u) / reach_px     # two alike (can and bottle): the nearer one
+        if best is None or cost < best[0]:
+            best = cost, d, left
+    if best is None or best[1] > WINDOW_MAX:
+        return None
+    return best[2], best[2] + w
+
+
+def centre_error(img, flange, g, sup, calib_=None, bias_px=0.0, hist=None, others=(), width_mm=None):
     """mm the product stands to the right (+, looking into the shelf) of where the hand would hold it, from the hand
     camera's picture `img` at flange pose `flange` (the hand before it); None when no product is near there."""
     from vision import wrist_cam
@@ -442,8 +626,13 @@ def centre_error(img, flange, g, sup, calib_=None, bias_px=0.0, hist=None, other
     px_mm = (u1 - u0) / 10.0
     if not (np.isfinite(u0) and np.isfinite(px_mm)) or abs(px_mm) < 1e-6:
         return None
-    want = u0 + bias_px                          # bias_px: the calibration's turn, measured by bias()
-    cols = product_column(img, want, *([hist, others] if hist is not None else []))
+    want = fingers_middle(img)
+    if want is None:
+        want = u0 + bias_px                      # bias_px: the calibration's turn, measured by bias()
+    if hist is not None and width_mm is not None:
+        cols = product_window(img, want, width_mm * abs(px_mm), WINDOW_REACH_MM * abs(px_mm), hist)
+    else:
+        cols = product_column(img, want, *([hist, others] if hist is not None else []))
     if cols is None:
         return None
     err = ((cols[0] + cols[1]) / 2 - want) / px_mm
@@ -461,10 +650,12 @@ def _hand_picture():
     return img, flange
 
 
-def _centre(g, sup, en, ko, product=None):
+def _centre(g, lip, en, ko, product=None, turn=0.0):
     """The grasp point moved sideways until the hand camera sees the product in the middle of the fingers (the
-    arm moves sideways at the before pose each time). Returns the grasp point."""
+    arm moves sideways at the before pose each time), the hand turned `turn` deg to the shelf `lip`. Returns the grasp
+    point."""
     t = _need()
+    sup = turned(lip, turn, g)
     right = np.array([_dir(sup)[1], -_dir(sup)[0], 0.0])
     for i in range(CENTRE_TRIES):
         time.sleep(SETTLE_S)                     # the arm still and its pose read anew before the picture
@@ -472,7 +663,9 @@ def _centre(g, sup, en, ko, product=None):
         hands = {k: v["hand"]["hist"] for k, v in products.taught()["products"].items() if "hist" in v.get("hand", {})}
         hist = hands.get(product) if product else None
         err = centre_error(img, flange, g, sup, bias_px=t.get("bias_px", 0.0), hist=hist,
-                           others=[h for k, h in hands.items() if k != product])
+                           others=[h for k, h in hands.items() if k != product],
+                           width_mm=products.TRUE_WIDTH_MM[product] * (1.0 if products.ROUND_NAMES.get(product) else math.cos(math.radians(turn)))
+                           if product in products.TRUE_WIDTH_MM else None)
         if err is None:
             if img is not None:
                 import cv2
@@ -483,7 +676,9 @@ def _centre(g, sup, en, ko, product=None):
         if abs(err) <= CENTRE_TOL_MM:
             return g
         g = g + right * err
-        before = flange_at(g + [*(-_dir(sup) * products.out_mm(float(g[:2] @ _dir(sup)), sup)), 0.0], _dir(sup), t)
+        sup = turned(lip, turn, g)
+        out = products.out_mm(float(g[:2] @ _dir(sup)), sup) + tip_beyond(t) - products.TIP_BEYOND_GRASP_MM
+        before = flange_at(g + [*(-_dir(sup) * out), 0.0], _dir(sup), t)
         line(motion.tcp(), skills._joints(), before, label="sideways")
         fetch._go_on()
         motion.move_linear(target=before, speed=MOVE_SPEED, path_checked=True)
@@ -491,7 +686,24 @@ def _centre(g, sup, en, ko, product=None):
 
 
 # ---------- the moves ----------
-def pick(product, hit, sup, en, ko, step_back=None):
+_ready = {}                  # the plan the arm stands at the start of already ("before"), and its grasp point
+
+
+def ready(plan, g):
+    """The arm went to before the product of `plan` (for the grasp point `g`) while the waist turned: pick() goes on there."""
+    _ready.update(plan=plan, g=np.array(g, float))
+
+
+def _take_ready(g):
+    plan, at = _ready.get("plan"), _ready.get("g")
+    _ready.clear()
+    if plan is None or not np.allclose(at, g, atol=3.0) or \
+            arm_route._deg(skills._joints(), plan["joints"]["before"]) > arm_route.AT_POSE_DEG:
+        return None
+    return plan
+
+
+def pick(product, hit, sup, en, ko, step_back=None, others=()):
     """Take `product` (found at `hit` on the shelf `sup`, within reach) and bring the arm to shop_carry with it.
     `step_back`: called once the hand is out of the shelf, before the arm goes up to shop_carry (the base backs
     away from the shelf first, owner 12-23). Before the hand goes in, a refusal brings the arm back to shop_look;
@@ -500,16 +712,22 @@ def pick(product, hit, sup, en, ko, step_back=None):
     _need()
     gripper.open_()
     fetch._go_on()
-    arm_route.goto_saved(products.HAND_POSE, speed=MOVE_SPEED)   # there already after the order's look
     g = grasp_point(dict(hit, id=product), sup)
-    plan = pick_plan(g, sup, skills._joints())
+    plan = _take_ready(g)
+    there = plan is not None
+    if not there:
+        arm_route.goto_saved(products.HAND_POSE, speed=MOVE_SPEED)   # there already after the order's look
+        plan = pick_plan(g, sup, skills._joints(), others, product)
     log(f"shop pick: grasp at {[round(float(v)) for v in g]}, straight back {plan['out_mm']:.0f} mm after the lift")
     fetch._go_on()
-    motion.move_joints(plan["joints"]["before"], MOVE_SPEED)
+    if not there:
+        motion.move_joints(plan["joints"]["before"], MOVE_SPEED)
     try:
-        g2 = _centre(g, sup, en, ko, product)
-        if not np.allclose(g2, g):
-            plan = pick_plan(g2, sup, skills._joints())   # the before pose is where the arm is now
+        g2 = _centre(g, sup, en, ko, product, plan["turn_deg"])
+        if not np.allclose(g2, g):               # what stands beside it is as far off as it was itself
+            others = [dict(o, centre_mm=[float(o["centre_mm"][k] + g2[k] - g[k]) for k in (0, 1)] + list(o["centre_mm"][2:]))
+                      for o in others]
+            plan = pick_plan(g2, sup, skills._joints(), others, product, (plan["turn_deg"],))   # the before pose is where the arm is now
         fetch._go_on()
     except fetch.FetchError:
         motion.move_joints(arm_route.check_moves(skills._joints(), [motion.saved_poses()[products.HAND_POSE]])[0],
@@ -519,7 +737,7 @@ def pick(product, hit, sup, en, ko, step_back=None):
     log(f"shop pick: in around the {en}")
     motion.move_linear(target=p["grasp"], mm_s=IN_MM_S, path_checked=True)
     gripper.close()
-    fetch._set(holding=True, held_object=product)
+    fetch._set(holding=True, held_object={"object": en, "colour": None})   # as fetch keeps it (a bare id broke held_name)
     for k in ("up", "back"):
         fetch._go_on()
         motion.move_linear(target=p[k], speed=MOVE_SPEED, path_checked=True)
@@ -531,8 +749,12 @@ def pick(product, hit, sup, en, ko, step_back=None):
         step_back()
     log(f"shop pick: out of the shelf, to {CARRY_POSE}")
     fetch._go_on()
-    motion.move_joints(plan["joints"]["carry"], MOVE_SPEED)
-    if still_there(g if world is None else fetch.arm_frame(world), sup):   # None: the arm's yaw not measured yet
+    carry = plan["joints"]["carry"]
+    if arm_route._deg(skills._joints(), plan["joints"]["back"]) > arm_route.AT_POSE_DEG:   # step_back moved the arm
+        carry = joint_move(skills._joints(), motion.saved_poses()[CARRY_POSE], holding=True)
+    motion.move_joints(carry, CARRY_SPEED)
+    told = gripper.state().get("grip")           # the gripper's own word first, the camera's when it says nothing
+    if told == "empty" or told is None and still_there(g if world is None else fetch.arm_frame(world), sup):   # None: the arm's yaw not measured yet
         fetch._set(holding=False, held_object=None)   # the gripper stays shut: open it here and a product held
                                                       # after all falls (12-23 a false miss dropped the soymilk)
         raise fetch.FetchError(MISSED[0].format(en=en), MISSED[1].format(ko=ko))
@@ -560,7 +782,7 @@ def put_down(spot, table_z, en):
     p, j = plan["poses"], plan["joints"]
     log(f"shop pick: putting the {en} down at ({spot[0]:.0f}, {spot[1]:.0f}), the table at {table_z:.0f}")
     fetch._go_on()
-    motion.move_joints(j["over"], MOVE_SPEED)
+    motion.move_joints(j["over"], CARRY_SPEED)
     fetch._go_on()
     motion.move_linear(target=p["down"], speed=MOVE_SPEED, path_checked=True)
     gripper.open_()
@@ -568,6 +790,11 @@ def put_down(spot, table_z, en):
     for k in ("off", "leave"):
         fetch._go_on()
         motion.move_linear(target=p[k], speed=MOVE_SPEED, path_checked=True)
+    fetch._go_on()                               # back the way it came, by shop_carry (12-29: straight from the table to
+    try:                                         # the graph it swung round by the pose "in", close to the owner)
+        motion.move_joints(joint_move(skills._joints(), motion.saved_poses()[CARRY_POSE]), CARRY_SPEED)
+    except (fetch.FetchError, KeyError):
+        log(f"no way back to {CARRY_POSE} from the table: by the pose graph")
     arm_route.goto(UP_POSE)
 
 
@@ -594,6 +821,21 @@ def mark(product, index=None):
     print(f"{product}: grasp point {[round(float(v)) for v in g]}, lip z {shelf['z_mm']}, front {shelf['near_mm']}")
 
 
+def squared(t):
+    """The taught grasp `t` with the hand square to the shelf: the fingers point exactly along the way in and the grasp
+    point lies in their middle (on the flange's axis, owner measured), its depth and height as taught. A hand shown by
+    hand is a little askew: 5.8 deg over the 149 mm way in carried the soymilk 15 mm aside, against a finger (12-29)."""
+    d = _dir(t["shelf"] if "shelf" in t else {"dir": t["dir"]})
+    R = calib.rpy_matrix(*t["flange"][3:])
+    R = _rz(_yaw(d) - _yaw(R[:2, 2])) @ R
+    side = R.T @ np.array([d[1], -d[0], 0.0])
+    off = np.asarray(t["offset_mm"], float)
+    off = off - side * float(off @ side)
+    f = np.asarray(t["grasp_mm"], float) - R @ off
+    return dict(t, offset_mm=[round(float(v), 1) for v in off], yaw_deg=_yaw(d),
+                flange=[float(v) for v in f] + [float(v) for v in skills.rpy_of(R)])
+
+
 def teach(slot=None):
     """The hand is open around the marked product (owner): the flange pose around its grasp point is kept. `slot`
     (left / middle / right): kept as one more grasp in POINTS_FILE, the first one stays."""
@@ -603,6 +845,7 @@ def teach(slot=None):
     t = {"product": m["product"], "flange": flange, "joints": joints, "grasp_mm": m["grasp_mm"],
          "dir": m["shelf"]["dir"], "yaw_deg": _yaw(_dir(m["shelf"])), "shelf": m["shelf"],
          "offset_mm": [round(float(v), 1) for v in off], "time": time.strftime("%Y-%m-%d %H:%M")}
+    t = squared(t)
     if slot is None:
         TEACH_FILE.write_text(json.dumps(t, indent=1))
     else:
@@ -621,7 +864,8 @@ def bias():
     t = _need()
     sup, g = t["shelf"], np.array(t["grasp_mm"], float)
     d = _dir(sup)
-    before = flange_at(g + [*(-d * products.out_mm(float(g[:2] @ d), sup)), 0.0], d, t)
+    out = products.out_mm(float(g[:2] @ d), sup) + tip_beyond(t) - products.TIP_BEYOND_GRASP_MM
+    before = flange_at(g + [*(-d * out), 0.0], d, t)
     if np.linalg.norm(np.array(motion.tcp()[:3]) - before[:3]) > 2.0:   # not there yet
         line(motion.tcp(), skills._joints(), before, label="back")
         motion.move_linear(target=before, speed=MOVE_SPEED, path_checked=True)
