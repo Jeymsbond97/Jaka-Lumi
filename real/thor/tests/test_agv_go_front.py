@@ -49,7 +49,7 @@ assert got.count("go store") == 1, got                                     # on 
 # only; not when it does not charge
 server.HOME_REST_WAIT_S = 0.0
 server.home_hand.drive_home = lambda go, stop: calls.append("drive home") or "succeeded"
-fetch._waist_to = lambda rel, in_place=False, look=None, vel=None: calls.append(("waist", rel, vel)) or True
+fetch._waist_to = lambda rel, in_place=False, look=None, vel=None, **k: calls.append(("waist", rel, vel)) or True
 server.head.turn = lambda *a: calls.append(("head", *a))
 fetch.state = lambda: {"holding": False}
 server.agv.status = lambda: {"move_status": "succeeded", "charge_state": True}
