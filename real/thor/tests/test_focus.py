@@ -114,7 +114,7 @@ lumi.doa.clip_ref = lambda u: None
 lumi.doa.estimate = lambda mics, cal, ref=None: (-40.0, 0.9, 0.0)
 lumi.waist_turned = lambda: 0.0
 from tasks import fetch as _fetch                    # noqa: E402
-_fetch._waist_to = lambda rel, in_place=False, look=None: True   # "look at me" past the head turns the waist
+_fetch._waist_to = lambda rel, in_place=False, look=None, **k: True   # "look at me" past the head turns the waist
 lumi.waist_home = lambda why, fold=False: True
 lumi.agv.turn_by = lambda rad: None                  # "look at me" past the head with Patrol turns the base
 lumi.agv.status = lambda: {"move_status": "succeeded"}
