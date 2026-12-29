@@ -130,9 +130,9 @@ assert arm_route.goto("give") == ["give"]
 fake = use([23.0, 0, 3, 0, 0, 0])                                   # nearer carry than give: carry first
 assert arm_route.goto("give") == ["carry", "give"]
 
-# ---------- far from every pose: one checked joint move to the nearest pose, slow; none passes: refused ----------
+# ---------- far from every pose: the checked way least out in front (tests/test_arm_no_stretch.py); none: refused ----------
 fake = use([60.0, 60.0, 0, 0, 0, 0])
-assert arm_route.goto("carry") == ["look", "carry"] and fake.sent == [POSES["look"], POSES["carry"]], fake.sent
+assert arm_route.goto("carry")[-1] == "carry" and fake.sent[-1] == POSES["carry"], fake.sent
 head["centre"] = np.array([1800.0, 1800.0, 0.0])                    # the gripper is at the head: every way refused
 fake = use([60.0, 60.0, 0, 0, 0, 0])
 refused(arm_route.UNKNOWN, arm_route.goto, "look")
@@ -150,8 +150,8 @@ for start in (POSES["look"], near, POSES["give"]):
     fake = use(start)
     refused(arm_route.NEAR_HEAD, arm_route.goto, "give" if start != POSES["give"] else "look", holding=True)
     assert fake.sent == [], fake.sent
-fake = use(POSES["look"])                                           # empty: around it, every move checked
-assert arm_route.goto("give") == ["ready", "give"], fake.sent      # (ready ties wave_out)
+fake = use(POSES["look"])                                           # empty: every move checked
+refused(arm_route.NEAR_HEAD, arm_route.goto, "give")               # (only ready led around it: never through it, LOW_OUT)
 fake = use(POSES["look"])
 assert arm_route.goto("wave") == ["wave"]                           # clear of it
 head["centre"] = np.array([0.0, -300.0, 300.0])                     # on every way out of look: refused, why said
