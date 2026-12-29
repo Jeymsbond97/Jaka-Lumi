@@ -40,6 +40,8 @@ Cobo π programs start only from `look` (start_program); hand_shaking.jks never 
 
 Teach a pose (arm moved by hand in Cobo π first): python robot/motion.py teach give_pre (then teach give)
 """
+import functools
+import math
 import collections
 import heapq
 import sys
@@ -56,6 +58,9 @@ REST = "rest"                        # the empty arm rests and drives here (owne
                                      # a wave, and before every drive or turn; a held cup still drives in look
 GIVE = "give"                        # the hand held out to a person
 GIVE_PRE = "give_pre"                # one step before GIVE: an empty-hand way to GIVE always ends GIVE_PRE -> GIVE
+LOW_OUT = ("ready", "give", "give_pre", "rest")   # low, or held out in front: an empty hand goes there when sent there and
+                                     # leaves from there, never through them on its way to another pose (owner, 12-29:
+                                     # by the shelf or a table it swung down and out on the way to look or wave)
 GIVE_SPEED = "route"                 # motion.JOINT_SPEED of the last move, GIVE_PRE -> GIVE
 EDGES = (("give_pre", "give"), ("give", "carry"), ("carry", "look"), ("look", "wave_out"), ("wave_out", "wave_start"),
          ("wave_start", "wave"), ("look", "ready"), ("look", "bag"), ("carry", "bag"),
@@ -81,10 +86,27 @@ SAVED_VIA = {"shop_look": HOME,      # an app pose entered and left through this
                                      # with the wrist turned (owner 12-23: by the shelf never down to rest or ready)
 SAVED_IN = {"shop_look": "shop_carry"}   # an app pose entered last from this app pose: down to shop_look by shop_carry,
                                      # as it leaves (owner 12-23)
+LIFT_VIA = ("shop_carry", "wave")    # an empty hand goes between this app pose and the raised poses (wave, wave_start) by
+                                     # this wave pose, not by look: the wrist turns on the way up (owner 12-29: at look
+                                     # only the gripper turned and it took time). 87 deg, not 165; 253 mm from the head,
+                                     # as by look (shop_carry -> wave_start in one move: 221, refused)
+STRETCH_MM = 60.0                    # mm the hand may reach further out than where it is and where it goes, on a way
+                                     # from no known pose (owner 12-29: put by the shelf by hand and sent to shop_look it
+                                     # joined by give, the hand held out: 757 mm out, the shelf's front at 650-680)
+OUT_MM = 400.0                       # mm; the hand further out than this is out in front (look 316, rest 341, ready 625)
+STRETCH_COST = 10.0                  # a mm further out than the ends counts as this many mm travelled out in front
+BACK_MM = ((100.0, 0.0), (100.0, 100.0), (180.0, 60.0), (180.0, 160.0), (0.0, 100.0))   # (in toward the base, up) mm tried
+                                     # first from no known pose: the hand drawn in and up as a person would, then on
+NEAR_STRETCH_MM = 10.0                # an arm near a pose joins it when that reaches no further out than this
+TIP_MM = 245.0                       # mm from the flange to the fingertips (owner measured, 12-28)
+in_the_way = None                    # set by the API: f(joints of a way) -> why it must not run (a shelf in front), None
 JOIN_DEG = 20.0                      # deg; an arm at no pose this close to one (every joint) joins it at the route speed
 UP_MM = (100.0, 200.0)               # mm straight up tried before a join when no direct join passes
 FLIP_STEPS = 4                       # joint moves turning a turned-over wrist back (flip): 45 deg of J4 / J6 each.
                                      # Offline, from the live stuck pose: 3 let the gripper dip 28 mm, 4 kept it within 16
+BODY_MIN_MM = 20.0                   # mm every arm part keeps from Lumi's own body on a joint move (shop_look itself 42, a pick
+                                     # at the near left 29)
+BODY_OUT_MM = 5.0                    # an arm nearer than that already may come this much nearer on its way out
 HOLD_MM = 0.5                        # mm; flip: the grasp point is held where it was this closely at each step
 HOLD_STEPS = 20                      # ... Newton steps on J1-J3 at most (offline, the live stuck pose: 7)
 PATH_POINTS = 21                     # points checked (kine_forward) on every joint move
@@ -107,6 +129,10 @@ SPILL = ("I can't move my arm there without spilling it.", "쏟지 않고는 팔
 UNSURE = ("I can't check my arm right now, so I won't move it.", "지금 팔 상태를 확인할 수 없어서 움직이지 않을게요.")
 NOT_AT_LOOK = ("My arm has to be in its look pose first.", "먼저 팔이 기본 자세에 있어야 해요.")
 OFF = ("Please enable my arm first.", "먼저 제 팔을 켜 주세요.")   # not powered / enabled in Cobo π (joints read 0)
+STRETCHED = ("I can't get there without stretching my arm out. Please pull my hand back and up a little by hand.",
+             "팔을 앞으로 뻗지 않고는 갈 수 없어요. 손을 조금 뒤로, 위로 옮겨 주세요.")
+BY_SHELF = ("My hand is too close to the shelf. Please pull it straight back by hand first.",
+            "손이 선반에 너무 가까워요. 먼저 손을 뒤로 똑바로 빼 주세요.")
 RETIRED = ("I don't use that arm program any more.", "그 팔 프로그램은 이제 쓰지 않아요.")
 
 
@@ -197,6 +223,7 @@ def route(a, b, nodes, holding=False):
             log(f"arm route: no way from {a} to {b} among {', '.join(nodes)}")
             raise RouteError(*NOT_TAUGHT)
         return path
+    nodes = {n: j for n, j in nodes.items() if n not in LOW_OUT or n in (a, b)}
     ok, why = {}, NOT_TAUGHT
     while True:
         path = _cheapest(a, b, nodes, ok)
@@ -306,10 +333,27 @@ def move_problem(j0, j1, centre, holding=False):
         return BLOCKED, f"the gripper dips to z {low:.0f} mm"
     if holding and tilt > skills.MAX_TILT_DEG:
         return SPILL, f"the held cup would lean {tilt:.0f} deg"
+    gap, need, what = body_gap(j0, j1)
+    if gap < need:
+        return BLOCKED, f"{what} {gap:.0f} mm away (needs {need:.0f})"
     return None
 
 
-def check_moves(now, targets, holding=False):
+def body_gap(j0, j1):
+    """(mm, mm needed, text): how near the arm comes to Lumi's own body on the joint move j0 -> j1. 12-29: from the table
+    by the pose "in" the forearm passed 4 mm from the torso, the owner pressed STOP."""
+    return _body_gap(tuple(round(float(v), 1) for v in j0), tuple(round(float(v), 1) for v in j1))
+
+
+@functools.lru_cache(maxsize=4096)
+def _body_gap(j0, j1):
+    from manipulation import flower                  # the body model (imports this module)
+    need = min(BODY_MIN_MM, flower.body_clearance(list(j0))[0] - BODY_OUT_MM)
+    gap, part, body = flower.body_path(j0, j1, need=need)
+    return gap, need, f"the arm ({part}) comes to my own body ({body})"
+
+
+def check_moves(now, targets, holding=False, quiet=False):
     """Joint targets of the moves now -> targets[0] -> ..., as move_joints will turn them (J1 / J4 / J6 nearest),
     each checked. RouteError when one must not run."""
     centre = head_cam.head_centre()
@@ -331,11 +375,63 @@ def check_moves(now, targets, holding=False):
         if key not in done:                          # a move there and back (a wave's swings): checked once
             done[key] = move_problem(prev, t, centre, holding)
         if done[key]:
-            log(f"arm route: {_r(prev)} -> {_r(t)} refused: {done[key][1]}")
+            if not quiet:
+                log(f"arm route: {_r(prev)} -> {_r(t)} refused: {done[key][1]}")
             raise RouteError(*done[key][0])
         seq.append(t)
         prev = t
     return seq
+
+
+def reach(j):
+    """mm the hand (flange or fingertips) stands out from the arm's base axis at joints `j`."""
+    f = skills._ask("kine_forward", jointPosition=[float(v) for v in j])["cartPosition"]
+    tip = np.asarray(f[:3], float) + calib.rpy_matrix(*f[3:])[:, 2] * TIP_MM
+    return float(max(math.hypot(f[0], f[1]), math.hypot(tip[0], tip[1])))
+
+
+def stretch(js):
+    """mm the hand reaches further out on the joint moves js[0] -> js[1] -> ... than at their first and last."""
+    out = [reach(js[0])]
+    for a, b in zip(js, js[1:]):
+        a = np.array(a, float)
+        b = np.array(motion.nearest(list(b), list(a)), float)
+        out += [reach(a + (b - a) * k / 10) for k in range(1, 11)]
+    return max(out) - max(out[0], out[-1])
+
+
+def out_front(now, seq):
+    """What a way from no known pose is weighed by: the mm the fingertips travel while out in front (OUT_MM), and
+    STRETCH_COST for each mm further out than where it starts and ends. (12-29: sent to wave from low in front, the first
+    way that passed went by ready, 625 mm out and low, before it rose.)"""
+    pts, js = [], [list(now)] + [j for _, j in seq]
+    for a, b in zip(js, js[1:]):
+        a = np.array(a, float)
+        b = np.array(motion.nearest(list(b), list(a)), float)
+        for k in range(11):
+            f = skills._ask("kine_forward", jointPosition=[float(v) for v in a + (b - a) * k / 10])["cartPosition"]
+            pts.append(np.asarray(f[:3], float) + calib.rpy_matrix(*f[3:])[:, 2] * TIP_MM)
+    pts = np.array(pts)
+    far = np.hypot(pts[:, 0], pts[:, 1])
+    moved = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    low = max(0.0, min(pts[0, 2], pts[-1, 2]) - pts[:, 2].min())     # down below both ends: onto a table's edge
+    return float(moved[np.maximum(far[1:], far[:-1]) > OUT_MM].sum()
+                 + STRETCH_COST * (low + max(0.0, far.max() - max(far[0], far[-1]))))
+
+
+def way_refused(now, seq):
+    """The RouteError words why the checked way `seq` from no known pose must not run (it stretches the arm out, or
+    something known stands in it), None when it may."""
+    js = [list(now)] + [j for _, j in seq]
+    why = in_the_way(js) if in_the_way is not None else None
+    if why is not None:
+        log(f"arm route: not by {' -> '.join(n for n, _ in seq)}: {why}")
+        return BY_SHELF
+    far = stretch(js)
+    if far > STRETCH_MM:
+        log(f"arm route: not by {' -> '.join(n for n, _ in seq)}: the hand would reach {far:.0f} mm further out")
+        return STRETCHED
+    return None
 
 
 def _up(now, mm):
@@ -343,6 +439,48 @@ def _up(now, mm):
     c = skills._ask("kine_forward", jointPosition=[float(v) for v in now])["cartPosition"]
     r = skills._ask("kine_inverse", jointPosition=[float(v) for v in now], cartPosition=[c[0], c[1], c[2] + mm, *c[3:]])
     return r.get("jointPosition")
+
+
+def _drawn_in(now, back, up):
+    """Joints with the flange `back` mm nearer the base's axis and `up` mm higher (same orientation), None without an IK
+    answer or when it is no small move of the joints (another arm shape)."""
+    c = skills._ask("kine_forward", jointPosition=[float(v) for v in now])["cartPosition"]
+    far = math.hypot(c[0], c[1])
+    if far - back < 150.0:
+        return None
+    k = (far - back) / far
+    j = skills._ask("kine_inverse", jointPosition=[float(v) for v in now],
+                    cartPosition=[c[0] * k, c[1] * k, c[2] + up, *c[3:]]).get("jointPosition")
+    return j if j and _deg(now, j) <= 60.0 else None
+
+
+FOLDS = [(a, b, c) for a in (0.0, 15.0, 30.0) for b in (0.0, -25.0, -50.0, -75.0) for c in (0.0, 25.0, -25.0) if (a, b) != (0.0, 0.0)]
+                                     # deg on J2, J3 (the elbow bent) and J5: other ways to draw the hand in
+FOLDS_KEPT = 4
+
+
+def _starts_in(now):
+    """Joints with the hand drawn in (and up) from `now`, to go on from: by _drawn_in, and by the elbow bent where that
+    has no answer (J2 at its limit by the shelf, 12-29)."""
+    out = [j for j in (_drawn_in(now, *b) for b in BACK_MM) if j]
+    here, ways = _tip(now), []
+    r0 = math.hypot(here[0], here[1])
+    for a, b, c in FOLDS:
+        j = [now[0], now[1] + a, now[2] + b, now[3], now[4] + c, now[5]]
+        try:
+            motion.check(j)
+        except motion.MotionError:
+            continue
+        t = _tip(j)
+        gain, up = r0 - math.hypot(t[0], t[1]), t[2] - here[2]
+        if gain >= 40.0 and up >= -5.0:
+            ways.append((gain + up, j))
+    return out + [j for _, j in sorted(ways, key=lambda w: -w[0])[:FOLDS_KEPT]]
+
+
+def _tip(j):
+    f = skills._ask("kine_forward", jointPosition=[float(v) for v in j])["cartPosition"]
+    return np.asarray(f[:3], float) + calib.rpy_matrix(*f[3:])[:, 2] * TIP_MM
 
 
 def _grasp_point(j):
@@ -408,6 +546,8 @@ def join(now, target, holding=False, skip=()):
     (its other solution nearer the graph), first the wrist turned back where it is (flip). RouteError(UNKNOWN) when no
     way passes the checks; nothing moved."""
     nodes = graph(holding, skip)
+    if not holding:
+        nodes = {n: j for n, j in nodes.items() if n not in LOW_OUT or n == target}
     if target not in nodes:
         raise RouteError(*(SPILL if holding and target in WAVE_POSES else NOT_TAUGHT))
     near = lambda j: min(_deg(j, p) for p in nodes.values())
@@ -422,6 +562,35 @@ def join(now, target, holding=False, skip=()):
         over = flip(now)
         if over and near(over[-1]) < near(now):
             yield [("wrist", j) for j in over]
+    worst, by_hand = UNKNOWN, not holding and target != GIVE and where(now) is None and _saved_out(now) is None
+    if by_hand:                                      # put somewhere by hand: every way weighed, the best one taken
+        starts = [[]]
+        try:
+            tuck = motion.saved_poses().get(SAVED_IN["shop_look"])
+        except Exception:
+            tuck = None
+        if tuck is not None:                         # in over the base first, then up
+            starts.append([(SAVED_IN["shop_look"], tuck)])
+        starts += [[("in", j)] for j in _starts_in(now)]
+        best = None
+        for first in starts:
+            for n in nodes if first in starts[:2] else [x for x in (target, HOME) if x in nodes]:
+                try:
+                    way = first + [(x, nodes[x]) for x in route(n, target, nodes, holding)]
+                    seq = list(zip([x for x, _ in way], check_moves(now, [j for _, j in way], holding, quiet=True)))
+                except RouteError as e:
+                    if e.args == UNSURE:
+                        raise
+                    continue
+                refused = way_refused(now, seq)
+                if refused is not None:
+                    worst = refused if worst != BY_SHELF else worst
+                    continue
+                cost = out_front(now, seq) + STOP_DEG * len(seq)
+                if best is None or cost < best[0]:
+                    best = (cost, seq)
+        if best is not None:
+            return best[1]
     for first in firsts():
         if first and first[-1][1] is None:
             continue
@@ -431,12 +600,49 @@ def join(now, target, holding=False, skip=()):
                                                      # out (SAVED_VIA) first, then the nearest pose first, then on
             try:
                 way = first + [(x, nodes[x]) for x in route(n, target, nodes, holding)]
-                return list(zip([x for x, _ in way], check_moves(now, [j for _, j in way], holding)))
+                seq = list(zip([x for x, _ in way], check_moves(now, [j for _, j in way], holding)))
             except RouteError as e:
                 if e.args == UNSURE:
                     raise
+                continue
+            refused = way_refused(now, seq)
+            if refused is None:
+                return seq
+            worst = refused if worst != BY_SHELF else worst
     log(f"arm route: arm at {_r(now)}: no checked way to {target}")
-    raise RouteError(*UNKNOWN)
+    raise RouteError(*worst)
+
+
+def _lifted(now, seq, holding):
+    """The way `seq` by LIFT_VIA alone between its app pose and a raised pose, up or down; `seq` as it is when it
+    has no such part or the shorter way does not pass every check."""
+    carry, wave = LIFT_VIA
+    try:
+        saved, p = motion.saved_poses(), motion.poses()
+    except Exception:
+        return seq
+    if holding or carry not in saved or wave not in p:
+        return seq
+    raised = (wave, "wave_start")
+    here = carry if _deg(now, saved[carry]) <= AT_POSE_DEG else where(now)
+    names = [here] + [n for n, _ in seq]
+    way = None
+    if names[-1] in raised and carry in names:                       # up
+        way = names[:names.index(carry) + 1] + [wave] + ([names[-1]] if names[-1] != wave else [])
+    elif here in raised and carry in names:                          # down
+        way = ([here] if here == wave else [here, wave]) + names[names.index(carry):]
+    if way is None:
+        return seq
+    joints = {**dict(seq), wave: p[wave]}
+    try:
+        got = list(zip(way[1:], check_moves(now, [joints[n] for n in way[1:]])))
+    except RouteError as e:
+        if e.args == UNSURE:
+            raise
+        return seq
+    if in_the_way is not None and where(now) is None and in_the_way([list(now)] + [j for _, j in got]) is not None:
+        return seq
+    return got
 
 
 def plan(target, holding=False, leaf=False, now=None):
@@ -446,10 +652,13 @@ def plan(target, holding=False, leaf=False, now=None):
     if target == GIVE and not holding and GIVE_PRE in graph() and where(now) != GIVE:
         seq = _plan(GIVE_PRE, False, leaf, now, skip=(GIVE,))
         return seq + [(GIVE, check_moves(seq[-1][1] if seq else now, [motion.poses()[GIVE]])[0])]
-    return _plan(target, holding, leaf, now)
+    return _lifted(now, _plan(target, holding, leaf, now), holding)
 
 
 def _plan(target, holding, leaf, now, skip=()):
+    by_hand = not holding and target != GIVE and where(now) is None   # at no known pose: never by GIVE (STRETCH_MM)
+    if by_hand:
+        skip = (*skip, *(n for n in LOW_OUT if n != target))
     try:
         names = hops(now, target, leaf, holding, skip)
     except RouteError as e:
@@ -458,8 +667,15 @@ def _plan(target, holding, leaf, now, skip=()):
         return _join(now, target, holding, skip)
     p = motion.poses()
     try:
-        return list(zip(names, check_moves(now, [p[n] for n in names], holding)))
+        seq = list(zip(names, check_moves(now, [p[n] for n in names], holding)))
+        if not by_hand:
+            return seq
+        if way_refused(now, seq) is None and stretch([list(now)] + [j for _, j in seq]) <= NEAR_STRETCH_MM:
+            return seq                               # by the pose it is near, as ever
+        return _join(now, target, holding, skip)
     except RouteError as e:
+        if e.args in (BY_SHELF, STRETCHED, UNKNOWN):
+            raise
         if e.args in (UNSURE, OFF, NOT_TAUGHT, SPILL) or where(now) is not None:
             raise
         # an arm near a pose but not at it (a move stopped on its way): its one joint move there was refused; every
@@ -478,16 +694,17 @@ def _join(now, target, holding, skip):
     return seq
 
 
-def move(seq, speed=None, holding=False):
+def move(seq, speed=None, holding=False, last_speed=None):
     """Run a plan() (made with the same `holding`) along its poses. motion.MotionError when stopped or failed on the
-    way (the arm stays there)."""
+    way (the arm stays there). `last_speed`: of the last move alone (an empty hand coming down by something)."""
     if not seq:
         return
     t0 = time.time()
     log(f"arm to {' -> '.join(n for n, _ in seq)}")
     s = HOLD_SPEED if holding else speed or SPEED
     last = GIVE_SPEED if not holding and GIVE_PRE in graph() else s     # GIVE_PRE -> GIVE (plan)
-    motion.move_path([(j, last if n == GIVE else s) for n, j in seq])
+    end = last_speed if last_speed and not holding else None
+    motion.move_path([(j, end if end and i == len(seq) - 1 else last if n == GIVE else s) for i, (n, j) in enumerate(seq)])
     log(f"arm at {seq[-1][0]} after {time.time() - t0:.1f} s")
 
 
@@ -495,7 +712,8 @@ def goto(target, holding=False, leaf=False, speed=None):
     """Plan, check and go to pose `target` along the graph. Returns the poses passed."""
     now = skills._joints()
     seq = plan(target, holding, leaf, now)
-    if not leaf and min(_deg(now, j) for j in graph().values()) > JOIN_DEG:
+    known = list(graph().values()) + [j for n, j in motion.saved_poses().items() if n == LIFT_VIA[0]]
+    if not leaf and min(_deg(now, j) for j in known) > JOIN_DEG:
         speed = HOLD_SPEED                          # a join from far: slow
     if seq:
         log(f"arm route to {target}: {' -> '.join(n for n, _ in seq)}, checked")
@@ -512,24 +730,57 @@ def plan_saved(name, holding=False, now=None):
     if _deg(now, target) <= EXACT_DEG:
         return []
     first = SAVED_IN.get(name)
+    if where(now) is None and not any(_deg(now, s) <= AT_POSE_DEG for s in saved.values()):   # put somewhere by hand:
+        found = _from_hand(name, saved, first, now, holding)            # the way that stretches the arm out the least
+        if found:
+            return found
     if first in saved and _deg(now, saved[name]) > JOIN_DEG:   # not already by it: through its SAVED_IN pose
         seq = plan_saved(first, holding, now)
         return seq + [(name, check_moves(seq[-1][1] if seq else now, [target], holding)[0])]
     nodes = graph(holding)
     anchor = SAVED_VIA.get(name) if SAVED_VIA.get(name) in nodes else min(nodes, key=lambda n: _deg(target, nodes[n]))
     seq = plan(anchor, holding, now=now)
-    return seq + [(name, check_moves(seq[-1][1] if seq else now, [target], holding)[0])]
+    return _lifted(now, seq + [(name, check_moves(seq[-1][1] if seq else now, [target], holding)[0])], holding)
 
 
-def goto_saved(name, holding=False, speed=None, seq=None):
+def _from_hand(name, saved, first, now, holding):
+    """The checked way to the app pose `name` from an arm put somewhere by hand: straight there, or by its SAVED_IN pose
+    (also from a little higher), the one reaching out the least. None when none passes (the graph's joins are tried)."""
+    ways = [[(name, saved[name])]]
+    if first in saved:
+        ways.append([(first, saved[first]), (name, saved[name])])
+        ways += [[("up", up)] + ways[1] for up in (_up(now, mm) for mm in UP_MM) if up]
+        ways += [[("in", j)] + w for j in _starts_in(now) for w in ways[:2]]
+    best, shelf = None, False                        # least out in front
+    for way in ways:
+        try:
+            seq = list(zip([n for n, _ in way], check_moves(now, [j for _, j in way], holding)))
+        except RouteError as e:
+            if e.args == UNSURE:
+                raise
+            continue
+        refused = way_refused(now, seq)
+        shelf = shelf or refused == BY_SHELF
+        if refused is None:
+            far = out_front(now, seq) + STOP_DEG * len(seq)
+            if best is None or far < best[0]:
+                best = (far, seq)
+    if best is None and shelf:
+        raise RouteError(*BY_SHELF)
+    return best and best[1]
+
+
+def goto_saved(name, holding=False, speed=None, seq=None, last_speed=None):
     """To a pose saved from the app (motion.saved_poses): along the graph to the graph pose nearest it, then one
     checked joint move into it (an arm away from the graph joins it first, as goto); `seq`: a plan_saved() made
     already. Returns the poses passed."""
     seq = plan_saved(name, holding) if seq is None else seq
     if not seq:
         return []
+    if speed is None and where() is None and min(_deg(skills._joints(), s) for s in motion.saved_poses().values()) > AT_POSE_DEG:
+        speed = HOLD_SPEED                          # put there by hand: slowly
     log(f"arm route to {name} (saved): {' -> '.join(n for n, _ in seq)}, checked")
-    move(seq, speed, holding)
+    move(seq, speed, holding, last_speed)
     return [n for n, _ in seq]
 
 
