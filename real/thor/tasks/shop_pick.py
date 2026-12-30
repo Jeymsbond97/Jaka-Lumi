@@ -62,8 +62,8 @@ CENTRE_MAX_MM = 40.0         # mm; a larger error is no product seen (12-23: 20 
 BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held product's bottom below the grasp point
                              # (it stands on the tray, the lip's height under the lip's top edge)
 DOWN_MM_S = 25.0             # mm/s from over the spot down onto the table
-PLACE_EXTRA_MM = -7.0        # put down this much above the table, every product the same: the fingers hold each as high above its
-                             # bottom (owner, 12-30: at 3.0, -0.5 and -3.5 the soymilk still fell a little)
+PLACE_EXTRA_MM = -10.0       # put down this much above the table, every product the same: the fingers hold each as high above its
+                             # bottom (owner, 12-30: from -7.0 the soymilk stood well and still fell a little: 3 mm lower)
 PLACE_ABOVE_MM = 45.0        # the hand comes over the spot this high, then straight down
 SETTLE_S = 0.5               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
 PLACE_GOAL_MM = (-70.0, 630.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
