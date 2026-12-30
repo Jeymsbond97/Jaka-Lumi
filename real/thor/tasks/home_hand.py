@@ -24,6 +24,8 @@ NEARER_M = 0.02                 # m nearer than the hand is now counts as nearer
 FOLD = "shop_carry"             # the app pose with the hand tucked in front of the body
 FOLD_OUT_M = 0.02               # m further out than the hand is now: folding it in passes there only where it is free
 WAIT_CLEAR_S = 6.0              # s the way up is looked at again for once the hand is tucked in (someone steps aside)
+LAST_CHANCE_M = 0.6             # m before NEAR_DOCK_M: with the hand still down the base stops there to raise it
+START_ANSWER_S = 5.0            # s the base may still tell the end of the drive before after a new one was sent
 POLL_S = 0.5                    # s between two looks at the base on a leg driven here
 
 
@@ -299,7 +301,7 @@ class Watch:
     look once the base stands, in prepare)."""
 
     def __init__(self):
-        self.last = None
+        self.last, self.told = None, False
         self.dock = agv.marker_xy("home")
 
     def due(self, x, y):
@@ -309,6 +311,14 @@ class Watch:
             return False
         self.last = (x, y)
         return True
+
+    def last_chance(self, x, y):
+        """The base comes near the charger with the hand still down: it stops and raises it here whatever the lidar shows
+        (12-30: it stood before the charger with the hand out in front and could not dock). Once."""
+        if self.dock is None or self.told:
+            return False
+        self.told = NEAR_DOCK_M < math.hypot(x - self.dock[0], y - self.dock[1]) <= NEAR_DOCK_M + LAST_CHANCE_M
+        return self.told
 
     @staticmethod
     def clear():
@@ -353,21 +363,28 @@ def drive_home(go, stop):
     ok, msg = go()
     if not ok:
         return f"refused: {msg}"
+    sent, rolling = time.time(), False
     time.sleep(1.0)
     while not stop.is_set():
         st = agv.status() or {}
         ms = st.get("move_status")
         if ms != "running":
+            if not rolling and time.time() - sent < START_ANSWER_S:      # still the end of the drive before
+                time.sleep(POLL_S)
+                continue
             return ms
+        rolling = True
         p = st.get("current_pose") or {}
-        if watch is not None and watch.due(p.get("x", 0.0), p.get("y", 0.0)) and watch.clear():
-            log("the way up is clear here: stopping to raise the hand")
+        at = p.get("x", 0.0), p.get("y", 0.0)
+        if watch is not None and (watch.last_chance(*at) or watch.due(*at) and watch.clear()):
+            log("stopping on the way to raise the hand")
             agv.cancel()
             if _stand(stop) and not stop.is_set() and prepare() == "up":
                 watch = None
             ok, msg = go()
             if not ok:
                 return f"refused: {msg}"
+            sent, rolling = time.time(), False
             time.sleep(1.0)
             continue
         time.sleep(POLL_S)

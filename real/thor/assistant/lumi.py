@@ -442,6 +442,8 @@ def waist_home(why, fold=False, home=False):
         return False
 
 
+START_ANSWER_S = 5.0               # s the base may still tell the end of the drive before after a new one was sent
+LAST_RAISE_S = 20.0                # s the hand's way up is tried right before the charger (Patrol.home_raise)
 UNDOCK_M = 0.30                    # m the base drives straight ahead off the charger before the hand comes down (owner,
 UNDOCK_WAIT_S = 20.0               # 2026-12-21: on the charger it would hit the floor); s at most for it
 
@@ -1107,6 +1109,7 @@ class Patrol:
         self.waver_after = 0.0           # nor for someone waving (WAVER_AGAIN_S after the last swings)
         self.mode = "patrol"             # patrol | going_home | charging | done
         self.moving = False              # a move that we started is running
+        self.started, self.rolling = 0.0, True   # when it was sent, and whether the base has said "running" since
         self.progress = None             # (pose, time) of the last movement, to notice a stuck drive
         self.stuck = None                # target of a drive that could not get anywhere (Lumi says so)
         self.stuck_why = None            # (en, ko) when robot/nav_guard.py ended it (the arm would hit something)
@@ -1149,14 +1152,20 @@ class Patrol:
             return
 
         if self.moving:
+            if ms == "running":
+                self.rolling = True
+            elif not self.rolling and now - self.started < START_ANSWER_S:   # still the end of the drive before (12-30: "at
+                return                                   # home" 0 s after setting off, and nothing raised the hand on the way)
             if ms == "running" and self.home_watch is not None:   # home in look: stop where the way up is clear
                 pose = st.get("current_pose") or {}
-                if self.home_watch.due(pose.get("x", 0.0), pose.get("y", 0.0)) and \
-                        safe(self.home_watch.clear, default=False):
-                    log("way home: the way up is clear here - stopping to raise the hand")
+                at = pose.get("x", 0.0), pose.get("y", 0.0)
+                last = self.home_watch.last_chance(*at)
+                if last or self.home_watch.due(*at) and safe(self.home_watch.clear, default=False):
+                    log("way home: " + ("near the charger with the hand down" if last else "the way up is clear here") +
+                        " - stopping to raise the hand")
                     self.pause()                         # the next tick drives on to home, the hand up
                     self.home_watch = None
-                    self.waving = threading.Thread(target=self.home_raise, daemon=True)
+                    self.waving = threading.Thread(target=self.home_raise, args=(last,), daemon=True)
                     self.waving.start()
                     return
             if ms == "running" and now >= self.waver_after and wave_greet_on():
@@ -1233,7 +1242,7 @@ class Patrol:
         else:
             ok, msg = safe(agv.go, target, default=(False, "error"))
         if ok:
-            self.moving = True
+            self.moving, self.started, self.rolling = True, time.time(), False
             self.hand_up = safe(arm_route.where, default=None) in arm_route.WAVE_POSES   # every drive (owner)
             self.dock_leg = target in ("home", safe(agv.dock_marker, default=None))
             from tasks import fetch
@@ -1245,12 +1254,19 @@ class Patrol:
             self.wait_until = now + 5
 
 
-    def home_raise(self):
+    def home_raise(self, last=False):
         """The base stopped on the way home where the lidar showed the way up clear: the full check and the hand up
-        (home_hand.prepare); not clear after all, the next leg start drives on in look and watches again."""
+        (home_hand.prepare); not clear after all, the next leg start drives on in look and watches again. `last`: right
+        before the charger, where the hand can't be down: tried for LAST_RAISE_S, then Lumi stays there and says so."""
         try:
             if base_stopped():
-                log(f"way home: hand {home_hand.prepare()}")
+                up, end = home_hand.prepare(), time.time() + LAST_RAISE_S
+                while last and up == "blocked" and time.time() < end:
+                    time.sleep(1.0)
+                    up = home_hand.prepare()
+                log(f"way home: hand {up}")
+                if last and up != "up":
+                    self.stuck, self.stuck_why, self.mode = "home", WAIST_BACK_SAY, "done"
         except Exception as e:
             log(f"way home: the hand stays down ({e!r})")
 
