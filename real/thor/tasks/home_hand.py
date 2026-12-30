@@ -21,6 +21,9 @@ NEAR_DOCK_M = 1.0               # m from the charger within which the base is no
 STOP_WAIT_S = 10.0              # s at most for the base to stand after a cancel before raising
 HAND_POINTS = 3                 # fetch._route_points: flange, grasp point, finger tips of every arm pose
 NEARER_M = 0.02                 # m nearer than the hand is now counts as nearer
+FOLD = "shop_carry"             # the app pose with the hand tucked in front of the body
+FOLD_OUT_M = 0.02               # m further out than the hand is now: folding it in passes there only where it is free
+WAIT_CLEAR_S = 6.0              # s the way up is looked at again for once the hand is tucked in (someone steps aside)
 POLL_S = 0.5                    # s between two looks at the base on a leg driven here
 
 
@@ -75,7 +78,40 @@ def _nearer(pts):
     return [p for p in pts[HAND_POINTS:] if room(p) < here - NEARER_M]
 
 
-def _raise(seq):
+def _fold():
+    """The way up is blocked and the hand is stretched out: folded in to FOLD first, slowly, so it never drives held out
+    (owner, 12-30: from shop_look home the hand stayed out in front and the base swung left and right). Only one checked
+    joint move, with nothing in the cameras' view of it; where it reaches further out than the hand is now (9 cm from
+    shop_look, the wrist turning over) the lidar and the map must show room. True when the hand is tucked in."""
+    from tasks import fetch
+    to = motion.saved_poses().get(FOLD)
+    if to is None:
+        return False
+    now = motion.joints()
+    if arm_route._deg(now, to) <= arm_route.AT_POSE_DEG:
+        return True
+    if arm_route.where(now) is not None:             # at a pose of the graph: as before
+        return False
+    end = arm_route.check_moves(now, [to])[0]
+    way = [[a + (b - a) * k / 10 for a, b in zip(now, end)] for k in range(11)]
+
+    yaw, base = fetch.arm_yaw(), fetch.arm_xy()
+
+    def out(p):
+        return math.hypot(*fetch.to_base(p[:2], yaw, base))
+    pts = [p for j in way for p in fetch.arm_points_3d(j)]
+    here = max(out(p) for p in fetch.arm_points_3d(now))
+    near = fetch.turn_hits(0.0, pts=[p for p in pts if out(p) > here + FOLD_OUT_M])
+    if near is not None:
+        log(f"folding the hand in comes near something at ({near[0]:.2f}, {near[1]:.2f}): not done")
+        return False
+    if fetch._sweep_blocked(0.0, "folding my hand in", pts=pts, lidar=False):
+        return False
+    _raise([(FOLD, end)], "folded in")
+    return True
+
+
+def _raise(seq, what="up"):
     """The checked way up, slowly; the arm stops when a person comes really close meanwhile (MotionError)."""
     from tasks import wave_greet
     if not seq:
@@ -94,7 +130,7 @@ def _raise(seq):
         motion.move_path([(j, SPEED) for _, j in seq])
     finally:
         done.set()
-    log(f"hand up after {time.time() - t0:.1f} s")
+    log(f"hand {what} after {time.time() - t0:.1f} s")
 
 
 def _head_ahead():
@@ -111,6 +147,19 @@ def prepare():
     in the way (drive in look and Watch); "down": it stays down (holding, the arm off or refused, stopped)."""
     try:
         seq, why = check()
+        if seq is None and why == "blocked":
+            try:
+                folded = _fold()
+            except motion.MotionError as e:          # stopped, or someone too close: no other move now
+                log(f"folding the hand in stopped: {e!r}")
+                return "down"
+            except Exception as e:
+                log(f"the hand is not folded in: {e!r}")
+                folded = False
+            end = time.time() + WAIT_CLEAR_S
+            while folded and seq is None and why == "blocked" and time.time() < end:
+                time.sleep(POLL_S)
+                seq, why = check()
     finally:
         _head_ahead()                # check() turns the head to look round the arm: ahead again before the drive
     if seq is None:
