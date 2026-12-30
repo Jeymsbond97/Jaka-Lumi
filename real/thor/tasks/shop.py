@@ -1164,6 +1164,7 @@ def _counter_top(seen):
 def _put_down(en):
     """The held product onto the table: the base brings its spot (FAR_IN_MM in from the edge) into reach, then the
     arm puts it down there (tasks/shop_pick.py) and goes up again."""
+    came = agv.pose()                            # back here with the arm still before it folds (owner, 12-30)
     _head_ahead()                                # the head camera looks ahead too (12-23: turned right it found
     rim = None                                   # another table 1.6 m away when the torso camera missed once)
     for _ in range(TABLE_TRIES):                 # a hand over the table for a moment: looked at again
@@ -1196,7 +1197,17 @@ def _put_down(en):
         spot = next((p for p in now if _can_put(p, table)), None)
         if spot is not None or moved is False:
             break
-    shop_pick.put_down(spot or now[0], table, en)
+    shop_pick.put_down(spot or now[0], table, en, step_back=lambda: _back_from_table(came))
+
+
+def _back_from_table(came):
+    """The base straight back from the table, level with where it stood at the counter marker (`came`: x, y, theta), slowly at
+    first; no turn, and nothing when it did not come nearer. Something behind it: as far as is free."""
+    x, y, th = agv.pose()
+    dist = min((x - came[0]) * math.cos(th) + (y - came[1]) * math.sin(th), BACK_MAX_M)
+    if dist >= BACK_MIN_M:
+        fetch.log(f"backing {dist:.2f} m from the table, the arm still")
+        fetch._straight_clear(-dist, speed=_slow_first())
 
 
 def _can_put(spot, table):

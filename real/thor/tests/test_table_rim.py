@@ -22,7 +22,7 @@ table = slab(-340, 20, 735, -243, -212, 1500, curve=60)
 got = tr.find(np.vstack([table, wall]), BAND)
 assert got is not None and abs(got["table"] + 213) < 5, got
 s = tr.spots(got)
-assert s and abs(s[0][0] + 160) < 30 and 875 < s[0][1] < 900, s[:2]
+assert s and abs(s[0][0] + 160) < 30 and 805 < s[0][1] < 830, s[:2]        # 80 mm in from the edge (owner, 12-30)
 assert tr.find(wall, BAND) is None                                     # the wall alone is no table
 assert tr.find(np.vstack([wall, slab(-300, 0, 800, -600, 300, 3000)]), BAND) is None     # nor is a person or a cupboard
 assert tr.find(np.vstack([wall, slab(-60, 20, 700, -240, -212)]), BAND) is None          # nor a narrow thing

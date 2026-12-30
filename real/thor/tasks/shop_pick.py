@@ -26,6 +26,7 @@ product left the shelf.
 import json
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -61,7 +62,7 @@ BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held prod
                              # (it stands on the tray, the lip's height under the lip's top edge)
 DOWN_SLOW_MM = 20.0          # the last bit down to the table this slowly ...
 DOWN_MM_S = 20.0
-PLACE_EXTRA_MM = 2.0         # put down this much above the table seen
+PLACE_EXTRA_MM = -0.5        # put down this much above the table (owner, 12-30: at 3.0 it still fell 3-4 mm: the hand holds it that much higher)
 PLACE_ABOVE_MM = 60.0        # the hand comes over the spot this high, then straight down
 SETTLE_S = 0.5               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
 PLACE_GOAL_MM = (-70.0, 630.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
@@ -69,7 +70,8 @@ PLACE_GOAL_MM = (-70.0, 630.0)   # the base brings the table spot here (arm fram
                              # PLACE_GOAL for cups, (-160, 670), is out of reach). Check again once taught: reach
 PLACE_BODY_MM = 40.0         # no part of the arm nearer than this to Lumi's own body on the put down (at (-70, 645): 80 mm;
                              # 45 mm nearer in 43 mm; the hand comes back toward the body after letting go)
-LEAVE_UP_MM = 110.0           # after letting go and backing off: straight up this much before the way home
+CHECK_FROM_DEG = 100.0        # the arm this near shop_carry is out of the way of what the torso camera sees of the shelf
+LEAVE_UP_MM = 60.0            # after letting go and backing off: straight up this much before the way home
 
 NOT_TAUGHT = ("I haven't learned how to hold the shop products yet.", "아직 상품 잡는 법을 배우지 못했어요.")
 UNSAFE = ("I can't move my arm there safely.", "팔을 거기로 안전하게 움직일 수 없어요.")
@@ -763,13 +765,44 @@ def pick(product, hit, sup, en, ko, step_back=None, others=()):
     carry = plan["joints"]["carry"]
     if arm_route._deg(skills._joints(), plan["joints"]["back"]) > arm_route.AT_POSE_DEG:   # step_back moved the arm
         carry = joint_move(skills._joints(), motion.saved_poses()[CARRY_POSE], holding=True)
-    motion.move_joints(carry, CARRY_SPEED)
     told = gripper.state().get("grip")           # the gripper's own word first, the camera's when it says nothing
-    if told == "empty" or told is None and still_there(g if world is None else fetch.arm_frame(world), sup):   # None: the arm's yaw not measured yet
+    left = _check_on_the_way(g if world is None else fetch.arm_frame(world), sup) if told is None else None
+    try:                                         # None: the arm's yaw not measured yet
+        motion.move_joints(carry, CARRY_SPEED)
+    finally:
+        there_still = left() if left else False
+    if told is None:
+        told = gripper.state().get("grip")
+    if told == "empty" or told is None and there_still:
         fetch._set(holding=False, held_object=None)   # the gripper stays shut: open it here and a product held
                                                       # after all falls (12-23 a false miss dropped the soymilk)
         raise fetch.FetchError(MISSED[0].format(en=en), MISSED[1].format(ko=ko))
     log(f"shop pick: the {en} is in my hand")
+
+
+def _check_on_the_way(g, sup):
+    """still_there() while the arm goes up to shop_carry, from CHECK_FROM_DEG before it (12-30: 4 s stood there for it).
+    Returns a function that waits for the answer; an error of the look is raised there."""
+    target, out = motion.saved_poses()[CARRY_POSE], {}
+    ended = threading.Event()
+
+    def look():
+        try:
+            while not ended.is_set() and arm_route._deg(skills._joints(), target) > CHECK_FROM_DEG:
+                time.sleep(0.1)
+            out["there"] = still_there(g, sup)
+        except Exception as e:
+            out["error"] = e
+    t = threading.Thread(target=look, name="shop taken?", daemon=True)
+    t.start()
+
+    def answer():
+        ended.set()
+        t.join()
+        if "error" in out:
+            raise out["error"]
+        return out["there"]
+    return answer
 
 
 def still_there(g, sup):
@@ -787,8 +820,9 @@ def still_there(g, sup):
     return False
 
 
-def put_down(spot, table_z, en):
-    """From shop_carry: over the spot, down, open, back off, up, then the empty arm to UP_POSE."""
+def put_down(spot, table_z, en, step_back=None):
+    """From shop_carry: over the spot, down, open, back off, a little up, then `step_back` (the base away from the table with
+    the arm still, owner 12-30) and the empty arm to UP_POSE."""
     plan = place_plan(spot, table_z, skills._joints())
     p, j = plan["poses"], plan["joints"]
     log(f"shop pick: putting the {en} down at ({spot[0]:.0f}, {spot[1]:.0f}), the table at {table_z:.0f}")
@@ -805,6 +839,9 @@ def put_down(spot, table_z, en):
     for k in ("off", "leave"):
         fetch._go_on()
         motion.move_linear(target=p[k], speed=MOVE_SPEED, path_checked=True)
+    if step_back is not None:
+        fetch._go_on()
+        step_back()
     fetch._go_on()                               # back the way it came, by shop_carry (12-29: straight from the table to
     try:                                         # the graph it swung round by the pose "in", close to the owner)
         motion.move_joints(joint_move(skills._joints(), motion.saved_poses()[CARRY_POSE]), CARRY_SPEED)

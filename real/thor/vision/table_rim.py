@@ -15,12 +15,12 @@ LEVEL_MM = 20.0              # neighbouring columns' tops differ less than this
 GAP_COLS = 6                 # ... at most this many columns apart (a cup at the edge hides some)
 STEP_MM = 45.0               # ... and their fronts less than this (a round table curves away)
 WIDE_MM = 160.0              # the rim is at least this wide
-IN_MM = 150.0                # a spot lies this far in from the front there
+IN_MM = 80.0                 # a spot lies this far in from the front there (owner, 12-30: near the edge; it was 150)
 THING_MM = 15.0              # what is this far above the top stands on it
 FREE_SIDE_MM = 100.0         # a spot keeps this from it sideways, as far as the hand comes in ...
 EDGE_MM = (50.0, 50.0)       # ... but this near the rim only what is this tall (12-29: the bare edge read 27 mm high)
 THING_POINTS = 8             # ... seen with at least this many points
-FREE_BEHIND_MM = 200.0       # ... and this behind the spot (a laptop: its keyboard is too flat to tell, its screen is not)
+FREE_BEHIND_MM = 270.0       # ... and this behind the spot (a laptop: its keyboard is too flat to tell, its screen is not)
 
 
 def find(p, band):
