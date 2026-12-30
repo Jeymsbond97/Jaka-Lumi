@@ -51,6 +51,9 @@ def check(full=True):
         return None, e.args[0]
     except Exception as e:           # the arm or the controller did not answer: never up unchecked
         return None, repr(e)
+    seq = way_up()
+    if seq is None:
+        return None, "no way up that does not go down first"
     pts = fetch._route_points(seq)
     near = fetch.turn_hits(0.0, pts=_nearer(pts))
     if near is not None:
@@ -62,6 +65,31 @@ def check(full=True):
     if fetch._sweep_blocked(0.0, "raising my hand for the way home", pts=pts, lidar=False):
         return None, "blocked"
     return seq, ""
+
+
+def way_up():
+    """The checked joint moves from where the arm is up to wave.START that never take the hand lower than it is now
+    (owner, 12-30: going home it went down to look and rest first and only then up); None when there is none."""
+    from tasks import fetch
+    now, poses = motion.joints(), {**motion.saved_poses(), **motion.poses()}
+
+    def lowest(a, b):
+        return min(p[2] for k in range(11) for p in fetch.arm_points_3d([x + (y - x) * k / 10 for x, y in zip(a, b)]))
+    here = min(p[2] for p in fetch.arm_points_3d(now))
+    for names in UP_WAYS:
+        if any(n not in poses for n in names):
+            continue
+        try:
+            js = arm_route.check_moves(now, [poses[n] for n in names], quiet=True)
+        except arm_route.RouteError:
+            continue
+        if min(lowest(a, b) for a, b in zip([now] + js, js)) >= here - LOWER_OK_MM:
+            return list(zip(names, js))
+    return None
+
+
+UP_WAYS = (("wave", wave.START), (FOLD, "wave", wave.START), (wave.START,))
+LOWER_OK_MM = 20.0               # mm the hand may dip on the way up
 
 
 def _nearer(pts):
@@ -102,13 +130,20 @@ def _fold():
     pts = [p for j in way for p in fetch.arm_points_3d(j)]
     here = max(out(p) for p in fetch.arm_points_3d(now))
     near = fetch.turn_hits(0.0, pts=[p for p in pts if out(p) > here + FOLD_OUT_M])
-    if near is not None:
+    if near is not None and not _shelf_clear([now, end]):
         log(f"folding the hand in comes near something at ({near[0]:.2f}, {near[1]:.2f}): not done")
         return False
     if fetch._sweep_blocked(0.0, "folding my hand in", pts=pts, lidar=False):
         return False
     _raise([(FOLD, end)], "folded in")
     return True
+
+
+def _shelf_clear(js):
+    """What the lidar sees near the arm is the shop shelf in front, and these joint moves keep clear of it."""
+    from tasks import shop_pick
+    lip = shop_pick.lip_here()
+    return lip is not None and shop_pick.way_by_shelf(js, lip) is None
 
 
 def _raise(seq, what="up"):

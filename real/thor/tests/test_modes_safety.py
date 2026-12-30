@@ -86,7 +86,7 @@ lumi.arm_route.where = lambda now=None: "look"      # never the real arm control
 lumi.agv.dock_marker = lambda: "home"
 lumi.agv.status = lambda: {"move_status": "idle", "power_percent": 90}
 lumi.agv.go = lambda m: went.append(m) or (True, "OK")
-real_home, lumi.waist_home = lumi.waist_home, (lambda why, fold=False: True)
+real_home, lumi.waist_home = lumi.waist_home, (lambda why, fold=False, home=False: True)
 with g._drive_wave:
     assert g.drive_wave_busy()
     P = lumi.Patrol(["p3"], once=True)

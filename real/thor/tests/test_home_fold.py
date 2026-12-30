@@ -14,6 +14,7 @@ S = motion.saved_poses()
 at, moved, blocked, seen = [list(S["shop_look"])], [], [], []
 motion.joints = lambda: list(at[0])
 home_hand._head_ahead = lambda: None
+home_hand._shelf_clear = lambda js: False           # no shelf in front
 home_hand.time.sleep = lambda s: None
 fetch._waist_turn = lambda: 0.0
 hits, asked = [], []

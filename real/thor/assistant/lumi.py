@@ -410,6 +410,13 @@ def waist_home(why, fold=False, home=False):
                 log(f"  waist to the front with the hand up on the charger ({why})")
             if empty and abs(fetch._waist_turn()) >= 1.0 and wave_greet.front_hand_up():
                 log(f"  waist to the front with the hand up ({why})")
+            if empty and home and abs(fetch._waist_turn()) >= 1.0 and not on_charger():
+                up = home_hand.prepare()              # up from where it is, never down to its rest first (owner, 12-30)
+                fetch._stop.clear()
+                if not fetch._waist_to(0.0, in_place=True):
+                    log(f"  waist stays turned ({why}): its turn with the hand {up} is not clear")
+                    return False
+                log(f"  waist to the front, the hand {up} ({why})")
             if empty and abs(fetch._waist_turn()) >= 1.0:   # turned (the rest at home): the waist comes round with
                 wave_greet.lower()                          # the arm at its rest, its smallest sweep (in look it hit
                 if not fetch._at_pose(rest := arm_route.rest_pose()):   # the wall behind the dock)
@@ -470,15 +477,19 @@ def _drive_arm(why, home=False):
     from tasks import fetch, shop_pick
     if not undock(why):                               # never the hand down on the charger
         raise RuntimeError("could not drive off the charger with the hand up")
+    if home:                                          # up from wherever it is, never down first (owner, 12-30)
+        up = safe(home_hand.prepare, default="down")
+        if up == "up":
+            return
+        at = safe(arm_route.where)
+        if safe(shop_pick.at_carry, default=False) or at == arm_route.HOME or at in arm_route.WAVE_POSES:
+            log(f"  hand not up for home ({why}): {up}, it stays where it is for the drive")
+            return
+        if at is None:                                # held out somewhere: no drive with it, and not down either
+            raise RuntimeError(f"the hand can't go up or fold in here ({up})")
     if safe(shop_pick.at_carry, default=False):       # the shop's carry pose (the fingers level) is a drive pose too:
         log(f"  arm stays in {shop_pick.CARRY_POSE} for the drive ({why})")   # never down to look from it, where a
         return                                        # product held level would lie on its side (owner 12-23)
-    if home:
-        try:
-            if home_hand.prepare() == "up":
-                return
-        except Exception as e:
-            log(f"  hand not up for home ({why}): {e!r}")
     try:
         if not home and wave_greet.raise_for_drive():
             return
