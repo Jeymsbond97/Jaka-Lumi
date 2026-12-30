@@ -37,4 +37,10 @@ glare = slab(-270, -200, 740, -212, -186, 300)                         # the bar
 assert len(tr.spots(tr.find(np.vstack([table, wall, glare]), BAND))) >= 5
 s = tr.spots(tr.find(np.vstack([table, wall, slab(-190, -130, 750, -212, -100, 300)]), BAND))   # a cup at the edge counts
 assert all(abs(x + 160) >= 100 for x, _ in s), s
+tray = np.vstack([slab(-210, -110, y, -214, -185, 200) for y in range(980, 1080, 20)])         # sweets on a small tray (12-30)
+s = tr.spots(tr.find(np.vstack([table, wall, tray]), BAND))
+assert any(abs(x + 160) < 60 for x, _ in s), s                         # room enough before it
+near = np.vstack([slab(-210, -110, y, -214, -185, 200) for y in range(880, 980, 20)])
+s = tr.spots(tr.find(np.vstack([table, wall, near]), BAND))
+assert all(abs(x + 160) >= 100 for x, _ in s), s                       # but not right before the hand
 print("table rim ok")

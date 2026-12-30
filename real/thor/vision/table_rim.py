@@ -20,7 +20,10 @@ THING_MM = 15.0              # what is this far above the top stands on it
 FREE_SIDE_MM = 100.0         # a spot keeps this from it sideways, as far as the hand comes in ...
 EDGE_MM = (50.0, 50.0)       # ... but this near the rim only what is this tall (12-29: the bare edge read 27 mm high)
 THING_POINTS = 8             # ... seen with at least this many points
-FREE_BEHIND_MM = 270.0       # ... and this behind the spot (a laptop: its keyboard is too flat to tell, its screen is not)
+NEAR_BEHIND_MM = 120.0       # ... and this behind the spot; further behind a small thing (a tray of sweets, a plant) is fine
+FREE_BEHIND_MM = 270.0       # ... but a wide one keeps this: a laptop's keyboard is too flat to tell, its screen is not
+WIDE_THING_MM = 180.0        # a thing this wide may be a laptop's screen (12-30: a tray 10 cm wide made the table "full")
+THING_GAP_MM = 30.0          # points nearer than this side by side are one thing
 
 
 def find(p, band):
@@ -80,6 +83,20 @@ def spots(rim):
         if x - f[0][0] < FREE_SIDE_MM / 2 or f[-1][0] - x < FREE_SIDE_MM / 2:
             continue                                      # too near the rim's end
         y = y + IN_MM
-        if ((np.abs(t[:, 0] - x) < FREE_SIDE_MM) & (t[:, 1] < y + FREE_BEHIND_MM)).sum() < THING_POINTS:
-            out.append((float(x), float(y)))
+        beside = np.abs(t[:, 0] - x) < FREE_SIDE_MM
+        if (beside & (t[:, 1] < y + NEAR_BEHIND_MM)).sum() >= THING_POINTS:
+            continue
+        behind = (t[:, 1] >= y + NEAR_BEHIND_MM) & (t[:, 1] < y + FREE_BEHIND_MM)
+        if (beside & behind).sum() >= THING_POINTS and _wide(t[behind][:, 0], x):
+            continue
+        out.append((float(x), float(y)))
     return out
+
+
+def _wide(xs, x):
+    """Something WIDE_THING_MM wide or more among the points `xs` stands within FREE_SIDE_MM of `x`."""
+    xs = np.sort(xs)
+    for run in np.split(xs, np.flatnonzero(np.diff(xs) > THING_GAP_MM) + 1):
+        if len(run) >= THING_POINTS and run[-1] - run[0] >= WIDE_THING_MM and run[0] < x + FREE_SIDE_MM and run[-1] > x - FREE_SIDE_MM:
+            return True
+    return False
