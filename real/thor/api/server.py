@@ -486,6 +486,19 @@ def home_rest(stop):
             print(f"{time.strftime('%H:%M:%S')} home: the waist stays: {e!r}", flush=True)
 
 
+def on_charger():
+    """The base stands on its charger, no drive running (as assistant/lumi.py's)."""
+    st = part(agv.status) or {}
+    return bool(st.get("charge_state")) and st.get("move_status") != "running"
+
+
+def waist_rest():
+    """The waist's rest without the assistant: toward the door on the charger, else the front (2026-12-30: an API restart
+    turned it to the front, and Lumi stood all night and morning not facing the door)."""
+    from tasks import wave_greet
+    return (wave_greet.door_waist() or 0.0) if on_charger() else 0.0
+
+
 def drive_front(stop=None):
     """Before a drive the API starts: the waist to the front (the arm sticks out sideways else) and the head ahead.
     None, or why it can't. An old STOP does not end this turn (2026-12-28: after a STOP no drive left the charger);
@@ -2721,5 +2734,6 @@ if __name__ == "__main__":
     wave_greet.start(lambda: read_modes()["wave_greet"],
                      lambda: not assistant_pids() and running_now() in (None, "wave_greet"),
                      lambda: modes_set(ModesBody(wave_greet=False, welcome=False)),
+                     rest=waist_rest, at_dock=on_charger, chat=lambda: False,   # toward the door at home
                      arrive=_arrive_free, arrive_here=lambda: not assistant_pids())   # lumi.py greets while it runs
     uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")
