@@ -4,7 +4,9 @@ Programs are started through manipulation/arm_route.py (only from `look`).
     python robot/arm.py                    # state
     python robot/arm.py stop
 """
+import codecs
 import json
+import random
 import socket
 import sys
 import time
@@ -23,8 +25,9 @@ RETRIES, RETRY_S = 5, 0.2    # tries; s before the 2nd, doubled each time (0.2 .
                              # closes every connection for ~0.5 s every few seconds, whatever the request rate
 
 
-READ_AGAIN_S, READ_FOR_S = 0.1, 3.0          # a question is asked again this soon, for as long in all as RETRIES are: waiting
-                             # twice as long each time slept 1-2 s past the 0.5 s gap before an arm pose began (12-30)
+READ_AGAIN_S = 0.03, 0.12    # a question is asked again after a random time in this range: asked every 0.1 s it kept step
+                             # with another program's questions and got only their answers for 8 s (12-30)
+READ_FOR_S, READ_WAIT_S = 5.0, 2.0       # ... for this long in all; the answer to one is waited for this long
 
 
 def cmd(name, **args):
@@ -53,22 +56,29 @@ def _read(name, args):
         except (ConnectionError, OSError):
             if last:
                 raise
-        time.sleep(READ_AGAIN_S)
+        time.sleep(random.uniform(*READ_AGAIN_S))
 
 
 def _send(name, args):
-    with socket.create_connection(CONTROLLER, timeout=10) as s:
+    """One command, its own answer. The controller sends the answers to other programs' commands to every connection too:
+    those are passed over, ours follows on the same connection (measured 12-30: within 0.02 s)."""
+    with socket.create_connection(CONTROLLER, timeout=READ_WAIT_S if name in READ_ONLY else 10) as s:
         s.sendall(json.dumps({"cmdName": name, **args}).encode())
-        buf = ""
-        while True:
+        buf, text, end = "", codecs.getincrementaldecoder("utf-8")(), time.time() + (READ_WAIT_S if name in READ_ONLY else 10)
+        while time.time() < end:
             chunk = s.recv(65536)
             if not chunk:                            # the controller closed the connection: never loop forever
                 raise ConnectionError(f"arm controller closed the connection ({name})")
-            buf += chunk.decode()
-            try:
-                return json.loads(buf)
-            except json.JSONDecodeError:
-                continue
+            buf += text.decode(chunk)
+            while buf := buf.lstrip():
+                try:
+                    r, n = json.JSONDecoder().raw_decode(buf)
+                except json.JSONDecodeError:
+                    break                            # the rest of it is still to come
+                if r.get("cmdName", name) == name:
+                    return r
+                buf = buf[n:]
+        raise ConnectionError(f"arm controller did not answer ({name})")
 
 
 def ready():
