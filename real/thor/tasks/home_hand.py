@@ -166,6 +166,47 @@ def _fold():
     return True
 
 
+def _step_out():
+    """The hand is out over the shop shelf or the table and can neither go up nor fold in there (a STOP while taking or
+    putting down; 12-30: Home was pressed four times and Lumi stood): the base straight back to the marker it came in from,
+    the way it went in, never behind it, the arm still. Something held goes straight up over the lip first, and to FOLD
+    after. True when the hand is out of there."""
+    from tasks import fetch, shop, shop_pick
+    x, y, th = agv.pose()
+    back = None
+    for name in ("store", "table"):
+        m = agv.marker_xy(name)
+        if m is None:
+            continue
+        ahead = (x - m[0]) * math.cos(th) + (y - m[1]) * math.sin(th)
+        side = -(x - m[0]) * math.sin(th) + (y - m[1]) * math.cos(th)
+        if OUT_MIN_M <= ahead <= OUT_MAX_M and abs(side) <= OUT_SIDE_M:
+            back = (ahead, name)
+            break
+    if back is None:
+        return False
+    holding = bool(fetch.state().get("holding"))
+    fetch._stop.clear()                      # no task runs here: an old stop must not end this
+    if holding:
+        from vision import products
+        now, j = motion.tcp(), motion.joints()
+        up = [*now[:2], now[2] + products.LIFT_CLEAR_MM, *now[3:]]
+        shop_pick.line(now, j, up, holding=True, label="up")
+        motion.move_linear(target=up, speed=SPEED, path_checked=True)
+    log(f"the hand is out over the {back[1]}: straight back {back[0]:.2f} m first")
+    got = fetch._straight_clear(-back[0], speed=shop._slow_first(), front=False)
+    if abs(got or 0.0) < min(back[0], OUT_ENOUGH_M) - 0.02:
+        log(f"backed only {abs(got or 0.0):.2f} m: the hand stays where it is")
+        return False
+    if holding:
+        motion.move_joints(shop_pick.joint_move(motion.joints(), motion.saved_poses()[FOLD], holding=True), SPEED)
+    return True
+
+
+OUT_MIN_M, OUT_MAX_M, OUT_SIDE_M = 0.05, 0.6, 0.2   # _step_out: the base this far ahead of a marker and to its side at most
+OUT_ENOUGH_M = 0.2               # ... and backed at least this far (or all the way) before the arm moves
+
+
 def _shelf_clear(js):
     """What the lidar sees near the arm is the shop shelf in front, and these joint moves keep clear of it."""
     from tasks import shop_pick
@@ -208,6 +249,7 @@ def _head_ahead():
 def prepare():
     """Before a home leg, the base standing: the hand up if the way is clear. "up": it is up; "blocked": something is
     in the way (drive in look and Watch); "down": it stays down (holding, the arm off or refused, stopped)."""
+    from tasks import fetch
     try:
         seq, why = check()
         end = time.time() + WAIT_CLEAR_S
@@ -227,6 +269,17 @@ def prepare():
             while folded and seq is None and why == "blocked" and time.time() < end:
                 time.sleep(POLL_S)
                 seq, why = check()
+        if seq is None and (why == "blocked" or why == "holding") and _held_out():
+            try:
+                if _step_out():
+                    seq, why = check()
+                    if seq is None and why == "blocked" and _fold():
+                        seq, why = check()
+            except (motion.MotionError, fetch.Stopped) as e:
+                log(f"stepping out stopped: {e!r}")
+                return "down"
+            except Exception as e:
+                log(f"not stepped out: {e!r}")
     finally:
         _head_ahead()                # check() turns the head to look round the arm: ahead again before the drive
     if seq is None:
