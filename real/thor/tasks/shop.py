@@ -197,6 +197,13 @@ def _order(product, say, cfg, en, ko, again=False):
                 hit, others, shelf = _come_near(product, hit, others, shelf, en, ko)
         except products.ProductError as e:
             raise fetch.FetchError(str(e)) from e
+        except FromHere:                         # the base stopped 9 cm beside the marker (12-30); ordered again it stood
+            fetch._drive_pose()                  # right and took the can: so once by itself, the hand up first
+            if again:
+                raise
+            fetch.log(f"the {en} not from here: once more from the store marker")
+            shop_pick.use(None)
+            return _order(product, say, cfg, en, ko, again=True)
         fetch._step(STEP_PICK)
         left, right = products.room(hit, others, shelf)
         width = products.TRUE_WIDTH_MM.get(product, hit["width_mm"])   # the tape beats the camera
@@ -500,6 +507,10 @@ _seen_here = []              # [things, shelf] of that look: _find goes on with 
 HERE = "here"                # _stand_for: the product is taken from where the base stands (a step ahead and the waist at most)
 
 
+class FromHere(fetch.FetchError):
+    """The product is out of reach only from where the base stopped."""
+
+
 def _never_back(steps, pose, goal, en):
     """`steps` without backing away: the base never goes behind the store place (what stands there is right behind it;
     owner, 12-29). A way that starts backwards is planned again as a turn, straight ahead and the last turn; the order
@@ -509,7 +520,7 @@ def _never_back(steps, pose, goal, en):
     steps = drive_plan(pose, goal, -math.inf, STAND_SIDE_OK_M)
     if any(k == "straight" and v < 0 or k == "turn" and abs(v) > SIDE_TURN_MAX_DEG for k, v in steps):
         fetch.log(f"the {en} only by backing away from the store place: not done")
-        raise fetch.FetchError(f"I can't reach the {en} from here.", "여기서는 상품에 손이 닿지 않아요.")
+        raise FromHere(f"I can't reach the {en} from here.", "여기서는 상품에 손이 닿지 않아요.")
     return steps
 
 
