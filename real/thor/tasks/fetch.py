@@ -15,6 +15,7 @@ import os
 import random
 import statistics
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -34,6 +35,8 @@ from vision import objects
 
 ROOT = Path(__file__).resolve().parents[1]      # the project folder
 STATE_FILE = Path("/dev/shm/lumi_task.json")   # the task state, readable by every process
+if Path(sys.argv[0]).resolve().parent == ROOT / "tests":     # a test never writes over a running order's state (12-30)
+    STATE_FILE = Path(tempfile.mkdtemp(prefix="lumi_test_")) / "lumi_task.json"
 CALIB_FILE = ROOT / "data" / "fetch_calib.json"
 KNOWN_FILE = ROOT / "data" / "known_things.json"    # things taught by name and colour, kept by their place on the map  # {"arm_yaw_in_base_deg": ...} from measure-axis
 OBJECTS = {name: ko for name, (ko, _) in skills.GRASPS.items()}   # camera classes Lumi knows -> Korean; which it
