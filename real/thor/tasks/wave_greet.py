@@ -1634,35 +1634,32 @@ def _door_voice(now):
         e["said"] = True
 
 
+ARRIVAL_FACE_MIN = 0.40              # SFace cosine at least this: greeted already (its makers: 0.363; reid.FACE_SAME 0.30 is laxer)
+
+
 class _Arrivals:
-    """The staff greeted this morning, each once (owner, 2026-12-29). The face tells who it is; the clothes alone only
-    for someone who went out meanwhile: two people in like coats, one after the other, are both greeted. In RAM only."""
+    """The staff greeted this morning, each once (owner, 2026-12-29). Only the face tells who it is: by the clothes someone
+    new was taken for one who had gone out (2026-12-30). Rather a second hello than none. In RAM only."""
 
     def __init__(self):
-        self.day, self.people = None, []         # people: [{"who": reid.Person, "out": went out since}]
-
-    def _alike(self, e, now):
-        if self.day != door_lines.day(now):
-            self.day, self.people = door_lines.day(now), []
-        k = e.get("track") or {}
-        hits = [(reid.likeness(k.get("look"), k.get("face"), p["who"].look, p["who"].face), p) for p in self.people
-                if reid.alike(k.get("look"), k.get("face"), p["who"].look, p["who"].face)]
-        return k.get("look"), k.get("face"), sorted(hits, key=lambda h: (h[0][0] == "face", h[0][1]), reverse=True)
-
-    def left(self, e, now):
-        for _, p in self._alike(e, now)[2][:1]:
-            p["out"] = True
+        self.day, self.people = None, []         # people: [reid.Person]
 
     def new(self, e, now):
         """True when the one who came in (event `e`) was not greeted yet today; they are from now on."""
-        look, face, hits = self._alike(e, now)
-        for (by, _), p in hits:
-            if by == "face" or p["out"]:
-                p["who"].seen(look, face, now)
-                p["out"] = False
-                return False
-        if look is not None or face is not None:
-            self.people.append({"who": reid.Person(look, face, now), "out": False})
+        if self.day != door_lines.day(now):
+            self.day, self.people = door_lines.day(now), []
+        k = e.get("track") or {}
+        look, face = k.get("look"), k.get("face")
+        hits = [(reid.likeness(None, face, None, p.face), p) for p in self.people] if face is not None else []
+        score, who = max(((h[1], p) for h, p in hits if h), key=lambda h: h[0], default=(0.0, None))
+        known = who is not None and score >= ARRIVAL_FACE_MIN
+        log("morning: " + ("no face seen" if face is None else f"the likest face greeted today {score:.2f} of {len(self.people)}")
+            + (": greeted already" if known else ": a hello"))
+        if known:
+            who.seen(look, face, now)
+            return False
+        if face is not None:
+            self.people.append(reid.Person(look, face, now))
         return True
 
 
@@ -1689,8 +1686,6 @@ def _arrival_voice(now):
     if _talking():
         return
     out = _door_take("out", now)
-    for e in out:
-        _arrivals.left(e, now)
     if out:
         if _on() and _door_ok():
             if _bye(_lang(), now, n=len(out), events=out):

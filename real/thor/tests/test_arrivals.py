@@ -40,7 +40,7 @@ def person(*look, face=None):
     return {"look": look, "face": face}
 
 
-FACE_A, FACE_B = [1.0, 0.0], [0.0, 1.0]
+FACE_A, FACE_B = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
 g.reid.same = lambda a, b: 1.0 if a == b else 0.0   # the same clothes or not
 g.reid.blend = lambda a, b: b
 g.reid.blend_face = lambda a, b: b if b is not None else a
@@ -64,12 +64,13 @@ assert cross("in", a) == [day] and said[0][1:] == (1, True)          # Korean, w
 assert cross("in", b) == [day]                                       # like clothes, another face
 assert cross("out", a) == [] and cross("in", a) == []                # back again: nothing
 assert cross("in", person("grey")) == [day] and cross("in", person("grey")) == [day]   # clothes alone, nobody left
-assert cross("out", person("grey")) == [] and cross("in", person("grey")) == []        # they went out and came back
+assert cross("out", person("grey")) == [] and cross("in", person("grey")) == [day]     # like clothes are not the same person
 assert cross("in", person("red"), person("blue")) == [A["group"]]
-assert cross("in", person("red", face=[-1.0, -1.0]), a) == [day]      # one new, one known: the new one
+assert cross("in", person("red", face=[-1.0, -1.0, 0.0]), a) == [day]      # one new, one known: the new one
 assert cross("in", person(None) | {"look": None}) == [day]           # nobody to compare: greeted
+assert cross("out", a) == [] and cross("in", person("black", face=[0.35, 0.0, 0.9367])) == [day]   # a face only somewhat alike
 n = len(waves)
-assert n == 7 and set(waves) == {-20.0}                              # one wave with every hello, none without
+assert n == 9 and set(waves) == {-20.0}                              # one wave with every hello, none without
 hours["on"] = False
 assert cross("in", person("green")) == []                            # outside the hours, switches off
 hours["on"] = True
