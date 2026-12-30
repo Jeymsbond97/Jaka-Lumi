@@ -18,6 +18,7 @@ READ_ONLY = {"get_data", "get_joint_pos", "get_tcp_pos", "get_robot_state", "get
              "kine_inverse", "kine_forward"}
 ABSOLUTE_MOVES = {"moveL", "joint_move"}
 SET_VALUE = {"set_digital_output", "stop_program"}
+ANSWERS = {"get_program_state": "programState", "get_robot_state": "power"}   # what a true reply to these always has
 RETRIES, RETRY_S = 5, 0.2    # tries; s before the 2nd, doubled each time (0.2 ... 1.6, 3 s in all): the controller
                              # closes every connection for ~0.5 s every few seconds, whatever the request rate
 
@@ -28,7 +29,8 @@ def cmd(name, **args):
     for i in range(tries):
         try:
             r = _send(name, args)
-            if name in READ_ONLY and r.get("cmdName", name) != name and i < tries - 1:
+            if name in READ_ONLY and i < tries - 1 and \
+                    (r.get("cmdName", name) != name or ANSWERS.get(name, "errorCode") not in r and name in ANSWERS):
                 time.sleep(RETRY_S)      # another command's reply (get_data to get_joint_pos, seen): ask again
                 continue
             return r

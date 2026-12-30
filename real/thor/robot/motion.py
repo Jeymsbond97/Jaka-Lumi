@@ -175,12 +175,20 @@ def check(target):
             raise MotionError(f"J{i + 1} {v:.1f} deg is beyond ±{lim - LIMIT_MARGIN:.0f}")
 
 
+READY_ASKS = 3
+
+
 def _ready():
     st = arm.cmd("get_robot_state")
     if not (st.get("power") and st.get("enable")):
         raise MotionError("arm is not powered / enabled")
-    if arm.program_state() != "idle":
-        raise MotionError("a Cobo π program is running")
+    for i in range(READY_ASKS):                      # one odd reply is no program: it ended an order with the hand in the
+        now = arm.program_state()                    # shelf (12-30); a program that runs says so every time
+        if now == "idle":
+            return
+        time.sleep(0.2)
+    print(f"{time.strftime('%H:%M:%S')} arm: the program state reads {now!r}", flush=True)
+    raise MotionError("a Cobo π program is running")
 
 
 def _queue_empty():
