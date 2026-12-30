@@ -73,4 +73,14 @@ assert abs(shop._step_low(0.36) - 0.36) < 1e-9 and did == [0.36], did
 shop.agv.clearance = lambda px, py: 0.42 - px                                                # nearer than the hand: a thing
 plan(0.36)
 assert 0.0 < shop._step_low(0.36) < 0.2, did
+
+joint, together, near_shelf = [], [], []
+shop.shop_pick.joint_move = lambda a, b, holding=False: list(b)
+shop.shop_pick.shelf_problem = lambda js, sup, t=None: "too near" if near_shelf else None
+fetch._waist_turn, shop._forward = (lambda: 15.0), (lambda: shop.np.array([0.0, 1.0]))
+shop._waist_carried = lambda things, sup, a: (things, sup)
+fetch.waist_with_arm = lambda rel, js, speed, vel=None: together.append((rel, list(js))) or True
+assert shop._front_and_carry(LIP, 0.15) and together == [(0.0, S["shop_carry"])]
+near_shelf.append(1)
+assert not shop._front_and_carry(LIP, 0.15) and len(together) == 1                           # one after the other then
 print("shop step ok")

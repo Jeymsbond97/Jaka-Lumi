@@ -852,7 +852,7 @@ def still_there(g, sup):
     """True when the torso camera still sees a thing where the product stood (it was not taken): its front within
     SAME_MM sideways of the grasp point `g` and nearer than it along the shelf. The next product of the row stands
     behind (12-23: its front, behind the grasp point, read as the product not taken)."""
-    seen, _, _ = products.capture(after=time.time() + products.FRAME_LAG_S, prior=products.taught()["shelf"])
+    seen, _, _ = products.capture(frames=products.MIN_SEEN, after=time.time() + products.FRAME_LAG_S, prior=products.taught()["shelf"])
     d = _dir(sup)
     for t in seen:
         v = np.subtract(t["centre_mm"][:2], g[:2])

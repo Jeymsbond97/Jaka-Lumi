@@ -1190,9 +1190,36 @@ def _back_to(pose, shelf=None):
         if why:
             fetch.log(f"too near the shelf to go on: {why}")
             raise fetch.FetchError("I can't back away from the shelf.", "선반에서 뒤로 물러날 수 없어요.")
-    if turned:
+    if turned and not _front_and_carry(shelf, abs(got or 0.0)):
         _tuck(shelf, abs(got or 0.0))            # not swinging the stretched arm round (owner, 12-29)
         fetch._waist_to(0.0, in_place=True, vel=fetch.WAIST_SLOW_VEL, lidar=False)
+
+
+def _front_and_carry(shelf, back_m):
+    """After the base backed off: the waist to the front and the held product to shop_carry at the same time (12-30: one after
+    the other took 12 s). Checked first: every arm point of the way with every waist angle clear of the shelf. False,
+    nothing moved, when a check refuses (then one after the other)."""
+    if shelf is None or shop_pick.CARRY_POSE not in motion.saved_poses():
+        return False
+    try:
+        now = skills._joints()
+        to = shop_pick.joint_move(now, motion.saved_poses()[shop_pick.CARRY_POSE], holding=True)
+        d = np.array(shelf["dir"][:2], float)
+        sup = dict(shelf, near_mm=float(shelf["near_mm"] + back_m * 1000 * (_forward() @ (d / np.linalg.norm(d)))))
+        w = fetch._waist_turn()
+        for a in np.linspace(0.0, -w, max(3, int(abs(w) / WAIST_STEP_DEG) * 2 + 1)):
+            why = shop_pick.shelf_problem([now, to], _waist_carried([], sup, float(a))[1])
+            if why:
+                fetch.log(f"the waist and the product one after the other: together {why}")
+                return False
+        fetch._go_on()
+        fetch.log("the waist to the front, the product to shop_carry meanwhile")
+        return bool(fetch.waist_with_arm(0.0, to, shop_pick.CARRY_SPEED, vel=fetch.WAIST_SLOW_VEL))
+    except (fetch.Stopped, motion.MotionError):
+        raise
+    except fetch.FetchError as e:
+        fetch.log(f"the waist and the product one after the other: {e.args[0]}")
+        return False
 
 
 def _tuck(shelf, back_m):
