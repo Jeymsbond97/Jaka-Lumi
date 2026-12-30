@@ -17,10 +17,13 @@ STEP_MM = 45.0               # ... and their fronts less than this (a round tabl
 WIDE_MM = 160.0              # the rim is at least this wide
 IN_MM = 80.0                 # a spot lies this far in from the front there (owner, 12-30: near the edge; it was 150)
 THING_MM = 15.0              # what is this far above the top stands on it
-FREE_SIDE_MM = 100.0         # a spot keeps this from it sideways, as far as the hand comes in ...
+FREE_SIDE_MM = 70.0          # a spot keeps this from it sideways, as far as the hand comes in (open it is 50 to each side) ...
+FAR_SIDE_MM = 100.0          # ... and of the free spots the one this far from everything, or as far as there is, comes first
+SPOT_STEP_MM = 10.0
+END_MM = 45.0                # ... and this from the rim's ends
 EDGE_MM = (50.0, 50.0)       # ... but this near the rim only what is this tall (12-29: the bare edge read 27 mm high)
-THING_POINTS = 8             # ... seen with at least this many points
-NEAR_BEHIND_MM = 120.0       # ... and this behind the spot; further behind a small thing (a tray of sweets, a plant) is fine
+THING_POINTS = 20            # ... seen with at least this many points (glare at the edge gave 8, a small tray 240, 12-30)
+NEAR_BEHIND_MM = 90.0        # ... and this behind the spot; further behind a small thing (a tray of sweets, a plant) is fine
 FREE_BEHIND_MM = 270.0       # ... but a wide one keeps this: a laptop's keyboard is too flat to tell, its screen is not
 WIDE_THING_MM = 180.0        # a thing this wide may be a laptop's screen (12-30: a tray 10 cm wide made the table "full")
 THING_GAP_MM = 30.0          # points nearer than this side by side are one thing
@@ -79,24 +82,25 @@ def spots(rim):
     f, t = rim["front"], rim["things"]
     mid = (f[0][0] + f[-1][0]) / 2
     out = []
-    for x, y in sorted(f, key=lambda q: abs(q[0] - mid)):
-        if x - f[0][0] < FREE_SIDE_MM / 2 or f[-1][0] - x < FREE_SIDE_MM / 2:
-            continue                                      # too near the rim's end
-        y = y + IN_MM
-        beside = np.abs(t[:, 0] - x) < FREE_SIDE_MM
-        if (beside & (t[:, 1] < y + NEAR_BEHIND_MM)).sum() >= THING_POINTS:
+    # all along the rim, not only where it was made out: a shiny one has gaps, and a free spot in one was passed over (12-30)
+    for x in np.arange(f[0][0] + END_MM, f[-1][0] - END_MM + 0.1, SPOT_STEP_MM):
+        y = float(np.interp(x, *zip(*f))) + IN_MM
+        aside = np.abs(t[:, 0] - x)
+        before = t[:, 1] < y + NEAR_BEHIND_MM
+        if (before & (aside < FREE_SIDE_MM)).sum() >= THING_POINTS:
             continue
         behind = (t[:, 1] >= y + NEAR_BEHIND_MM) & (t[:, 1] < y + FREE_BEHIND_MM)
-        if (beside & behind).sum() >= THING_POINTS and _wide(t[behind][:, 0], x):
+        if (behind & (aside < FAR_SIDE_MM)).sum() >= THING_POINTS and _wide(t[behind][:, 0], x):
             continue
-        out.append((float(x), float(y)))
-    return out
+        near = np.sort(aside[before])[THING_POINTS - 1] if before.sum() >= THING_POINTS else FAR_SIDE_MM
+        out.append((-min(float(near), FAR_SIDE_MM), abs(x - mid), float(x), float(y)))
+    return [(x, y) for _, _, x, y in sorted(out)]
 
 
 def _wide(xs, x):
-    """Something WIDE_THING_MM wide or more among the points `xs` stands within FREE_SIDE_MM of `x`."""
+    """Something WIDE_THING_MM wide or more among the points `xs` stands within FAR_SIDE_MM of `x`."""
     xs = np.sort(xs)
     for run in np.split(xs, np.flatnonzero(np.diff(xs) > THING_GAP_MM) + 1):
-        if len(run) >= THING_POINTS and run[-1] - run[0] >= WIDE_THING_MM and run[0] < x + FREE_SIDE_MM and run[-1] > x - FREE_SIDE_MM:
+        if len(run) >= THING_POINTS and run[-1] - run[0] >= WIDE_THING_MM and run[0] < x + FAR_SIDE_MM and run[-1] > x - FAR_SIDE_MM:
             return True
     return False
