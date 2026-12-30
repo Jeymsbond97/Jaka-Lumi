@@ -59,10 +59,12 @@ CENTRE_MAX_MM = 40.0         # mm; a larger error is no product seen (12-23: 20 
                              # the look before; the hand moves sideways only in front of the lip, out_mm)
 BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held product's bottom below the grasp point
                              # (it stands on the tray, the lip's height under the lip's top edge)
-PLACE_EXTRA_MM = 1.0         # put down this much above the table seen
+DOWN_SLOW_MM = 20.0          # the last bit down to the table this slowly ...
+DOWN_MM_S = 20.0
+PLACE_EXTRA_MM = 2.0         # put down this much above the table seen
 PLACE_ABOVE_MM = 60.0        # the hand comes over the spot this high, then straight down
 SETTLE_S = 0.5               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
-PLACE_GOAL_MM = (-70.0, 645.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
+PLACE_GOAL_MM = (-70.0, 630.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
                              # this low only near it (offline, a 230 mm grasp offset: x -140 yes, -160 no; fetch's
                              # PLACE_GOAL for cups, (-160, 670), is out of reach). Check again once taught: reach
 PLACE_BODY_MM = 40.0         # no part of the arm nearer than this to Lumi's own body on the put down (at (-70, 645): 80 mm;
@@ -640,17 +642,26 @@ def centre_error(img, flange, g, sup, calib_=None, bias_px=0.0, hist=None, other
     return None if abs(err) > limit else float(err)
 
 
-def _hand_picture():
-    from vision import wrist_cam
+def _hand_picture(cam=None):
+    if cam is None:
+        from vision import wrist_cam
+        with wrist_cam.WristCam(products.HAND_FOCUS) as own:
+            return _hand_picture(own)
     flange = list(motion.tcp())
-    with wrist_cam.WristCam(products.HAND_FOCUS) as cam:
-        img = None
-        for _ in range(3):                       # the newest after the lens settled
-            img = cam.read()
+    img = None
+    for _ in range(4):                           # the newest, not one from before the arm stood still
+        img = cam.read()
     return img, flange
 
 
 def _centre(g, lip, en, ko, product=None, turn=0.0):
+    """_centred() with the hand camera opened once for all its looks (12-30: opened for each, 5 s a look)."""
+    from vision import wrist_cam
+    with wrist_cam.WristCam(products.HAND_FOCUS) as cam:
+        return _centred(cam, g, lip, en, ko, product, turn)
+
+
+def _centred(cam, g, lip, en, ko, product, turn):
     """The grasp point moved sideways until the hand camera sees the product in the middle of the fingers (the
     arm moves sideways at the before pose each time), the hand turned `turn` deg to the shelf `lip`. Returns the grasp
     point."""
@@ -659,7 +670,7 @@ def _centre(g, lip, en, ko, product=None, turn=0.0):
     right = np.array([_dir(sup)[1], -_dir(sup)[0], 0.0])
     for i in range(CENTRE_TRIES):
         time.sleep(SETTLE_S)                     # the arm still and its pose read anew before the picture
-        img, flange = _hand_picture()
+        img, flange = _hand_picture(cam)
         hands = {k: v["hand"]["hist"] for k, v in products.taught()["products"].items() if "hist" in v.get("hand", {})}
         hist = hands.get(product) if product else None
         err = centre_error(img, flange, g, sup, bias_px=t.get("bias_px", 0.0), hist=hist,
@@ -784,7 +795,11 @@ def put_down(spot, table_z, en):
     fetch._go_on()
     motion.move_joints(j["over"], CARRY_SPEED)
     fetch._go_on()
-    motion.move_linear(target=p["down"], speed=MOVE_SPEED, path_checked=True)
+    k = 1.0 - DOWN_SLOW_MM / PLACE_ABOVE_MM
+    motion.move_linear(target=[a + (b - a) * k for a, b in zip(p["over"][:3], p["down"][:3])] + list(p["down"][3:]),
+                       speed=MOVE_SPEED, path_checked=True)
+    fetch._go_on()
+    motion.move_linear(target=p["down"], mm_s=DOWN_MM_S, path_checked=True)
     gripper.open_()
     fetch._set(holding=False, held_object=None)
     for k in ("off", "leave"):

@@ -8,6 +8,8 @@ import math
 import numpy as np
 from tasks import fetch
 from tasks import shop
+shop.shop_pick.camera_ahead = lambda: None          # never the real hand camera
+
 shop._stand_for = lambda product, en: False   # the order runs here as from the store marker (its own checks at the end)
 from vision import products
 
@@ -32,7 +34,7 @@ assert "learned" in shop.problems("vitaBottle", MARKERS, TAUGHT)[0]
 assert shop.problems("vitaCan", ["home"], TAUGHT) == ["There is no shelf marker on the map.",
                                                       "There is no counter marker on the map."]
 shop.CONFIG_FILE.write_text('{"shelf": "rack", "pick": false}')
-assert shop.config() == {"shelf": "rack", "counter": "counter", "pick": False, "off": []}
+assert shop.config() == {"shelf": "rack", "counter": "counter", "pick": False, "off": [], "counter_mm": 770.0}
 assert shop.problems("vitaCan", MARKERS, TAUGHT) == ["There is no rack marker on the map."]
 shop.CONFIG_FILE.write_text('{"off": ["vitaCan"]}')
 assert shop.problems("vitaCan", MARKERS, TAUGHT) == ["I can't bring the Vita Power right now."]
@@ -81,6 +83,7 @@ products.find = lambda pid, seen=None, after=0.0: found if pid == "vitaCan" else
 products.capture = lambda frames=6, after=0.0, prior=None: ([], LIP, None)
 products.taught = lambda: {"shelf": {**LIP, "lift_mm": 40.0}, "products": TAUGHT}
 shop.motion.saved_poses = lambda: {}
+shop._warm_up = lambda: None                        # 3 s of reading meshes beside the 5 s wait_end() gives
 
 
 def wait_end():

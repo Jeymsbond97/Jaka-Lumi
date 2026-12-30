@@ -15,6 +15,7 @@ markers are named in data/shop.json too ("shelf", "counter" by default).
 import json
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from vision import camview, products, table_rim
 
 ROOT = Path(__file__).resolve().parents[1]      # the project folder
 CONFIG_FILE = ROOT / "data" / "shop.json"
-DEFAULTS = {"shelf": "shelf", "counter": "counter", "pick": False, "off": []}   # off: products not sold for now
+DEFAULTS = {"shelf": "shelf", "counter": "counter", "pick": False, "off": [], "counter_mm": 770.0}   # off: products not sold for now
 PRODUCTS = {                                     # the app's product ids -> (English, Korean) names
     "vitaCan": ("Vita Power", "비타파워"),
     "soymilk": ("Yonsei Soymilk", "연세우유 두유"),
@@ -95,6 +96,7 @@ UP_POSE = "wave_start"       # the empty arm drives the whole order with the han
 def _run(product, say):
     cfg = config()
     en, ko = PRODUCTS[product]
+    threading.Thread(target=_warm_up, daemon=True).start()
     own = fetch.drive_arm, fetch._aim_head, fetch._straight_clear, fetch._drive_pose, fetch._grip_holds
     fetch.drive_arm = lambda: UP_POSE            # every empty-arm drive pose of this order (fetch._drive_pose, also in
                                                  # its turns) is the hand up; put back when the order ends
@@ -123,6 +125,15 @@ def _run(product, say):
         (fetch.drive_arm, fetch._aim_head, fetch._straight_clear, fetch._drive_pose, fetch._grip_holds) = own
 
 
+def _warm_up():
+    """The model of Lumi's own body read (3 s) while the base drives, not at the shelf."""
+    try:
+        from manipulation import flower
+        flower._body_mesh()
+    except Exception as e:
+        fetch.log(f"body model not read yet: {e!r}")
+
+
 def _head_ahead():
     try:
         fetch.head_ahead()
@@ -144,8 +155,13 @@ def _order(product, say, cfg, en, ko):
         try:
             planned = False
             at_store = agv.pose()                # where the base stood at the store marker: back here with the
+            _planned.clear()
             if cfg["pick"] and shop_pick.taught() and "hand" in products.taught()["products"].get(product, {}):
-                planned = _stand_for(product, en) == HERE   # wherever it stands on the shelf
+                try:
+                    _lower_early()
+                    planned = _stand_for(product, en) == HERE   # wherever it stands on the shelf
+                finally:
+                    _lowered()                   # after an error too: the arm stands still before anything else moves
             hit, others, shelf = _find(product, face=not planned)   # product before the arm goes up
             if hit is None:
                 fetch._drive_pose()              # the hand up again
@@ -340,7 +356,7 @@ def _find(product, face=True):
             raise products.ProductError("I can't see the shelf's front edge.")
     fetch._go_on()
     fetch.log(f"arm to {products.HAND_POSE} slowly: the hand camera looks at the shelf")
-    arm_route.goto_saved(products.HAND_POSE, holding=False, speed=LOOK_SPEED, seq=seq, last_speed=shop_pick.MOVE_SPEED)
+    arm_route.goto_saved(products.HAND_POSE, holding=False, speed=LOOK_SPEED, seq=seq, last_speed=shop_pick.CARRY_SPEED)
     hit = products.find(product, seen) if known else None
     if hit is not None:                                  # seen from right here before the arm came down: no second look
         return hit, _others(hit, seen), shelf
@@ -510,6 +526,45 @@ def _likeness(product, seen):
     return ", ".join(f"{t.get('colour')} {products.look_cost(t, known)[0]:.2f}" for t in seen if "hist" in t) or "nothing there"
 
 
+_planned = []                # _stand_for's way (m, deg) to the product, for _close_in from the same place
+_lowering = {}               # the arm on its way to shop_carry while the torso camera looks (_lower_early)
+
+
+def _lower_early():
+    """At the shelf the empty arm goes down to shop_carry, tucked in front of the body and out of the torso camera's view,
+    while that camera looks and the way is worked out (12-30: 24 s stood at the shelf). Not when its way there comes
+    near the shelf as taught, nor when the arm is not up. _lowered() waits for it."""
+    shelf = products.taught().get("shelf")
+    if shelf is None or shop_pick.CARRY_POSE not in motion.saved_poses() or arm_route.where() != UP_POSE:
+        return
+    try:
+        seq = arm_route.plan_saved(shop_pick.CARRY_POSE)
+        if not seq or shop_pick.shelf_problem([skills._joints()] + [j for _, j in seq], shelf):
+            return
+    except arm_route.RouteError:
+        return
+
+    def run():
+        try:
+            arm_route.goto_saved(shop_pick.CARRY_POSE, speed=LOOK_SPEED, seq=seq)
+        except Exception as e:
+            _lowering["error"] = e
+    _lowering.clear()
+    _lowering["thread"] = threading.Thread(target=run, name="shop arm down", daemon=True)
+    _lowering["thread"].start()
+
+
+def _lowered():
+    """Waits for _lower_early()'s move, before the base, the waist or the arm moves on; its error (a STOP) is raised here."""
+    t = _lowering.pop("thread", None)
+    if t is not None:
+        t.join()
+    e = _lowering.pop("error", None)
+    if e is not None:
+        raise e
+    fetch._go_on()
+
+
 def _stand_for(product, en):
     """The base to where the product stands for the arm as it stood when the grasp was taught (wherever it is on
     the shelf, owner 12-23), STAND_BACK_M back from there: the torso camera finds it (the hand up), the base turns,
@@ -549,6 +604,7 @@ def _stand_for(product, en):
             if both is not None:
                 fetch.log(f"the {en} is in reach {both[0]:.2f} m straight ahead with the waist turned {both[1]:+.0f} deg")
                 _seen_here[:] = [seen, shelf]
+                _planned[:] = [both]
                 return HERE
         pose = agv.pose()
         goal = stand_pose(g, shelf["dir"], pose, fetch.arm_yaw(), fetch.arm_xy(), taught, STAND_BACK_M)
@@ -556,6 +612,7 @@ def _stand_for(product, en):
         fetch.log(f"torso camera: the {en} at {[round(float(v)) for v in g[:2]]} mm; standing for it at "
                   f"({goal[0]:.3f}, {goal[1]:.3f}, {math.degrees(goal[2]):.1f} deg): "
                   + (", ".join(f"{k} {v:+.2f}" for k, v in steps) or "here already"))
+        _lowered()
         if not steps:
             return True
         steps = _never_back(steps, pose, goal, en)
@@ -956,7 +1013,9 @@ def _close_in(product, hit, others, shelf, en):
     if shop_pick.can_pick(g, shelf, look, others, product):
         fetch.log(f"the {en} is in reach from shop_look: no step closer, the arm stays down")
         return hit, others, shelf
-    both = _ahead_and_turn(product, hit, others, shelf)
+    both = _planned.pop() if _planned else None          # worked out just before from this place, the way still free
+    if both is None or _free_ahead(both[0]) < both[0] - 1e-6:
+        both = _ahead_and_turn(product, hit, others, shelf)
     if both is not None and not both[0]:
         return _waist_in(product, hit, others, shelf, en)
     if both is not None:
@@ -1087,8 +1146,19 @@ def _tuck(shelf, back_m):
 RIM_FRAMES = 5               # the table's rim is looked for in this many torso depth frames together
 RIM_EXTRA_MM = 3.0           # ... and its top taken this much higher (the rim is rounded): let go just above, never pressed on (8: the
                              # product dropped audibly, owner 12-29)
+FLOOR_Z_MM = -1000.0         # the floor in the arm frame (URDF: the wheels' foot; the torso camera sees it at -989 to -1019)
+COUNTER_NEAR_MM = 40.0       # a table seen this near config()["counter_mm"] (the owner's tape, over the floor) is at that height
 TABLE_FAR_MM = 1300.0        # a level top further than this from the arm is not the counter's table
 COUNTER_MOVES = 3            # the base moves at most this often to bring a free spot of the table into reach
+
+
+def _counter_top(seen):
+    """The table's top (mm, arm frame) for the one seen at `seen`: the owner's measured height when it is that table (the
+    camera read its rim 9 mm too high and the soymilk was dropped and fell over, 12-30), else as seen."""
+    known = config().get("counter_mm")
+    if known is None or abs(FLOOR_Z_MM + known - seen) > COUNTER_NEAR_MM:
+        return seen
+    return FLOOR_Z_MM + known
 
 
 def _put_down(en):
@@ -1102,6 +1172,7 @@ def _put_down(en):
             break
     if rim is not None:
         spots, table = table_rim.spots(rim), rim["table"] + RIM_EXTRA_MM
+        table, read = _counter_top(table), rim["table"]
         if not spots:
             fetch.log("the table is full where I can put something down")
             raise fetch.FetchError(*shop_pick.NO_TABLE)
@@ -1113,10 +1184,10 @@ def _put_down(en):
                 break
         if far is None or math.hypot(far["x"], far["y"]) > TABLE_FAR_MM:      # the wall behind it (12-29)
             raise fetch.FetchError(*shop_pick.NO_TABLE)
-        spots, table = [(far["x"], far["y"])], far["table"]
+        spots, table, read = [(far["x"], far["y"])], _counter_top(far["table"]), far["table"]
     kept = [fetch.map_xy({"x": x, "y": y}) for x, y in spots]      # on the map: the table is out of view up close
     fetch.log(f"the table's {'rim' if rim is not None else 'top'} seen: a free spot at ({spots[0][0]:.0f}, "
-              f"{spots[0][1]:.0f}) mm, its top at {table:.0f} mm")
+              f"{spots[0][1]:.0f}) mm, its top at {table:.0f} mm (the camera read {read:.0f})")
     tried = set()
     for _ in range(COUNTER_MOVES):
         x, y = (float(v) for v in fetch.arm_frame(kept[0]))
