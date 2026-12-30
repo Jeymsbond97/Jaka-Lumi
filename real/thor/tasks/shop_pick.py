@@ -838,6 +838,7 @@ def pick(product, hit, sup, en, ko, step_back=None, others=()):
     p = plan["poses"]
     log(f"shop pick: in around the {en}")
     motion.move_linear(target=p["grasp"], mm_s=IN_MM_S, path_checked=True)
+    fetch._go_on()                               # never gripped after a stop
     gripper.close()
     fetch._set(holding=True, held_object={"object": en, "colour": None})   # as fetch keeps it (a bare id broke held_name)
     for k in ("up", "back"):

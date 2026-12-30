@@ -57,6 +57,8 @@ JOINT_MAX_DEG_S = 60.0                               # deg/s: the Cobo π joint 
 LINEAR_MAX_MM_S = 150.0                              # mm/s: the most a straight move runs at any %
 SAVED_NAME_MAX = 24
 
+_stops = [0]                                         # how often stop() was called: one that comes while a move is still being
+                                                     # worked out must end it too (_fresh)
 _stopped = threading.Event()                         # set by stop(): a waiting move gives up
 _speed = None                                        # cached SPEED_FILE
 _speed_mtime = None                                  # its mtime when read: another process (the API) changed it -> read again
@@ -191,6 +193,15 @@ def _ready():
     raise MotionError("a Cobo π program is running")
 
 
+def _fresh(stops):
+    """Right before a move is sent: an old stop is forgotten, one since `stops` (_stops[0] when the move was asked for) ends
+    it (12-30: a stop 0.3 s before the hand went into the shelf was cleared here, it went in and gripped)."""
+    _stopped.clear()
+    if _stops[0] != stops:
+        _stopped.set()
+        raise MotionError("stopped")
+
+
 def _queue_empty():
     """The controller has no motion command left to run (get_motion_state; an odd reply counts as not empty)."""
     try:
@@ -257,6 +268,7 @@ def move_path(moves, wait=True, queued=False):
     sent at once instead, the controller runs them back to back (docs/04 §10; the wave's swings) and only the end is
     waited for. stop() ends it at any point. Returns the joints reached (wait=False: the last move is not waited for,
     its target)."""
+    stops = _stops[0]
     for t, _ in moves:
         check(t)
     _ready()
@@ -268,7 +280,7 @@ def move_path(moves, wait=True, queued=False):
                 raise MotionError(f"J{i + 1} would turn {a - b:+.0f} deg - refused")
         seq.append((t, speed, max(abs(a - b) for a, b in zip(t, prev))))
         prev = t
-    _stopped.clear()
+    _fresh(stops)
     d, limit = None, 0.0
     for k, (t, speed, deg) in enumerate(seq):
         if k and not queued and _stopped.wait(SETTLE_S):
@@ -305,6 +317,7 @@ def move_linear(target=None, delta=None, speed="slow", wait=True, path_checked=F
     """Straight TCP move to `target` [x, y, z mm, rx, ry, rz deg] or by `delta` (dx, dy, dz mm), base frame.
     The end pose is checked with the controller's IK first. `path_checked`: the caller checked the whole line in
     small steps (fetch._line_rows), so a big J1 / J4 / J6 turn over it is a real one, not another IK branch."""
+    stops = _stops[0]
     now_j, now_p = joints(), tcp()
     if target is None:
         target = [now_p[i] + (delta[i] if i < len(delta) else 0.0) for i in range(3)] + list(now_p[3:])
@@ -323,8 +336,11 @@ def move_linear(target=None, delta=None, speed="slow", wait=True, path_checked=F
     _ready()
     mm_s = linear_mm_s(speed) if mm_s is None else mm_s
     dist = sum((a - b) ** 2 for a, b in zip(target[:3], now_p[:3])) ** 0.5
-    _stopped.clear()
+    _fresh(stops)
     r = arm.cmd("moveL", relFlag=0, cartPosition=list(target), speed=mm_s, accel=mm_s * ACCEL_FACTOR)
+    if _stopped.is_set():                   # STOP pressed while sending: stop again, after this move
+        stop()
+        raise MotionError("stopped")
     if r.get("errorCode") != "0":
         raise MotionError(f"moveL refused: {r.get('errorMsg') or r}")
     if not wait:
@@ -336,6 +352,7 @@ def move_linear(target=None, delta=None, speed="slow", wait=True, path_checked=F
 
 def stop():
     """Stop any arm motion (also a running Cobo π program)."""
+    _stops[0] += 1
     _stopped.set()
     for _ in range(2):          # the controller stops the arm but sometimes closes the connection without a reply
         try:
