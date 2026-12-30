@@ -751,6 +751,7 @@ FINGER_SAT = 110              # bluish grey (below this, hue FINGER_HUE; the bro
 FINGER_HUE = (80, 115)        # the teal box behind them 150+), and dark (value below FINGER_VAL), in pieces touching
 FINGER_VAL = 115              # the picture's bottom edge (they come in from below)
 FINGER_BRIDGE_PX = 15         # a lighter edge line between a fingertip's top face and its side is bridged
+FINGER_AREA_PX = 15000       # an open finger in the hand picture covers at least this (32 000 and more, 12-30)
 FINGER_GROW_PX = 9            # and this much around them (their edges are lighter)
 
 
@@ -764,7 +765,9 @@ def finger_mask(img):
     dark = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, np.ones((FINGER_BRIDGE_PX, FINGER_BRIDGE_PX), np.uint8))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(dark)
     h = img.shape[0]
-    keep = [i for i in range(1, n) if stats[i][1] + stats[i][3] >= h - 2 and stats[i][4] > 2000]
+    keep = [i for i in range(1, n) if stats[i][4] > 2000 and (stats[i][1] + stats[i][3] >= h - 2 or
+            stats[i][4] > FINGER_AREA_PX and stats[i][1] < 0.65 * h and stats[i][1] + stats[i][3] >= 0.9 * h)]   # light on the
+    # gripper's metal at the very bottom cut the left finger off from the edge: no finger, no can found (12-30)
     mask = np.isin(labels, keep).astype(np.uint8)
     k = np.ones((FINGER_GROW_PX, FINGER_GROW_PX), np.uint8)
     return cv2.dilate(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k), k).astype(bool)

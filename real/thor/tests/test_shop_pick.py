@@ -241,6 +241,11 @@ can_hist = products.hist_of(shelf_[215:445, 660:830])
 for near_u in (708, 640, 800):
     got = shop_pick.product_window(shelf_, near_u, 170, 150, can_hist)
     assert got is not None and abs(got[0] - 660) <= 3 and abs(got[1] - 830) <= 3, (near_u, got)
+lit = shelf_.copy()
+lit[690:, :640] = 215                                                 # light on the metal under the left finger (12-30): still a finger
+assert shop_pick.finger_tips(products.finger_mask(lit)) == shop_pick.finger_tips(products.finger_mask(shelf_)) is not None
+got = shop_pick.product_window(lit, 708, 170, 150, can_hist)
+assert got is not None and abs(got[0] - 660) <= 3, got
 dark = shelf_.copy()
 dark[60:300, 1050:1200] = (20, 25, 30)                                # a brown bottle beside it, dark and higher than the
 got = shop_pick.product_window(dark, 708, 170, 150, can_hist)         # fingers (12-30: taken for a finger, no can found)
