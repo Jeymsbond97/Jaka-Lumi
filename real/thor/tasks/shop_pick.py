@@ -51,6 +51,7 @@ CARRY_SPEED = "carry"        # ... but the moves away from the shelf and the tab
 LEAN_DEG = 25.0              # deg the held product's axis may lean on a move (sealed cans and cartons; a cup: 15)
 LINE_STEPS = 10              # points a straight move is checked at (IK, joint jumps, lean, head)
 LINE_STEP_DEG = 25.0         # ... no joint turning more than this between two
+CENTRE_LOOKS = 2             # pictures from one place before the product counts as not seen
 CENTRE_TRIES = 3             # hand camera looks (and moves sideways) at most before going in
 CENTRE_TOL_MM = 2.0          # sideways off by this little: in
 STILL_FRONT_MM = 5.0         # a thing's front this much before the grasp point after the pick: the product is still there
@@ -520,7 +521,8 @@ WINDOW_REACH_MM = 45.0       # product_window: the product at most this far from
 WINDOW_ROWS = (205, 30)      # ... looked at from this far over the fingers' tips to this far below them
 WINDOW_SEEN = 0.5            # ... with this much of it not behind a finger or too dark
 WINDOW_FAR = 0.1             # ... what being that far away costs, in colour distance
-WINDOW_MAX = 0.5             # ... and at most this unlike (can 0.35, soymilk 0.40-0.44, 12-29)
+WINDOW_MAX = 0.57            # ... and at most this unlike (can 0.21-0.35, soymilk 0.40-0.53; the soymilk against anything else
+                             # there 0.66 and more, 12-30: at 0.5 it was refused standing right between the fingers)
 CLOSE_MIN_AREA_PX = 3000     # a product this close covers far more (the soymilk's print ~26 000, 12-23)
 
 
@@ -714,13 +716,16 @@ def _centred(cam, g, lip, en, ko, product, turn):
     right = np.array([_dir(sup)[1], -_dir(sup)[0], 0.0])
     for i in range(CENTRE_TRIES):
         time.sleep(SETTLE_S)                     # the arm still and its pose read anew before the picture
-        img, flange = _hand_picture(cam)
         hands = {k: v["hand"]["hist"] for k, v in products.taught()["products"].items() if "hist" in v.get("hand", {})}
         hist = hands.get(product) if product else None
-        err = centre_error(img, flange, g, sup, bias_px=t.get("bias_px", 0.0), hist=hist,
-                           others=[h for k, h in hands.items() if k != product],
-                           width_mm=products.TRUE_WIDTH_MM[product] * (1.0 if products.ROUND_NAMES.get(product) else math.cos(math.radians(turn)))
-                           if product in products.TRUE_WIDTH_MM else None)
+        for _ in range(CENTRE_LOOKS):            # one unclear picture is no reason to give up
+            img, flange = _hand_picture(cam)
+            err = centre_error(img, flange, g, sup, bias_px=t.get("bias_px", 0.0), hist=hist,
+                               others=[h for k, h in hands.items() if k != product],
+                               width_mm=products.TRUE_WIDTH_MM[product] * (1.0 if products.ROUND_NAMES.get(product) else math.cos(math.radians(turn)))
+                               if product in products.TRUE_WIDTH_MM else None)
+            if err is not None:
+                break
         if err is None:
             if img is not None:
                 import cv2
