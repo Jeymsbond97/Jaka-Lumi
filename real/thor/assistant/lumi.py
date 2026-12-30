@@ -2090,6 +2090,15 @@ class Lumi:
         return True
 
     # ---------- someone talks to Lumi on a mission ----------
+    @staticmethod
+    def shop_order_runs():
+        """A kiosk order is on its way: only a stop word ends it (12-30: guests' talk was read as "bring something" and ended
+        the order with the hand in the shelf)."""
+        from tasks import fetch
+        st = safe(fetch.state, default={}) or {}
+        task = st.get("task")
+        return st.get("status") in ("running", "waiting") and isinstance(task, dict) and bool(task.get("shop"))
+
     def mission_running(self):
         from tasks import fetch
         st = safe(fetch.state) or {}
@@ -3910,6 +3919,13 @@ class Lumi:
         t = time.time()
         self.closing_pending = None
         if self.follow_stop(text):                         # before anything else, also when heard unclearly
+            return
+        if self.shop_order_runs() and not stop_order(text, self.markers) and not ENOUGH.search(text):
+            if WAKE.search(text):                          # its name said: told why; people's talk beside it: nothing
+                self.fetch_say("I'm bringing an order right now. Please ask me again in a moment.",
+                               "지금 주문하신 상품을 가져오고 있어요. 잠시 후에 다시 말씀해 주세요.")
+            else:
+                log(f"  ignored (a shop order runs): {text}")
             return
         last = self.brain.history[-1][1] if self.brain.history else ""
         if not ears.understood() and ears.heard_clearly() and own_command(text, last):

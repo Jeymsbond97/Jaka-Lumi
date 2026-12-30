@@ -46,4 +46,31 @@ for go in (lambda: motion.move_linear(delta=[0.0, 50.0, 0.0]), lambda: motion.mo
     motion.stop()                                   # a stop before: forgotten by the next move
     go()
     assert sent[-1] in ("moveL", "joint_move"), sent
+
+# people's talk beside a running order does not end it, a stop word does
+from assistant import lumi                          # noqa: E402
+from tasks import fetch                             # noqa: E402
+state = {"status": "running", "task": {"shop": "vitaCan"}}
+fetch.state = lambda: state
+ended, said = [], []
+fetch.end = lambda *a: ended.append(1)
+L = lumi.Lumi.__new__(lumi.Lumi)
+L.markers, L.current, L.closing_pending = ["home", "store", "table"], None, None
+L.brain = type("B", (), {"history": []})()
+L.chain_busy = lambda: False
+L.follow_stop = lambda text: False
+L.fetch_say = lambda en, ko: said.append(en)
+passed = []
+L.flower_voice = lambda text: passed.append(text) or True
+lumi.ears.understood = lambda: True
+for text in ("어제 그 가게에서 이것저것 많이 가져와서", "Go to the table.", "What is the head of the head?"):
+    L._answer(text)
+assert not ended and not said and not passed, (ended, said, passed)
+L._answer("Lumi, go home.")
+assert not ended and len(said) == 1 and not passed, said
+L._answer("Stop.")
+assert passed == ["Stop."]                          # a stop word goes on as before
+state["status"] = "done"
+L._answer("Go to the table.")
+assert passed[-1] == "Go to the table."             # no order: as before
 print("stop race ok")
