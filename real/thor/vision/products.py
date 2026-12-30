@@ -407,11 +407,32 @@ def _standing(pts, b, pix=None, cam=None):
         m = lab == i
         if m.sum() < least:
             continue
-        t = measure(p[m], cam, b["z_mm"])
-        if t is not None and not (lip and (t["height_mm"] > LIP_ABOVE_MAX_MM - POST_MM
-                                           or t["width_mm"] < LIP_MIN_WIDTH_MM)):
-            out.append((t, px[m]))
+        for m in _apart(p, m, along[keep], cam, b["z_mm"], least) if lip else [m]:
+            t = measure(p[m], cam, b["z_mm"])
+            if t is not None and not (lip and (t["height_mm"] > LIP_ABOVE_MAX_MM - POST_MM
+                                               or t["width_mm"] < LIP_MIN_WIDTH_MM)):
+                out.append((t, px[m]))
     return out
+
+
+TWO_WIDE_MM = 75.0           # a thing wider than a product (50 taped, up to 60 read) may be one before another ...
+FRONT_DEEP_MM = 40.0         # ... whose points this near its front are the one in front
+
+
+def _apart(p, m, along, cam, board_z, least):
+    """The points `m` of one thing as [the one in front, what stands behind it] when it is too wide for one product and its
+    front alone is as wide as one (12-30: the soymilk before a white box read as one 92 mm wide thing, and was not found)."""
+    t = measure(p[m], cam, board_z)
+    if t is not None and t["width_mm"] < TWO_WIDE_MM:
+        return [m]
+    front = m & (along < np.percentile(along[m], 3) + FRONT_DEEP_MM)
+    back = m & ~front
+    if front.sum() < least or back.sum() < least:
+        return [m]
+    f = measure(p[front], cam, board_z)
+    if f is None or not LIP_MIN_WIDTH_MM <= f["width_mm"] < TWO_WIDE_MM:
+        return [m]
+    return [front, back]
 
 
 def measure(p, cam, board_z):
