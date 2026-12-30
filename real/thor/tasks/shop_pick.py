@@ -62,7 +62,8 @@ BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held prod
                              # (it stands on the tray, the lip's height under the lip's top edge)
 DOWN_SLOW_MM = 20.0          # the last bit down to the table this slowly ...
 DOWN_MM_S = 20.0
-PLACE_EXTRA_MM = -0.5        # put down this much above the table (owner, 12-30: at 3.0 it still fell 3-4 mm: the hand holds it that much higher)
+PLACE_EXTRA_MM = -3.5        # put down this much above the table (owner, 12-30: at 3.0 and at -0.5 it still fell a little: the
+                             # hand holds it that much higher than reckoned from the shelf's lip)
 PLACE_ABOVE_MM = 60.0        # the hand comes over the spot this high, then straight down
 SETTLE_S = 0.5               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
 PLACE_GOAL_MM = (-70.0, 630.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
@@ -656,10 +657,52 @@ def _hand_picture(cam=None):
     return img, flange
 
 
+_cam = {}                    # the hand camera opened ahead (camera_ahead)
+
+
+def camera_ahead():
+    """Opens the hand camera in the background, 2-3 s before _centre needs it (12-30: opened only once the hand stood before
+    the product). One program at a time has it: camera_drop() when the pick does not come."""
+    if "thread" in _cam:
+        return
+
+    def run():
+        from vision import wrist_cam
+        try:
+            _cam["cam"] = wrist_cam.WristCam(products.HAND_FOCUS)
+        except Exception as e:                   # _camera() opens it anew and says why it does not
+            log(f"hand camera not opened ahead: {e!r}")
+    _cam["thread"] = threading.Thread(target=run, name="hand camera", daemon=True)
+    _cam["thread"].start()
+
+
+def _camera():
+    """The hand camera: the one opened ahead, else opened now."""
+    t = _cam.get("thread")
+    if t is not None:
+        t.join()
+    cam = _cam.pop("cam", None)
+    _cam.clear()
+    if cam is not None:
+        return cam
+    from vision import wrist_cam
+    return wrist_cam.WristCam(products.HAND_FOCUS)
+
+
+def camera_drop():
+    """Closes the camera opened ahead when nothing took it."""
+    t = _cam.get("thread")
+    if t is not None:
+        t.join()
+    cam = _cam.pop("cam", None)
+    _cam.clear()
+    if cam is not None:
+        cam.close()
+
+
 def _centre(g, lip, en, ko, product=None, turn=0.0):
     """_centred() with the hand camera opened once for all its looks (12-30: opened for each, 5 s a look)."""
-    from vision import wrist_cam
-    with wrist_cam.WristCam(products.HAND_FOCUS) as cam:
+    with _camera() as cam:
         return _centred(cam, g, lip, en, ko, product, turn)
 
 
@@ -723,7 +766,7 @@ def pick(product, hit, sup, en, ko, step_back=None, others=()):
     once it is in, the arm stays where it stopped (the owner takes over). The task state says holding when it
     returns."""
     _need()
-    gripper.open_()
+    gripper.open_(wait=gripper.state()["closed"])    # open already: no stroke to wait for (1.5 s)
     fetch._go_on()
     g = grasp_point(dict(hit, id=product), sup)
     plan = _take_ready(g)
@@ -734,7 +777,7 @@ def pick(product, hit, sup, en, ko, step_back=None, others=()):
     log(f"shop pick: grasp at {[round(float(v)) for v in g]}, straight back {plan['out_mm']:.0f} mm after the lift")
     fetch._go_on()
     if not there:
-        motion.move_joints(plan["joints"]["before"], MOVE_SPEED)
+        motion.move_joints(plan["joints"]["before"], CARRY_SPEED)
     try:
         g2 = _centre(g, sup, en, ko, product, plan["turn_deg"])
         if not np.allclose(g2, g):               # what stands beside it is as far off as it was itself

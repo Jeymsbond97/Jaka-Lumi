@@ -231,6 +231,8 @@ def _order(product, say, cfg, en, ko):
         fetch.log("done")
     except Exception as e:
         fetch._fail(e, say)
+    finally:
+        shop_pick.camera_drop()
 
 
 PARTIAL_SHARE = 0.7         # a product seen narrower than this share of its true width is partly hidden
@@ -403,6 +405,7 @@ def _hand_find(product, seen, shelf, moved=False):
     if got is not None:
         return got
     time.sleep(HAND_SETTLE_S)                            # the arm still and its pose read anew before the picture
+    shop_pick.camera_drop()                              # hand_look opens it itself
     hand, img = products.hand_look(shelf, seen)
     products.draw(img, [dict(t, round=False) for t in hand], products.HAND_PICTURE, lambda i, t: str(i))
     fetch.log(f"hand camera: {len(hand)} things on the shelf: " + ", ".join(
@@ -913,7 +916,7 @@ def _turn_and_reach(product, hit, others, shelf, deg):
         if why:
             fetch.log(f"the waist first, then the arm: together {why}")
             return False
-    if not fetch.waist_with_arm(deg, to, shop_pick.MOVE_SPEED, vel=fetch.WAIST_SLOW_VEL):
+    if not fetch.waist_with_arm(deg, to, shop_pick.CARRY_SPEED, vel=fetch.WAIST_SLOW_VEL):
         return False
     shop_pick.ready(plan, g)
     return True
@@ -1008,6 +1011,7 @@ def _close_in(product, hit, others, shelf, en):
     CLOSE_STEP_M steps that brings the product into the pick's reach, the fingertips never more than
     shop_pick.TIPS_OVER_LIP_MM past the lip's front; then the hand camera looks again from there. (hit, others,
     shelf) when the product is in reach (no move when it is already), None when no straight step brings it."""
+    shop_pick.camera_ahead()
     look = motion.saved_poses()[products.HAND_POSE]
     g = shop_pick.grasp_point(dict(hit, id=product), shelf)
     if shop_pick.can_pick(g, shelf, look, others, product):
@@ -1065,7 +1069,7 @@ def _at_counter(say, en=""):
 
 BACK_MAX_M = 0.5             # the base backs from the shelf at most this far after a pick (it stepped ~0.25 m closer)
 STRAIGHT_M_S = 0.10          # m/s of the straight moves of an order (fetch.AXIS_SPEED 0.05: the owner found it slow, 12-29)
-STEP_IN_M_S = 0.07           # ... of the step to the shelf
+STEP_IN_M_S = 0.10           # ... of the step to the shelf (0.07 until 12-30: "too long at shop_look")
 BACK_SLOW_M = 0.05           # ... back from the shelf this far at fetch.AXIS_SPEED first
 BACK_MIN_M = 0.03            # ... short of that by more than this: logged
 BACK_ALWAYS_M = 0.10         # ... backed less than this, the arm goes up only when it stays clear of the shelf

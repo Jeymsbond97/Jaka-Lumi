@@ -8,6 +8,8 @@ import no_robot                                     # noqa: F401  any connection
 from tasks import fetch, shop, shop_pick
 from vision import products
 
+shop.shop_pick.camera_ahead = lambda: None          # never the real hand camera
+
 fetch.log = lambda *a: None
 fetch._go_on = lambda: None
 C = (-93.0, -20.0)

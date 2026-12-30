@@ -9,6 +9,8 @@ import no_robot                                     # noqa: F401  any connection
 from tasks import fetch, shop
 from vision import products
 
+shop.shop_pick.camera_ahead = lambda: None          # never the real hand camera
+
 products.TAUGHT_FILE = Path(tempfile.mkdtemp()) / "p.json"
 LIP = {"kind": "lip", "z_mm": 0.0, "near_mm": 680.0, "dir": [0.0, 1.0], "far_mm": 970.0}
 
