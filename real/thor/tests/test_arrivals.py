@@ -31,6 +31,11 @@ g.morning.arriving = lambda now, s: hours["on"]
 t = [time.time()]
 
 
+waves = []
+real_swings, g._bg = g._arrival_swings, lambda fn, *a: fn(*a)
+g._arrival_swings = lambda bearing, now: waves.append(bearing)
+
+
 def person(*look, face=None):
     return {"look": look, "face": face}
 
@@ -63,13 +68,67 @@ assert cross("out", person("grey")) == [] and cross("in", person("grey")) == [] 
 assert cross("in", person("red"), person("blue")) == [A["group"]]
 assert cross("in", person("red", face=[-1.0, -1.0]), a) == [day]      # one new, one known: the new one
 assert cross("in", person(None) | {"look": None}) == [day]           # nobody to compare: greeted
+n = len(waves)
+assert n == 7 and set(waves) == {-20.0}                              # one wave with every hello, none without
 hours["on"] = False
 assert cross("in", person("green")) == []                            # outside the hours, switches off
 hours["on"] = True
 g._arrive = lambda: False
 assert cross("in", person("white")) == []                            # driving, off the charger, a task
+assert len(waves) == n
 hours["on"], welcomed = False, []
 g._door_ok, g._door_welcome, g._mark_passed = lambda: True, lambda ins, now: welcomed.append(len(ins)), lambda: None
 cross("in", person("pink"))
 assert welcomed == [1]                                               # as before with Welcome on
+
+# ---------- the wave itself ----------
+did, near, arm_at, stops = [], [False], ["wave_start"], []
+g._on, g._talking = (lambda: False), (lambda: False)
+g._too_close, g._someone_within = (lambda: False), (lambda m: near[0])
+g._head_to, g._head_home = (lambda b: did.append(("head", b))), (lambda: did.append("door"))
+g.arm_route.where, g.motion.stop = (lambda: arm_at[0]), (lambda: stops.append(1))
+free = [True]
+g._arrive = lambda: free[0]
+g._swing = lambda: did.append("swing")
+
+
+def swings(now=1.7e9):
+    did.clear()
+    real_swings(-20.0, now)
+    assert not g._busy.is_set() and (not did or did[-1] == "door")   # the head back to the door, the arm given back
+    return did.count("swing")
+
+
+assert swings() == g.GREET_SWINGS and did[0] == ("head", -20.0)
+free[0] = False
+assert swings() == 0                                                 # not at home on the charger, or busy
+free[0], near[0] = True, True
+assert swings() == 0                                                 # someone by the arm
+near[0], arm_at[0] = False, "look"
+assert swings() == 0                                                 # the hand not up
+arm_at[0] = "wave_start"
+
+
+def leaves():
+    did.append("swing")
+    free[0] = False
+
+
+g._swing = leaves
+assert swings() == 1                                                 # leaves home in between: no further swing
+free[0] = True
+
+
+def broken():
+    raise g.motion.MotionError("stopped")
+
+
+g._swing, g._st["close_stop"] = broken, time.time()
+swings()
+g._swing = lambda: did.append("swing")
+assert swings() == g.GREET_SWINGS                                    # stopped for someone close: the next one is waved at
+g._swing, g._st["close_stop"] = broken, 0.0
+swings()
+g._swing = lambda: did.append("swing")
+assert swings() == 0 and swings(1.7e9 + 86400) == g.GREET_SWINGS     # STOP: words only that day
 print("arrivals: ok")

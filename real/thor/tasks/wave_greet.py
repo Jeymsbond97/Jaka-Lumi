@@ -1684,8 +1684,8 @@ def _arriving():
 
 def _arrival_voice(now):
     """The staff come in (_arriving): a hello to each person once, one line for several at once; nothing to someone
-    back again. Someone leaving gets the usual goodbye only with the switches on for it. Words only; with Welcome on the
-    hand waves to them as always (_st "hello")."""
+    back again. Someone leaving gets the usual goodbye only with the switches on for it. The hand waves while it is said
+    (owner, 2026-12-30): with the switches on as always (_st "hello"), else by _arrival_swings."""
     if _talking():
         return
     out = _door_take("out", now)
@@ -1711,6 +1711,47 @@ def _arrival_voice(now):
             _st["hello"], _st["held_at"] = (new[0]["bearing"], now), 0.0
             _mark_passed()
             _st["people_wave"] = _st["idle_at"] = now
+        else:
+            _bg(_arrival_swings, new[0]["bearing"], now)
+
+
+def _arrival_swings(bearing, now):
+    """The hand waves to the staff coming in while the hello is said, the switches off: GREET_SWINGS, more while Lumi
+    still speaks. Only on the charger with nothing else running (_arrive, asked before every swing), the hand up already
+    (no way up beside someone passing) and nobody within IDLE_CLEAR_M. After a STOP or a failed swing the words only for
+    the rest of the day; a stop for someone really close (_too_close) holds only for that wave."""
+    if _st.get("no_arrival_wave") == door_lines.day(now) or _busy.is_set():
+        return
+    n, most, done = 0, _talk_swings(), threading.Event()
+
+    def guard():
+        while not done.wait(0.1):
+            if _too_close():
+                log("morning: a person is too close - STOP arm")
+                _st["close_stop"] = time.time()
+                motion.stop()
+                return
+    _busy.set()
+    try:
+        if arm_route.where() not in (wave.START, wave.SWING):
+            log("morning: the hand is not up, only words")
+            return
+        threading.Thread(target=guard, daemon=True).start()
+        _head_to(bearing)
+        while n < GREET_SWINGS or _talking() and n < most:
+            if not _arrive() or _on() or _someone_within(IDLE_CLEAR_M):
+                log("morning: someone by the arm, or not free at home: no more swings")
+                break
+            n += 1
+            _swing()
+    except Exception as e:
+        log(f"morning: the wave ended: {e!r}")
+        if time.time() - _st.get("close_stop", 0.0) > 3.0:
+            _st["no_arrival_wave"] = door_lines.day(now)
+    finally:
+        done.set()
+        _head_home()
+        _busy.clear()
 
 
 _voice_lock = threading.Lock()       # one _door_voice at a time: step's and _voice_run's
