@@ -243,19 +243,14 @@ assert shop.kiosk_state()["state"] == "done", fetch.state()["log"][-5:]
 assert "base closer" not in calls and calls[3:5] == [f"arm to {products.HAND_POSE}", "pick"], calls
 assert any("in reach from shop_look" in x for x in fetch.state()["log"])
 shop.shop_pick.elbow_left = lambda *a: None              # no waist turn brings it into reach either
-shop.shop_pick.can_pick = lambda g, sup, start, others=(), product=None: False   # out of reach: hand up, closer, a new look (_at_look False)
-look_seq = iter([True, False])
-shop._at_look = lambda: next(look_seq, None)
-own_frame = fetch.arm_frame
-fetch.arm_frame = lambda w: shop._pick_goal(LIP) if moved else (w[0] * 1000.0, w[1] * 1000.0)   # brought to the
-moved.clear()                                                                                 # pick goal
+shop.shop_pick.can_pick = lambda g, sup, start, others=(), product=None: False   # out of reach: hand up, closer, never
+moved.clear()
 calls.clear()
 shop.start("vitaCan")
 wait_end()
-i = calls.index("base closer")
-assert calls[i - 1] == "arm to drive pose" and f"arm to {products.HAND_POSE}" in calls[i:], calls
-assert calls.count("base closer") == 1, calls
-fetch.arm_frame = own_frame
+assert shop.kiosk_state()["state"] == "failed" and "pick" not in calls, calls
+assert calls.count("drive shelf") == 2 and "base closer" not in calls, calls     # once more from the marker, never round the
+assert calls[-1] == "arm to drive pose", calls                                  # shelf (12-30); the hand up at the end
 shop._at_look, shop.shop_pick.taught, shop.shop_pick.can_pick = (lambda: None), own_taught, own_can
 shop.shop_pick.look_clearance, shop._forward = own_clear, own_fwd
 shop.shop_pick.look_problem = own_problem
