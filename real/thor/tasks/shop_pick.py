@@ -60,11 +60,10 @@ CENTRE_MAX_MM = 40.0         # mm; a larger error is no product seen (12-23: 20 
                              # the look before; the hand moves sideways only in front of the lip, out_mm)
 BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held product's bottom below the grasp point
                              # (it stands on the tray, the lip's height under the lip's top edge)
-DOWN_SLOW_MM = 20.0          # the last bit down to the table this slowly ...
-DOWN_MM_S = 20.0
-PLACE_EXTRA_MM = -3.5        # put down this much above the table (owner, 12-30: at 3.0 and at -0.5 it still fell a little: the
-                             # hand holds it that much higher than reckoned from the shelf's lip)
-PLACE_ABOVE_MM = 60.0        # the hand comes over the spot this high, then straight down
+DOWN_MM_S = 25.0             # mm/s from over the spot down onto the table
+PLACE_EXTRA_MM = -7.0        # put down this much above the table, every product the same: the fingers hold each as high above its
+                             # bottom (owner, 12-30: at 3.0, -0.5 and -3.5 the soymilk still fell a little)
+PLACE_ABOVE_MM = 45.0        # the hand comes over the spot this high, then straight down
 SETTLE_S = 0.5               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
 PLACE_GOAL_MM = (-70.0, 630.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
                              # this low only near it (offline, a 230 mm grasp offset: x -140 yes, -160 no; fetch's
@@ -863,20 +862,16 @@ def still_there(g, sup):
     return False
 
 
-def put_down(spot, table_z, en, step_back=None):
+def put_down(spot, table_z, en, step_back=None, plan=None):
     """From shop_carry: over the spot, down, open, back off, a little up, then `step_back` (the base away from the table with
     the arm still, owner 12-30) and the empty arm to UP_POSE."""
-    plan = place_plan(spot, table_z, skills._joints())
+    plan = plan or place_plan(spot, table_z, skills._joints())       # `plan`: place_plan from here, made already
     p, j = plan["poses"], plan["joints"]
     log(f"shop pick: putting the {en} down at ({spot[0]:.0f}, {spot[1]:.0f}), the table at {table_z:.0f}")
     fetch._go_on()
     motion.move_joints(j["over"], CARRY_SPEED)
     fetch._go_on()
-    k = 1.0 - DOWN_SLOW_MM / PLACE_ABOVE_MM
-    motion.move_linear(target=[a + (b - a) * k for a, b in zip(p["over"][:3], p["down"][:3])] + list(p["down"][3:]),
-                       speed=MOVE_SPEED, path_checked=True)
-    fetch._go_on()
-    motion.move_linear(target=p["down"], mm_s=DOWN_MM_S, path_checked=True)
+    motion.move_linear(target=p["down"], mm_s=DOWN_MM_S, path_checked=True)      # one move, no stop on the way (owner, 12-30)
     gripper.open_()
     fetch._set(holding=False, held_object=None)
     for k in ("off", "leave"):

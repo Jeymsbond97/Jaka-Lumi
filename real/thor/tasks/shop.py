@@ -1297,10 +1297,11 @@ def _put_down(en):
         x, y = (float(v) for v in fetch.arm_frame(kept[0]))
         moved = fetch._go_to({"x": x, "y": y}, shop_pick.PLACE_GOAL_MM, tried, holding=True)
         now = [tuple(float(v) for v in fetch.arm_frame(w)) for w in kept]
-        spot = next((p for p in now if _can_put(p, table)), None)
+        plan = None
+        spot = next((p for p in now if (plan := _can_put(p, table))), None)
         if spot is not None or moved is False:
             break
-    shop_pick.put_down(spot or now[0], table, en, step_back=lambda: _back_from_table(came))
+    shop_pick.put_down(spot or now[0], table, en, step_back=lambda: _back_from_table(came), plan=plan)
 
 
 def _back_from_table(came):
@@ -1315,10 +1316,9 @@ def _back_from_table(came):
 
 def _can_put(spot, table):
     try:
-        shop_pick.place_plan(spot, table, skills._joints())
-        return True
+        return shop_pick.place_plan(spot, table, skills._joints())
     except fetch.FetchError:
-        return False
+        return None
 
 
 def _table_rim():
