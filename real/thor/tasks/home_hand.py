@@ -1,7 +1,7 @@
 """The hand up for the way home (owner, 2026-12-21). When the last stop of a drive is home (the charger), the empty
 arm goes up slowly to wave_start before Lumi sets off, so it arrives at the charger with the hand up. The whole way up
 is checked first against what the lidar, the map and the cameras show around the arm (fetch._sweep_blocked) and against
-the head (wave.plan). When something is in the way, Lumi sets off in look and the way up is checked again every
+the head (way_up). When something is in the way, Lumi sets off in look and the way up is checked again every
 CHECK_EVERY_M it drives; at the first place it is clear the base stops, the hand goes up, and the drive goes on. Stops
 before the last one stay in look (something may be in the hand). Something held: the hand stays down the whole way.
 
@@ -13,7 +13,7 @@ import threading
 import time
 
 from manipulation import arm_route, wave
-from robot import agv, motion
+from robot import agv, arm, motion
 
 SPEED = "slow"                  # motion.JOINT_SPEED of the way up (owner: slowly)
 CHECK_EVERY_M = 0.3             # m driven in look between two checks of the way up (estimate)
@@ -43,15 +43,15 @@ def check(full=True):
     from tasks import fetch
     if fetch.state().get("holding"):
         return None, "holding"
-    if arm_route.where() == wave.START:
-        return [], "up"
-    try:                             # wave.plan refuses while the base drives: there the same graph way, unrun
-        seq = wave.plan()[0] if full else arm_route.plan(wave.START, now=motion.joints())
-    except (wave.WaveError, arm_route.RouteError) as e:
-        return None, e.args[0]
+    try:
+        if arm_route.where() == wave.START:
+            return [], "up"
+        why = _not_free() if full else None
+        if why is not None:
+            return None, why
+        seq = way_up()
     except Exception as e:           # the arm or the controller did not answer: never up unchecked
-        return None, repr(e)
-    seq = way_up()
+        return None, f"{NO_ANSWER}: {e!r}"
     if seq is None:
         return None, "no way up that does not go down first"
     pts = fetch._route_points(seq)
@@ -65,6 +65,33 @@ def check(full=True):
     if fetch._sweep_blocked(0.0, "raising my hand for the way home", pts=pts, lidar=False):
         return None, "blocked"
     return seq, ""
+
+
+def _not_free():
+    """Why the arm must not move now, None when it may."""
+    from tasks import fetch
+    st = arm.cmd("get_robot_state")
+    if not (st.get("power") and st.get("enable")):
+        return "the arm is off"
+    if arm.program_state() != "idle":
+        return "an arm program runs"
+    if fetch.state().get("status") in ("running", "waiting") and fetch._busy():
+        return "a task runs"
+    if (agv.status() or {}).get("move_status") == "running":
+        return "the base drives"
+    return None
+
+
+NO_ANSWER = "no answer"
+
+
+def held_out():
+    """The hand is out somewhere it must not be driven with: neither up, nor tucked in, nor at a pose of the graph."""
+    at = arm_route.where()
+    if at is not None:
+        return at == arm_route.GIVE
+    to = motion.saved_poses().get(FOLD)
+    return to is None or arm_route._deg(motion.joints(), to) > arm_route.AT_POSE_DEG
 
 
 def way_up():
@@ -161,6 +188,7 @@ def _raise(seq, what="up"):
                 return
     threading.Thread(target=guard, daemon=True).start()
     t0 = time.time()
+    log(f"hand {what}: {' -> '.join(n for n, _ in seq)}")
     try:
         motion.move_path([(j, SPEED) for _, j in seq])
     finally:
@@ -182,6 +210,10 @@ def prepare():
     in the way (drive in look and Watch); "down": it stays down (holding, the arm off or refused, stopped)."""
     try:
         seq, why = check()
+        end = time.time() + WAIT_CLEAR_S
+        while seq is None and why.startswith(NO_ANSWER) and time.time() < end:
+            time.sleep(POLL_S)
+            seq, why = check()
         if seq is None and why == "blocked":
             try:
                 folded = _fold()
@@ -239,11 +271,32 @@ def _stand(stop):
     return False
 
 
+def _held_out():
+    try:
+        return held_out()
+    except Exception as e:           # not known where the hand is: no drive
+        log(f"where the hand is could not be read: {e!r}")
+        return True
+
+
 def drive_home(go, stop):
     """A home leg driven by the API: prepare, go(), and while it drives with the hand blocked the Watch; at a clear
     place cancel, wait for the base, raise, go() again. Returns the base's last move_status ("succeeded", ...), or
     "refused: ..." when go() was refused, or "cancelled"."""
-    watch = Watch() if prepare() == "blocked" else None
+    if (agv.status() or {}).get("move_status") == "running":      # pressed again on the way: it stands before the hand moves
+        agv.cancel()
+        _stand(stop)
+    try:
+        hand = prepare()
+    except Exception as e:           # never a drive that ends without a word
+        log(f"the hand is not up: {e!r}")
+        hand = "down"
+    if stop.is_set():
+        return "cancelled"
+    if hand != "up" and _held_out():         # never home with the hand held out in front: the base took it for an
+        log("no drive home: the hand is held out and can't go up or fold in here")     # obstacle and turned on the spot
+        return "refused: my hand is held out and can't go up here"                     # (12-30)
+    watch = Watch() if hand == "blocked" else None
     ok, msg = go()
     if not ok:
         return f"refused: {msg}"
