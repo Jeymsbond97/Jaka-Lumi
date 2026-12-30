@@ -146,6 +146,16 @@ shop_pick.products.capture = lambda **k: ([{"centre_mm": [0.0, 625.0]}], None, N
 assert not shop_pick.still_there(np.array([0.0, 605.0, 8.0]), None)
 shop_pick.products.capture = lambda **k: ([{"centre_mm": [5.0, 585.0]}], None, None)
 assert shop_pick.still_there(np.array([0.0, 605.0, 8.0]), None)
+_capture = products.capture
+
+
+def _blind(**k):
+    raise products.ProductError("My camera isn't working right now.")
+
+
+products.capture = _blind                                             # no picture: the product goes on to the table (12-30)
+assert not shop_pick.still_there(np.array([0.0, 605.0, 8.0]), None)
+products.capture = _capture
 shop_pick.products.capture, shop_pick._dir = _cap, _d
 
 # ---------- the hand may come turned (owner, 2026-12-29) ----------

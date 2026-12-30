@@ -558,7 +558,8 @@ def capture(frames=FRAMES, after=0.0, prior=None):
     if intr is None or T is None:
         raise ProductError("The torso camera is not calibrated.")
     per_frame, depths, shelf, color, last = [], [], None, None, after
-    for _ in range(frames * 3):
+    for _ in range(max(frames, FRAMES) * 3):         # as long for a few frames: one comes every 0.57-0.66 s, and 4 in 3 s
+                                                     # was too little (12-30: an order ended with the soymilk in the hand)
         depth = camview.depth(CAMERA)
         mtime = camview.depth_path(CAMERA).stat().st_mtime if depth is not None else 0.0
         if depth is not None and mtime > last:
