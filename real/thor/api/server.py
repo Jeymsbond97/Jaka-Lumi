@@ -393,6 +393,20 @@ def sing_stop():
 
 
 # ---------- status ----------
+_last_read = {}                     # part name -> (its last good reading, when)
+KEEP_READ_S = 6.0                   # s a part's last good reading stands in for one that got no answer: one lost answer
+                                    # showed the arm as off in the app (12-30: 5 of 23); a controller really off says so
+
+
+def _kept(now):
+    for name in ("body", "arm"):
+        if "error" not in now[name]:
+            _last_read[name] = now[name], time.time()
+        elif name in _last_read and time.time() - _last_read[name][1] <= KEEP_READ_S:
+            now[name] = _last_read[name][0]
+    return now
+
+
 @app.get("/status", tags=["status"], summary="Battery, position, base / head / arm state, assistant")
 def status():
     def base():
@@ -410,7 +424,7 @@ def status():
         r = arm.cmd("get_robot_state")
         return {"power": bool(r.get("power")), "enable": bool(r.get("enable")), "program": arm.program_state()}
 
-    return {**parts(base=base, body=body, arm=arm_state),
+    return {**_kept(parts(base=base, body=body, arm=arm_state)),
             "assistant": {"running": bool(assistant_pids()), "pids": assistant_pids()}}
 
 
@@ -554,6 +568,8 @@ class RouteRunner:
             self.state.update(index=i, status=f"driving to {m}")
             if i == len(markers) - 1 and home_hand.is_home(m):   # the last stop is home: the hand up for the way
                 ms = home_hand.drive_home(lambda: agv.go(m), stop)   # (tasks/home_hand.py); earlier stops in look
+                if ms != "succeeded" and not stop.is_set():
+                    print(f"{time.strftime('%H:%M:%S')} drive to {m}: {ms}", flush=True)
                 if ms.startswith("refused"):
                     self.state["status"] = f"{m}: AGV {ms}"
                     return
