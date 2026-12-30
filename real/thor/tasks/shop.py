@@ -324,11 +324,12 @@ def _find(product, face=True):
         hit = products.find(product, seen)               # in reach as the base stands: turned away from it the waist had
         if hit is not None and _ahead_and_turn(product, hit, _others(hit, seen), shelf) is not None:   # to go 30 deg (12-29)
             turn = None
+    tucked = turn is not None and shop_pick.at_carry()   # lowered already: not up again for the turn (owner, 12-30)
     if turn is not None:                                 # shop_look looks where the shelf stood when the grasp was
         fetch.log(f"the shelf stands {-turn:+.1f} deg from where shop_look looks: the base turns {turn:+.1f} deg first, "
-                  f"the hand up")                        # taught (12-23: at the new store marker it looked at the wall)
+                  f"the hand {'tucked in' if tucked else 'up'}")     # taught (12-23: at the new store marker it looked at the wall)
         fetch._go_on()
-        if fetch._turn(turn, why="to face the shelf as taught") is False:
+        if fetch._turn(turn, why="to face the shelf as taught", **({"tucked": True} if tucked else {})) is False:
             raise products.ProductError("I can't turn to face the shelf.")
         seen, shelf, color = products.capture(after=time.time() + products.FRAME_LAG_S, prior=data["shelf"])
         if shelf.get("kind") != "lip":

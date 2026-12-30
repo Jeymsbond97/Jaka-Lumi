@@ -969,16 +969,18 @@ def _waist_front():
                          "팔을 앞으로 돌릴 수 없어요. 뭔가 막고 있어요.")
 
 
-def _turn(deg, holding=False, why="to look further"):
+def _turn(deg, holding=False, why="to look further", tucked=False):
     """Turn the base on the spot by `deg` (+ = left), arm in look (holding: the straight lines, _drive_pose), the lift
-    where it is. False when it must not: Patrol off (stay_put), charging, or the arm would hit something on the way (turn_hits)."""
+    where it is. False when it must not: Patrol off (stay_put), charging, or the arm would hit something on the way (turn_hits).
+    `tucked`: the empty hand stays in shop_carry, tucked in, for the turn (12-30: up and down again before the shelf)."""
     if stay_put:
         log("not turning: Patrol is off")
         return False
     if _charging():
         log("on the charger: I don't turn")
         return False
-    _drive_pose(holding)                         # holding: in look already after a pick, not after a give / carry
+    if not tucked:
+        _drive_pose(holding)                     # holding: in look already after a pick, not after a give / carry
     _waist_front()
     if _sweep_blocked(deg, "turning"):
         return False
