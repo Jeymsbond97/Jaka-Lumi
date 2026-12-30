@@ -64,7 +64,11 @@ BOTTOM_MM = products.LIP_HEIGHT_MM + products.GRASP_ABOVE_LIP_MM   # a held prod
 DOWN_MM_S = 25.0             # mm/s from over the spot down onto the table
 PLACE_EXTRA_MM = -10.0       # put down this much above the table, every product the same: the fingers hold each as high above its
                              # bottom (owner, 12-30: from -7.0 the soymilk stood well and still fell a little: 3 mm lower)
-PLACE_ABOVE_MM = 45.0        # the hand comes over the spot this high, then straight down
+PLACE_ABOVE_MM = (200.0, 170.0)   # the hand comes over the spot this high (the first that is in reach), then straight down: what is
+                             # held passes over the products put down before (up to 140 mm tall; at 45 the soymilk's bottom
+                             # went 70 mm over the table and threw them over, owner 12-30)
+PLACE_SLOW_MM = 45.0         # ... fast down to this far over it
+PLACE_FAST_MM_S = 100.0
 SETTLE_S = 0.5               # s after a move before a hand camera picture (as tasks/shop.py HAND_SETTLE_S)
 PLACE_GOAL_MM = (-70.0, 630.0)   # the base brings the table spot here (arm frame): a level hand reaches a table
                              # this low only near it (offline, a 230 mm grasp offset: x -140 yes, -160 no; fetch's
@@ -490,8 +494,18 @@ def _plan(g, sup, start, turn):
 
 
 def place_plan(spot, table_z, start):
+    """_place_plan() coming from the first of PLACE_ABOVE_MM that is in reach."""
+    for above in PLACE_ABOVE_MM:
+        try:
+            return _place_plan(spot, table_z, start, above)
+        except fetch.FetchError as e:
+            why = e
+    raise why
+
+
+def _place_plan(spot, table_z, start, above):
     """The put down's poses and joints for a table spot (x, y mm, arm frame) with its top at `table_z`, from the
-    joints `start` (shop_carry), checked: {"poses": {over, down, off, leave}, "joints": same}. The hand faces the
+    joints `start` (shop_carry), checked: {"poses": {over, near, down, off, leave}, "joints": same}. The hand faces the
     taught way (the fingers level, pointing as at the taught shelf): turned towards the spot it can't reach a table
     this low (offline: a level hand turned 17 deg had no answer at any height, the taught way down to -220 mm)."""
     t = _need()
@@ -499,18 +513,20 @@ def place_plan(spot, table_z, start):
     d = _dir(t["shelf"])
     g = np.array([*s, table_z + BOTTOM_MM + PLACE_EXTRA_MM])
     off = g + [*(-d * (tip_beyond(t) + products.OUT_CLEAR_MM)), 0.0]
-    pts = {"over": g + [0.0, 0.0, PLACE_ABOVE_MM], "down": g, "off": off, "leave": off + [0.0, 0.0, LEAVE_UP_MM]}
+    pts = {"over": g + [0.0, 0.0, above], "near": g + [0.0, 0.0, PLACE_SLOW_MM], "down": g,
+           "off": off, "leave": off + [0.0, 0.0, LEAVE_UP_MM]}
     poses = {k: flange_at(v, d, t) for k, v in pts.items()}
     seed = solve(poses["over"], start)
     if seed is None:
         log("shop pick: no way over the table spot (out of reach)")
         raise fetch.FetchError(*UNSAFE)
     j = {"over": joint_move(start, seed, holding=True)}
-    j["down"] = line(poses["over"], j["over"], poses["down"], holding=True, label="down")
+    j["near"] = line(poses["over"], j["over"], poses["near"], holding=True, label="over it")
+    j["down"] = line(poses["near"], j["near"], poses["down"], holding=True, label="down")
     j["off"] = line(poses["down"], j["down"], poses["off"], label="off")
     j["leave"] = line(poses["off"], j["off"], poses["leave"], label="leave")
     from manipulation import flower
-    near = min(flower.body_path(j[a], j[b])[0] for a, b in (("over", "down"), ("down", "off"), ("off", "leave")))
+    near = min(flower.body_path(j[a], j[b])[0] for a, b in (("over", "near"), ("near", "down"), ("down", "off"), ("off", "leave")))
     if near < PLACE_BODY_MM:
         log(f"shop pick: putting it down there brings my arm {near:.0f} mm from my own body")
         raise fetch.FetchError(*UNSAFE)
@@ -907,7 +923,9 @@ def put_down(spot, table_z, en, step_back=None, plan=None):
     fetch._go_on()
     motion.move_joints(j["over"], CARRY_SPEED)
     fetch._go_on()
-    motion.move_linear(target=p["down"], mm_s=DOWN_MM_S, path_checked=True)      # one move, no stop on the way (owner, 12-30)
+    motion.move_linear(target=p["near"], mm_s=PLACE_FAST_MM_S, path_checked=True, wait=False)   # sent together: the hand does
+    fetch._go_on()                                                               # not stand between them (owner, 12-30)
+    motion.move_linear(target=p["down"], mm_s=DOWN_MM_S, path_checked=True)
     gripper.open_()
     fetch._set(holding=False, held_object=None)
     for k in ("off", "leave"):

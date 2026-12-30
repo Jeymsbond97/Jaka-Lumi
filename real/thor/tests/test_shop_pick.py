@@ -106,7 +106,14 @@ pl = shop_pick.place_plan(shop_pick.PLACE_GOAL_MM, -286.0, motion.saved_poses()[
 q = pl["poses"]
 held = np.array(q["down"][:3]) + calib.rpy_matrix(*q["down"][3:]) @ OFF   # the grasp point at the put down
 assert np.allclose(held, [*shop_pick.PLACE_GOAL_MM, -286.0 + shop_pick.BOTTOM_MM + shop_pick.PLACE_EXTRA_MM], atol=0.01)
-assert abs(q["over"][2] - q["down"][2] - shop_pick.PLACE_ABOVE_MM) < 1e-6
+assert any(abs(q["over"][2] - q["down"][2] - v) < 1e-6 for v in shop_pick.PLACE_ABOVE_MM) and np.allclose(q["over"][:2], q["down"][:2])
+c_ = motion.saved_poses()[shop_pick.CARRY_POSE]     # what is held passes over the products put down before (12-30: it threw one over)
+for x_ in (-105.0, -70.0, -37.0, 0.0):
+    o_ = shop_pick.place_plan((x_, 655.0), -230.0, c_)["joints"]["over"]
+    for k in range(21):
+        f_ = np.asarray(shop_pick._fk([a + (b - a) * k / 20 for a, b in zip(c_, o_)]), float)
+        low_ = (f_[:3] + calib.rpy_matrix(*f_[3:]) @ OFF)[2] - shop_pick.BOTTOM_MM + 230.0
+        assert low_ > 140.0 + 15.0, (x_, k, low_)
 assert abs(q["leave"][2] - q["off"][2] - shop_pick.LEAVE_UP_MM) < 1e-6 and abs(q["off"][2] - q["down"][2]) < 1e-6
 print("put down ok")
 shop_pick.shelf_problem = own_shelf
