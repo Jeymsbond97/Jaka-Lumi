@@ -596,6 +596,23 @@ def fingers_middle(img):
     return float(np.median(mids))
 
 
+def finger_tips(mask):
+    """The row the fingers' tips are at in a products.finger_mask: of the dark parts that come up from the bottom, one on
+    each side, the lower top. Not the first dark row: that was the brown bottle beside the can, and the wall behind was
+    looked at for the can (12-30). None when a finger is not seen."""
+    import cv2
+    h, w = mask.shape
+    _, lab = cv2.connectedComponents(mask.astype(np.uint8))
+    tops = []
+    for side in (slice(0, w // 2), slice(w // 2, w)):
+        ids = lab[int(h * 0.75), side]
+        ids = ids[ids > 0]
+        if not len(ids):
+            return None
+        tops.append(int(np.flatnonzero((lab[:, side] == np.bincount(ids).argmax()).any(axis=1))[0]))
+    return max(tops)
+
+
 def product_window(img, near_u, wide_px, reach_px, hist):
     """(left, right) columns `wide_px` apart, their middle at most `reach_px` from `near_u`, whose picture looks most
     like the product's colours `hist`; None when none does (WINDOW_MAX). Found by its known width and not as one part of
@@ -603,10 +620,10 @@ def product_window(img, near_u, wide_px, reach_px, hist):
     aside (12-29)."""
     import cv2
     fingers = products.finger_mask(img)
-    rows = np.flatnonzero(fingers.any(axis=1))
-    if not len(rows):
+    tips = finger_tips(fingers)
+    if tips is None:
         return None
-    a, b = max(0, int(rows[0]) - WINDOW_ROWS[0]), int(rows[0]) + WINDOW_ROWS[1]
+    a, b = max(0, tips - WINDOW_ROWS[0]), tips + WINDOW_ROWS[1]
     hsv = cv2.cvtColor(img[a:b], cv2.COLOR_BGR2HSV).astype(int)
     seen = (hsv[..., 2] >= products.DARK_V) & ~fingers[a:b]
     bins = products.HUE_BINS, products.SAT_BINS, products.VAL_BINS       # as products.hist_of
