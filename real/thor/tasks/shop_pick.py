@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from manipulation import arm_route, skills
-from robot import gripper, motion
+from robot import agv, gripper, motion
 from tasks import fetch
 from vision import calib, products
 
@@ -238,11 +238,20 @@ def remember_lip(sup):
         log(f"shop pick: the shelf's place not kept: {e}")
 
 
+SHELF_MARKER = "store"        # the shelf stands in front of this marker ...
+SHELF_FAR_M = 1.5            # ... and is out of the arm's reach this far from it
+
+
 def lip_here():
     """The shelf's lip in front of Lumi: seen now, else (the arm in the camera's view) as seen last from this very
     place; None when there is none."""
+    shelf = agv.marker_xy(SHELF_MARKER)
+    if shelf is not None:
+        x, y, _th = _stand()[0]
+        if np.hypot(x - shelf[0], y - shelf[1]) > SHELF_FAR_M:      # no shelf anywhere near: no look (12-30: 5 s of looking
+            return None                                             # before every arm pose from the app, at home too)
     try:
-        products.capture(prior=products.taught()["shelf"])   # keeps what it sees (remember_lip)
+        products.lip_now(products.taught()["shelf"])         # keeps what it sees (remember_lip)
     except products.ProductError:
         pass
     if _lip is None:

@@ -23,21 +23,37 @@ RETRIES, RETRY_S = 5, 0.2    # tries; s before the 2nd, doubled each time (0.2 .
                              # closes every connection for ~0.5 s every few seconds, whatever the request rate
 
 
+READ_AGAIN_S, READ_FOR_S = 0.1, 3.0          # a question is asked again this soon, for as long in all as RETRIES are: waiting
+                             # twice as long each time slept 1-2 s past the 0.5 s gap before an arm pose began (12-30)
+
+
 def cmd(name, **args):
-    again = name in READ_ONLY or name in SET_VALUE or (name in ABSOLUTE_MOVES and args.get("relFlag") == 0)
+    if name in READ_ONLY:
+        return _read(name, args)
+    again = name in SET_VALUE or (name in ABSOLUTE_MOVES and args.get("relFlag") == 0)
     tries = RETRIES if again else 1
     for i in range(tries):
         try:
-            r = _send(name, args)
-            if name in READ_ONLY and i < tries - 1 and \
-                    (r.get("cmdName", name) != name or ANSWERS.get(name, "errorCode") not in r and name in ANSWERS):
-                time.sleep(RETRY_S)      # another command's reply (get_data to get_joint_pos, seen): ask again
-                continue
-            return r
+            return _send(name, args)
         except (ConnectionError, OSError):
             if i == tries - 1:
                 raise
             time.sleep(RETRY_S * 2 ** i)
+
+
+def _read(name, args):
+    """A command that only reads, asked again until its own answer comes (READ_FOR_S at most)."""
+    end = time.time() + READ_FOR_S
+    while True:
+        last = time.time() >= end
+        try:
+            r = _send(name, args)
+            if last or not (r.get("cmdName", name) != name or ANSWERS.get(name, "errorCode") not in r and name in ANSWERS):
+                return r                 # (another command's reply, get_data to get_joint_pos, seen: ask again)
+        except (ConnectionError, OSError):
+            if last:
+                raise
+        time.sleep(READ_AGAIN_S)
 
 
 def _send(name, args):

@@ -563,6 +563,32 @@ def capture(frames=FRAMES, after=0.0, prior=None):
     return out, shelf, color
 
 
+def lip_now(prior, frames=3):
+    """The shelf's lip in the newest depth picture (at most `frames` of them), on_lip told as capture does; None when it is
+    not in view. Only where the lip is, not the things on it: under a second."""
+    camview.want(CAMERA)
+    intr, T = camview.intrinsics(CAMERA), objects.base_from_camera()
+    if intr is None or T is None:
+        raise ProductError("The torso camera is not calibrated.")
+    last, end = 0.0, time.time() + LIP_NOW_S
+    while frames and time.time() < end:
+        depth = camview.depth(CAMERA)
+        mtime = camview.depth_path(CAMERA).stat().st_mtime if depth is not None else 0.0
+        if depth is None or mtime <= last or time.time() - mtime > 1.0:
+            time.sleep(0.05)
+            continue
+        last, frames = mtime, frames - 1
+        lip = support(cloud(depth, intr, T)[0], prior)
+        if lip is not None and lip.get("kind") == "lip":
+            if on_lip is not None:
+                on_lip(lip)
+            return lip
+    return None
+
+
+LIP_NOW_S = 1.5              # s lip_now looks at most
+
+
 # ---------- the hand camera ----------
 HAND_POSE = "shop_look"      # the app pose (motion.saved_poses) the hand camera looks at the products from (owner)
 HAND_AT_DEG = 2.0            # the arm is at HAND_POSE when every joint is this near it

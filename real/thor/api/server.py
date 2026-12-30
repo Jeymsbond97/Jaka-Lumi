@@ -2718,6 +2718,15 @@ def start_services():
             print(f"{time.strftime('%H:%M:%S')} {name} failed: {e}", flush=True)
 
 
+def _warm_arm():
+    """The body model the arm's ways are checked with, read now: the first arm pose from the app waited 3 s for it."""
+    try:
+        from manipulation import flower
+        flower._body_mesh()
+    except Exception as e:
+        print(f"{time.strftime('%H:%M:%S')} body model not read yet: {e!r}", flush=True)
+
+
 def _drive_log():
     """Every drive of the base in this log (robot/drive_log.py): start, on the way, standing still, the end."""
     from robot import drive_log
@@ -2728,6 +2737,7 @@ if __name__ == "__main__":
     camview.ensure_running()                             # the camera service owns both cameras
     threading.Thread(target=start_services, daemon=True).start()
     threading.Thread(target=_drive_log, daemon=True).start()
+    threading.Thread(target=_warm_arm, daemon=True).start()
     threading.Thread(target=morning.run, args=(_say_morning,), daemon=True).start()
     # the supervisor here, not on import: a test importing this module started real lumi.py processes (2026-10-28)
     threading.Thread(target=_supervise, daemon=True).start()
