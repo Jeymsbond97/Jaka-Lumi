@@ -20,6 +20,10 @@ THING_MM = 15.0              # what is this far above the top stands on it
 FREE_SIDE_MM = 70.0          # a spot keeps this from it sideways, as far as the hand comes in (open it is 50 to each side) ...
 FAR_SIDE_MM = 100.0          # ... and of the free spots the one this far from everything, or as far as there is, comes first
 SPOT_STEP_MM = 10.0
+APART_MM = 150.0             # as far as this from each other the products still to come are spread, when the table has it
+HALF_MM = 25.0               # half a product: the next one's middle is this much further from a spot than from the thing on it
+MORE = 2                     # a spot leaves room for this many more products, as far as the table has it: three are ordered one
+                             # after another (12-31: the first in the middle, the second beside it, no room for the third)
 END_MM = 45.0                # ... and this from the rim's ends
 EDGE_MM = (50.0, 50.0)       # ... but this near the rim only what is this tall (12-29: the bare edge read 27 mm high)
 THING_POINTS = 20            # ... seen with at least this many points (glare at the edge gave 8, a small tray 240, 12-30)
@@ -78,7 +82,9 @@ def find(p, band):
 
 
 def spots(rim):
-    """Free (x, y) on the table IN_MM in from its front, the middle of the rim first: nothing stands where the hand comes in."""
+    """Free (x, y) on the table IN_MM in from its front, nothing stands where the hand comes in. First the one that leaves
+    room for the most products after it (at most MORE), as far apart as the table has it (APART_MM at most); then towards an end, the middle last (a gap
+    between two forgives more than one at the rim's end); the last product furthest from everything, near the middle."""
     f, t = rim["front"], rim["things"]
     mid = (f[0][0] + f[-1][0]) / 2
     out = []
@@ -92,9 +98,51 @@ def spots(rim):
         behind = (t[:, 1] >= y + NEAR_BEHIND_MM) & (t[:, 1] < y + FREE_BEHIND_MM)
         if (behind & (aside < FAR_SIDE_MM)).sum() >= THING_POINTS and _wide(t[behind][:, 0], x):
             continue
-        near = np.sort(aside[before])[THING_POINTS - 1] if before.sum() >= THING_POINTS else FAR_SIDE_MM
-        out.append((-min(float(near), FAR_SIDE_MM), abs(x - mid), float(x), float(y)))
-    return [(x, y) for _, _, x, y in sorted(out)]
+        near = np.sort(aside[before])[THING_POINTS - 1] if before.sum() >= THING_POINTS else np.inf
+        out.append((float(near), float(x), float(y)))
+    xs, nears = np.array([x for _, x, _ in out]), np.array([n for n, _, _ in out])
+    order = []
+    for near, x, y in out:
+        more, room = _room_after(x, near, xs, nears)
+        # all but the last one: away from what stands there, on an empty table the end's side nearest the middle
+        side = -near if more and near < np.inf else 0.0
+        order.append((-more, -(room if more else min(room, FAR_SIDE_MM)), 0 if not more or _outer(x, room, xs, more) else 1, side, abs(x - mid), x, y))
+    return [(x, y) for *_, x, y in sorted(order)]
+
+
+def _room_after(x, near, xs, nears):
+    """(n, mm): how many more products find a free spot of `xs` once one stands at `x` (at most MORE), and the room (mm, at
+    most APART_MM) that then is beside every one of them, `near` and `nears` being the room to what stands there already."""
+    for n in range(MORE, 0, -1):
+        for room in np.arange(APART_MM, FREE_SIDE_MM - 1e-6, -SPOT_STEP_MM):
+            if near >= room and _fit(x, room, xs[nears >= room], n) >= n:
+                return n, float(room)
+    return 0, min(float(near), APART_MM)
+
+
+def _fit(x, room, xs, n):
+    """How many of `n` more products stand at `xs` with `room` between them and the one at `x`."""
+    last, got = -np.inf, 0
+    for v in xs:                                          # from the left, each as near the one before as may be
+        if abs(v - x) >= room + HALF_MM - 1e-6 and v - last >= room + HALF_MM - 1e-6:
+            last, got = v, got + 1
+            if got == n:
+                break
+    return got
+
+
+def _outer(x, room, xs, n):
+    """All `n` further products fit on one side of `x`: it is an outer one of them."""
+    return max(_fit(x, room, xs[xs > x], n), _fit(x, room, xs[xs < x], n)) >= n
+
+
+def told(rim):
+    """The rim and what stands on it in words, for the log."""
+    f, t = rim["front"], rim["things"]
+    xs = np.sort(t[:, 0]) if len(t) else np.array([])
+    runs = [r for r in np.split(xs, np.flatnonzero(np.diff(xs) > THING_GAP_MM) + 1) if len(r) >= THING_POINTS]
+    return (f"the rim from {f[0][0]:.0f} to {f[-1][0]:.0f} mm, on it: "
+            + (", ".join(f"{r[0]:.0f} to {r[-1]:.0f}" for r in runs) or "nothing"))
 
 
 def _wide(xs, x):

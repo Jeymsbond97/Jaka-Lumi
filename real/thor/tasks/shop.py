@@ -1347,7 +1347,7 @@ def _put_down(en):
         spots, table = table_rim.spots(rim), rim["table"] + RIM_EXTRA_MM
         table, read = _counter_top(table), rim["table"]
         if not spots:
-            fetch.log("the table is full where I can put something down")
+            fetch.log(f"the table is full where I can put something down: {table_rim.told(rim)}")
             raise fetch.FetchError(*shop_pick.NO_TABLE)
     else:
         far = None
@@ -1360,7 +1360,8 @@ def _put_down(en):
         spots, table, read = [(far["x"], far["y"])], _counter_top(far["table"]), far["table"]
     kept = [fetch.map_xy({"x": x, "y": y}) for x, y in spots]      # on the map: the table is out of view up close
     fetch.log(f"the table's {'rim' if rim is not None else 'top'} seen: a free spot at ({spots[0][0]:.0f}, "
-              f"{spots[0][1]:.0f}) mm, its top at {table:.0f} mm (the camera read {read:.0f})")
+              f"{spots[0][1]:.0f}) mm, its top at {table:.0f} mm (the camera read {read:.0f})"
+              + (f"; {table_rim.told(rim)}" if rim is not None else ""))
     tried = set()
     for _ in range(COUNTER_MOVES):
         x, y = (float(v) for v in fetch.arm_frame(kept[0]))

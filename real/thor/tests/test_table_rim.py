@@ -22,7 +22,8 @@ table = slab(-340, 20, 735, -243, -212, 1500, curve=60)
 got = tr.find(np.vstack([table, wall]), BAND)
 assert got is not None and abs(got["table"] + 213) < 5, got
 s = tr.spots(got)
-assert s and abs(s[0][0] + 160) < 30 and 805 < s[0][1] < 830, s[:2]        # 80 mm in from the edge (owner, 12-30)
+mid = [y for x, y in s if abs(x + 160) < 30]
+assert mid and all(805 < y < 830 for y in mid), s                      # 80 mm in from the edge (owner, 12-30)
 assert tr.find(wall, BAND) is None                                     # the wall alone is no table
 assert tr.find(np.vstack([wall, slab(-300, 0, 800, -600, 300, 3000)]), BAND) is None     # nor is a person or a cupboard
 assert tr.find(np.vstack([wall, slab(-60, 20, 700, -240, -212)]), BAND) is None          # nor a narrow thing
@@ -48,4 +49,20 @@ rim = {"table": -225.0, "front": [(x, 750.0) for x in range(-370, -100, 20)] + [
        "things": np.column_stack([rng.uniform(-270, -165, 900), rng.uniform(840, 885, 900)])}
 s = tr.spots(rim)
 assert s and s[0][0] > -90 and all(x + 165 >= tr.FREE_SIDE_MM - 3 or x + 270 <= 3 - tr.FREE_SIDE_MM for x, _ in s), s
+# three ordered one after another all find room (12-31: the first stood in the middle, the second beside it, none for the can)
+rim = {"table": -225.0, "front": [(x, 770.0) for x in range(-370, -9, 20)], "things": np.empty((0, 2))}
+at = []
+for off in (15.0, -15.0, 0.0):                                         # put down up to 15 mm beside the spot
+    s = tr.spots(rim)
+    assert s, (at, tr.told(rim))
+    at.append(s[0][0] + off)
+    one = np.column_stack([rng.uniform(at[-1] - 26, at[-1] + 26, 400), rng.uniform(825, 875, 400)])
+    rim = dict(rim, things=np.vstack([rim["things"], one]))
+a = sorted(at)
+assert min(a[1] - a[0], a[2] - a[1]) >= 95 and at[2] == a[1], at       # apart, the last one between the two at the ends
+assert "on it: -" in tr.told(rim) and tr.told(rim).count(" to ") == 4, tr.told(rim)
+# two already stand close together at one side: the third takes what is left, near the other end
+rim["things"] = np.vstack([np.column_stack([rng.uniform(x - 26, x + 26, 400), rng.uniform(825, 875, 400)]) for x in (-300, -200)])
+s = tr.spots(rim)
+assert s and s[0][0] >= -105, s
 print("table rim ok")
