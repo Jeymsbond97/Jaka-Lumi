@@ -136,6 +136,11 @@ def _outer(x, room, xs, n):
     return max(_fit(x, room, xs[xs > x], n), _fit(x, room, xs[xs < x], n)) >= n
 
 
+def widest(rims):
+    """The last of `rims` (looks from one place) with the longest front any of them made out: the shiny rim's ends come and go."""
+    return dict(rims[-1], front=max((r["front"] for r in rims), key=lambda f: f[-1][0] - f[0][0]))
+
+
 def told(rim):
     """The rim and what stands on it in words, for the log."""
     f, t = rim["front"], rim["things"]

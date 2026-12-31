@@ -1338,10 +1338,14 @@ def _put_down(en):
     arm puts it down there (tasks/shop_pick.py) and goes up again."""
     came = agv.pose()                            # back here with the arm still before it folds (owner, 12-30)
     _head_ahead()                                # the head camera looks ahead too (12-23: turned right it found
-    rim = None                                   # another table 1.6 m away when the torso camera missed once)
+    rim, rims = None, []                         # another table 1.6 m away when the torso camera missed once)
     for _ in range(TABLE_TRIES):                 # a hand over the table for a moment: looked at again
-        rim = _table_rim() or rim
-        if rim is not None and table_rim.spots(rim):
+        got = _table_rim()
+        if got is None:
+            continue
+        rims.append(got)
+        rim = table_rim.widest(rims)
+        if table_rim.spots(rim):
             break
     if rim is not None:
         spots, table = table_rim.spots(rim), rim["table"] + RIM_EXTRA_MM

@@ -65,4 +65,6 @@ assert "on it: -" in tr.told(rim) and tr.told(rim).count(" to ") == 4, tr.told(r
 rim["things"] = np.vstack([np.column_stack([rng.uniform(x - 26, x + 26, 400), rng.uniform(825, 875, 400)]) for x in (-300, -200)])
 s = tr.spots(rim)
 assert s and s[0][0] >= -105, s
+short = dict(rim, front=rim["front"][:-5])                             # its end not made out in the last look
+assert tr.widest([rim, short])["front"] == rim["front"] and tr.widest([rim, short])["things"] is short["things"]
 print("table rim ok")
