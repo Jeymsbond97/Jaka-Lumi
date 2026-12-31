@@ -9,6 +9,7 @@ from tasks import fetch, shop, shop_pick
 from vision import products
 
 shop.shop_pick.camera_ahead = lambda: None          # never the real hand camera
+shop._at_look = lambda: None                        # the arm's pose unread
 
 fetch.log = lambda *a: None
 fetch._go_on = lambda: None

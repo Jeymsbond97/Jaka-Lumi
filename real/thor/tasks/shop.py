@@ -616,12 +616,10 @@ def _look_then_step(product, en):
     return hit, _others(hit, seen), sup
 
 
-def _step_low(m):
-    """fetch._straight_clear's drive with the hand down at shop_look. The base's sensors give only the distance to the
-    nearest thing: when that is as far as Lumi's own hand is, it is the hand (12-30: 0.24 m were free with the hand up
-    and 0.15 m with it down); anything nearer stops the step as ever. Returns the distance driven (m)."""
-    fetch._go_on()
-    fetch._waist_front()
+def _free_low(m, tell=False):
+    """How far (m, at most `m`) the way straight ahead is free with the hand down at shop_look. The base's sensors give only
+    the distance to the nearest thing: when that is as far as Lumi's own hand is, it is the hand (12-30: 0.24 m were free
+    with the hand up and 0.15 m with it down); anything nearer ends the way as ever. `tell`: logs what it was."""
     x, y, th = agv.pose()
     c, s = math.cos(th), math.sin(th)
     hand = [(x + c * px - s * py, y + s * px + c * py) for px, py in fetch.arm_points()]
@@ -633,21 +631,46 @@ def _step_low(m):
         if near < fetch.BASE_HALF_M + fetch.CLEAR_M and near < last:
             to_hand = min(math.hypot(hx - px, hy - py) for hx, hy in hand)
             if near < to_hand - OWN_HAND_M:
-                fetch.log(f"an obstacle {near:.2f} m from the way after {free:.2f} m (my hand {to_hand:.2f} m)")
+                if tell:
+                    fetch.log(f"an obstacle {near:.2f} m from the way after {free:.2f} m (my hand {to_hand:.2f} m)")
                 break
-            if not own:
+            if tell and not own:
                 fetch.log(f"{near:.2f} m from the way after {free:.2f} m: my own hand ({to_hand:.2f} m)")
             own = True
         else:
             last = near
         free = at
+    return free
+
+
+def _step_low(m):
+    """fetch._straight_clear's drive with the hand down at shop_look (_free_low). Returns the distance driven (m)."""
+    fetch._go_on()
+    fetch._waist_front()
+    free = _free_low(m, tell=True)
     if free > 0:
         fetch.log(f"straight +{free:.2f} m")
         fetch._straight(free, STEP_IN_M_S)
     return free
 
 
-OWN_HAND_M = 0.08            # _step_low: a thing at most this much nearer than the hand's points is the hand (its width)
+def _in_low(m):
+    """_step_low by `m`, the rest once more: the drive is timed and ends a few cm short. The way made by the odometry (m)."""
+    x0, y0, _th = agv.pose()
+    went = 0.0
+    for _ in range(STEP_GOES):
+        rest = m - went
+        if rest < STEP_REST_M:
+            break
+        free = _step_low(rest)
+        x, y, _th = agv.pose()
+        went = math.hypot(x - x0, y - y0)
+        if free < rest - 1e-6:
+            break
+    return went
+
+
+OWN_HAND_M = 0.08            # _free_low: a thing at most this much nearer than the hand's points is the hand (its width)
 STEP_GOES = 2                # drives of the step to the shelf at most
 STEP_REST_M = 0.02           # ... none for less than this
 
@@ -659,6 +682,7 @@ def _stand_for(product, en):
     camera does not find it (the look from the store goes on as before)."""
     taught = shop_pick.taught()
     data = products.taught()
+    turned = False
     for i in range(STAND_TRIES):
         try:
             seen, shelf, color = products.capture(after=time.time() + products.FRAME_LAG_S, prior=data["shelf"])
@@ -679,7 +703,7 @@ def _stand_for(product, en):
             fetch.log(f"the torso camera does not find the {en} to stand by it")
             return False
         g = shop_pick.grasp_point(dict(hit, id=product), shelf)
-        if i == 0:                                       # the taught grasp nearest the product (owner 12-24)
+        if i == 0 or turned:                             # the taught grasp nearest the product (owner 12-24)
             shop_pick.use(shop_pick.nearest(g))
             taught = shop_pick.taught()
             fetch.log(f"grasp taught at {taught.get('slot', 'first')} ({taught['grasp_mm'][:2]}) for the {en}")
@@ -693,6 +717,14 @@ def _stand_for(product, en):
                 _seen_here[:] = [seen, shelf]
                 _planned[:] = [both]
                 return HERE
+            deg = None if turned else _turn_for(product, hit, _others(hit, seen), shelf)
+            turned = False
+            if deg is not None:                          # from the same place, the hand tucked in, and a new look
+                _lowered()
+                fetch.log(f"the {en} is too far to one side: the base turns {deg:+.0f} deg to it")
+                if fetch._turn(deg, why=f"to the {en}", **({"tucked": True} if shop_pick.at_carry() else {})) is not False:
+                    turned = True
+                    continue
         pose = agv.pose()
         goal = stand_pose(g, shelf["dir"], pose, fetch.arm_yaw(), fetch.arm_xy(), taught, STAND_BACK_M)
         steps = drive_plan(pose, goal, STAND_RUN_M, STAND_SIDE_OK_M)
@@ -1016,10 +1048,34 @@ def _in_reach_here(product, hit, others, shelf):
         _waist_turn_for(product, hit, others, shelf) is not None
 
 
-def _free_ahead(most):
-    """m the base can go straight ahead from here (at most `most`) before fetch._straight_clear stops it for an obstacle: a
-    step longer than that is no way to the product (12-29: 0.27 m planned, 0.15 m driven, the soymilk out of reach)."""
+TURN_IN_DEG = (8.0, 15.0, 22.0, 30.0)   # _turn_for: the base's turns towards a product too far to one side, tried in this order
+
+
+def _turn_for(product, hit, others, shelf):
+    """The base's turn in place (deg, + left) after which a step straight in and the waist bring the product into reach,
+    the smallest of TURN_IN_DEG towards it; None when none does (12-30: the base stopped askew, the bottle 0.31 m to the
+    right, and Lumi drove to the marker again instead). Nothing moves."""
+    f = _forward()
+    aside = float(np.array([-f[1], f[0]]) @ np.array(hit["centre_mm"][:2]))   # + the product to the left
     x, y, th = agv.pose()
+    yaw, t = fetch.arm_yaw(), fetch.arm_xy()
+    for deg in TURN_IN_DEG:
+        deg = math.copysign(deg, aside)
+        seen, sup = carried([hit] + list(others), shelf, (x, y, th), (x, y, th + math.radians(deg)), yaw, t)
+        if _ahead_and_turn(product, seen[0], seen[1:], sup, turn=deg) is not None:
+            return deg
+    return None
+
+
+def _free_ahead(most, turn=0.0):
+    """m the base can go straight ahead from here (at most `most`) before fetch._straight_clear stops it for an obstacle: a
+    step longer than that is no way to the product (12-29: 0.27 m planned, 0.15 m driven, the soymilk out of reach).
+    `turn`: after the base turned this much (deg). With the hand down it is not taken for an obstacle (_free_low; 12-30:
+    0.15 m, so no way to the bottle was found with any turn of the waist)."""
+    if not turn and _at_look():
+        return _free_low(most)
+    x, y, th = agv.pose()
+    th += math.radians(turn)
     free, last, k = 0.0, agv.clearance(x, y), 1
     while free < most - 1e-9:
         at = min(k * fetch.PROBE_STEP_M, most)
@@ -1030,15 +1086,16 @@ def _free_ahead(most):
     return free
 
 
-def _ahead_and_turn(product, hit, others, shelf):
+def _ahead_and_turn(product, hit, others, shelf, turn=0.0):
     """(m, deg): the base's straight step and the waist turn that bring the product into reach with the smallest turn
     (owner, 12-29: at 30 deg the hand swung far past the soymilk and the torso camera lost the shelf; 12 cm further in
     10 deg are enough), then the shortest step and one CLOSE_STEP_M more when that is as good (a drive cut a little
-    short). The hand at shop_look stays LIP_NEAR_MM in front of the lip. None when nothing does. Nothing moves."""
+    short). The hand at shop_look stays LIP_NEAR_MM in front of the lip. None when nothing does. Nothing moves. `turn`: the
+    things and the shelf are given as after a turn of the base by this much (deg)."""
     f, d = _forward(), np.array(shelf["dir"][:2], float)
     d = d / np.linalg.norm(d)
     ways = []
-    for m in np.arange(0.0, _free_ahead(CLOSE_MAX_M) + 1e-9, CLOSE_STEP_M):
+    for m in np.arange(0.0, (_free_ahead(CLOSE_MAX_M, turn) if turn else _free_ahead(CLOSE_MAX_M)) + 1e-9, CLOSE_STEP_M):
         shift = -f * m * 1000.0
         sup = dict(shelf, near_mm=float(shelf["near_mm"] + shift @ d))
         clear = shop_pick.look_clearance(sup)
@@ -1070,7 +1127,7 @@ def _step_in(product, hit, others, shelf, en, s):
     shift = -f * s * 1000.0
     fetch.log(f"the {en} comes into reach {s:.2f} m straight ahead: the base comes in, the arm stays down")
     fetch._go_on()
-    went = fetch._straight_clear(float(s), speed=STEP_IN_M_S)
+    went = _in_low(float(s)) if _at_look() else fetch._straight_clear(float(s), speed=STEP_IN_M_S)
     shift = -f * float(went) * 1000.0
     sup = dict(shelf, near_mm=float(shelf["near_mm"] + shift @ d))
     seen = _moved([hit] + list(others), shift)   # the torso camera's things where they are now (its view
