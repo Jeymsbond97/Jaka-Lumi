@@ -89,6 +89,7 @@ g._too_close, g._someone_within = (lambda: False), (lambda m: near[0])
 g._head_to, g._head_home = (lambda b: did.append(("head", b))), (lambda: did.append("door"))
 g.arm_route.where, g.motion.stop = (lambda: arm_at[0]), (lambda: stops.append(1))
 free = [True]
+g.ARRIVAL_WAIT_S = 0.5
 g._arrive = lambda: free[0]
 g._swing = lambda: did.append("swing")
 
@@ -105,6 +106,11 @@ free[0] = False
 assert swings() == 0                                                 # not at home on the charger, or busy
 free[0], near[0] = True, True
 assert swings() == 0                                                 # someone by the arm
+past = time.time() + 0.3                                             # passing close by: the hand waits, then waves in full
+g._someone_within = lambda m: time.time() < past
+g._too_close = lambda: time.time() < past                            # really close while it only waits: no STOP
+assert swings() == g.GREET_SWINGS and not stops
+g._someone_within, g._too_close = (lambda m: near[0]), (lambda: False)
 near[0], arm_at[0] = False, "look"
 assert swings() == 0                                                 # the hand not up
 arm_at[0] = "wave_start"

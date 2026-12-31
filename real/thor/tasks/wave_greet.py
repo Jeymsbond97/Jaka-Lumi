@@ -1710,18 +1710,29 @@ def _arrival_voice(now):
             _bg(_arrival_swings, new[0]["bearing"], now)
 
 
+ARRIVAL_WAIT_S = 7.0                 # s after the hello the hand still waits for the one coming in to be past the arm
+
+
+def _arrival_hold():
+    """Why the hand must not swing for someone coming in now, None when it may."""
+    if _someone_within(IDLE_CLEAR_M):
+        return f"someone within {IDLE_CLEAR_M} m of the arm"
+    return None if _arrive() else "not free on the charger"
+
+
 def _arrival_swings(bearing, now):
     """The hand waves to the staff coming in while the hello is said, the switches off: GREET_SWINGS, more while Lumi
     still speaks. Only on the charger with nothing else running (_arrive, asked before every swing), the hand up already
-    (no way up beside someone passing) and nobody within IDLE_CLEAR_M. After a STOP or a failed swing the words only for
+    (no way up beside someone passing) and nobody within IDLE_CLEAR_M: the hand waits up to ARRIVAL_WAIT_S for them to be
+    past and waves then (12-31: 3 of 8 got no wave or one swing, they pass close by). After a STOP or a failed swing the words only for
     the rest of the day; a stop for someone really close (_too_close) holds only for that wave."""
     if _st.get("no_arrival_wave") == door_lines.day(now) or _busy.is_set():
         return
-    n, most, done = 0, _talk_swings(), threading.Event()
+    n, most, done, swinging = 0, _talk_swings(), threading.Event(), threading.Event()
 
     def guard():
         while not done.wait(0.1):
-            if _too_close():
+            if swinging.is_set() and _too_close():
                 log("morning: a person is too close - STOP arm")
                 _st["close_stop"] = time.time()
                 motion.stop()
@@ -1733,12 +1744,26 @@ def _arrival_swings(bearing, now):
             return
         threading.Thread(target=guard, daemon=True).start()
         _head_to(bearing)
+        end, told = time.time() + ARRIVAL_WAIT_S, None
         while n < GREET_SWINGS or _talking() and n < most:
-            if not _arrive() or _on() or _someone_within(IDLE_CLEAR_M):
-                log("morning: someone by the arm, or not free at home: no more swings")
+            if _on():                                    # a switch came on: the usual greeting has the arm
                 break
+            why = _arrival_hold()
+            if why:
+                if why != told:
+                    log(f"morning: {why}: the hand waits")
+                    told = why
+                if time.time() >= end:
+                    log(f"morning: {why}: no more swings, {n} made")
+                    break
+                time.sleep(0.2)
+                continue
             n += 1
-            _swing()
+            swinging.set()
+            try:
+                _swing()
+            finally:
+                swinging.clear()
     except Exception as e:
         log(f"morning: the wave ended: {e!r}")
         if time.time() - _st.get("close_stop", 0.0) > 3.0:
